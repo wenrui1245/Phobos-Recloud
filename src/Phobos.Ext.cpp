@@ -3,6 +3,7 @@
 #include <Misc/BuildRange.h>
 #include <Misc/SightEdges.h>
 #include <Misc/SHPScale.h>
+#include <Misc/Sunlight.h>
 
 #include <LoadOptionsClass.h>
 
@@ -352,6 +353,8 @@ DEFINE_HOOK(0x7258D0, AnnounceInvalidPointer, 0x6)
 	{
 		if (auto const pObject = abstract_cast<ObjectClass*>(static_cast<AbstractClass*>(pInvalid)))
 			WeaponTypeExt::OnObjectRemoved(pObject);
+		if (auto* techno=abstract_cast<TechnoClass*>(pInvalid)) Sunlight::Remove(techno);
+		if (auto* animation=abstract_cast<AnimClass*>(pInvalid)) Sunlight::RemoveAnimation(animation);
 	}
 
 	return 0;
@@ -361,6 +364,7 @@ DEFINE_HOOK(0x685659, Scenario_ClearClasses, 0xa)
 {
 	SightEdges::Clear();
 	SHPScaling::Clear();
+	Sunlight::Clear();
 	BuildRange::Clear();
 	LightConv_Reset();
 	PhobosTypeRegistry::Clear();

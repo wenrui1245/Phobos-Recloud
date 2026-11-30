@@ -1,4 +1,5 @@
 #include "SHPScale.h"
+#include "Sunlight.h"
 #include <Ext/Unit/Body.h>
 #include <Surface.h>
 #include <TacticalClass.h>
@@ -256,6 +257,7 @@ DEFINE_HOOK(0x73CE04, UnitClass_DrawAsSHP_ScaleScopeEnd, 0x6)
 // UI art and all gameplay state keep the original path and arguments.
 DEFINE_HOOK(0x4AED70, CC_DrawShape_ScaledUnitFrame, 0x6)
 {
+	if(auto handled=Sunlight::DrawAnimation(R))return handled;
 	if (!Current.Object) return 0;
 	auto* source = R->Stack<SHPStruct*>(0x4);
 	if (!source || (source != Current.Body && source != Current.Turret)) return 0;
@@ -276,6 +278,7 @@ DEFINE_HOOK(0x4AED70, CC_DrawShape_ScaledUnitFrame, 0x6)
 DEFINE_HOOK(0x69E100, SHPReference_Unload_ScaleCache, 0x7)
 {
 	if (!Frames.empty()) Invalidate(R->ECX<SHPStruct*>());
+	Sunlight::InvalidateImage(R->ECX<SHPStruct*>());
 	return 0;
 }
 

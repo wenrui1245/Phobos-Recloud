@@ -13,6 +13,7 @@
 #include "Ext/Sidebar/SelectedButton/SelectedInfoClass.h"
 #include <Misc/FlyingStrings.h>
 #include <Misc/VoxelScale.h>
+#include <Misc/Sunlight.h>
 #include <Utilities/AresFunctions.h>
 #include <New/Type/Affiliated/TypeConvertGroup.h>
 
@@ -28,6 +29,7 @@
 void TechnoExt::OnEarlyUpdate()
 {
 	VoxelScaling::Update(this);
+	Sunlight::Update(this);
 	this->UpdateShield();
 	this->UpdateAttachEffects();
 	VoxelScaling::UpdateAttachEffects(this);

@@ -1,6 +1,7 @@
-﻿#include <JumpjetLocomotionClass.h>
+#include <JumpjetLocomotionClass.h>
 
 #include "Body.h"
+#include <Misc/Sunlight.h>
 
 #include <Ext/Anim/Body.h>
 
@@ -212,7 +213,7 @@ DEFINE_HOOK(0x70632E, TechnoClass_DrawShape_GetTintIntensity, 0x6)
 			intensity = pThis->GetAirstrikeTintIntensity(intensity);
 	}
 
-	R->EBP(intensity);
+	R->EBP(Sunlight::Intensity(pThis,intensity));
 	return SkipGameCode;
 }
 

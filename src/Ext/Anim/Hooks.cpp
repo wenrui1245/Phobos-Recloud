@@ -1,4 +1,5 @@
-﻿#include "Body.h"
+#include <Misc/Sunlight.h>
+#include "Body.h"
 
 #include <Ext/Scenario/Body.h>
 #include <Ext/Techno/Body.h>
@@ -463,6 +464,7 @@ DEFINE_HOOK(0x423660, AnimClass_DrawIt_Tiled_Center, 0x5)
 DEFINE_HOOK(0x423365, AnimClass_DrawIt_ExtraShadow, 0x8)
 {
 	enum { DrawExtraShadow = 0x42336D, SkipExtraShadow = 0x4233EE };
+	if(Sunlight::HasAnimatedShadow(R->ESI<AnimClass*>()))return SkipExtraShadow;
 
 	GET(AnimClass*, pThis, ESI);
 
@@ -482,6 +484,7 @@ DEFINE_HOOK(0x423365, AnimClass_DrawIt_ExtraShadow, 0x8)
 DEFINE_HOOK(0x423855, AnimClass_DrawIt_ShadowLocation, 0x8)
 {
 	enum { SkipGameCode = 0x42385D };
+	if(Sunlight::HasAnimatedShadow(R->ESI<AnimClass*>()))return Sunlight::SkipNativeAnimationShadow(R->ESI<AnimClass*>());
 
 	GET(AnimClass*, pThis, ESI);
 	GET(Point2D*, pLocation, EDI);
