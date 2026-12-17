@@ -10,7 +10,8 @@ extern "C" {
 #pragma pack(push, 8)
 enum {
     PH_NO_MANUAL_MOVE = 1u, PH_NO_MANUAL_EJECT = 2u, PH_NO_AUTO_FIRE_AI = 4u,
-    PH_DEPLOY_SKIP_PASSENGER_UNLOAD = 8u, PH_DEPLOY_NO_PASSENGER = 16u
+    PH_DEPLOY_SKIP_PASSENGER_UNLOAD = 8u, PH_DEPLOY_NO_PASSENGER = 16u,
+    PH_HAS_DROP_CRATE = 32u // Summary only. Type values use Phobos.DropCrate.
 };
 typedef struct PhobosTechnoPolicyV1 {
     uint32_t struct_size;

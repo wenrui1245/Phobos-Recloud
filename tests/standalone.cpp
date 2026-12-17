@@ -56,6 +56,7 @@ const wchar_t* __cdecl Localize(void*, const char* key) { return !strcmp(key, "T
 #include "strike.inc"
 #include "house_actions.inc"
 #include "mission.inc"
+#include "drop_crate.inc"
 #include "team_scripts.inc"
 #include "team_flow.inc"
 #include "team_combat.inc"
@@ -93,6 +94,7 @@ int wmain(int argc, wchar_t** argv)
         const PhobosMapStrikeV1* strike{};
         const PhobosHouseActionsV1* house{};
         const PhobosMissionV1* mission{};
+        const PhobosDropCrateV1* drops{};
         const PhobosSelectedV1* selected{};
         const PhobosSWBarV1* sw{};
         const PhobosHudV1* hud{};
@@ -118,6 +120,8 @@ int wmain(int argc, wchar_t** argv)
                 t.chrono = static_cast<const PhobosTeamChronoV1*>(table);
             if (!strcmp(name,PH_TEAM_LOAD_SERVICE) && bytes == sizeof(*t.load))
                 t.load = static_cast<const PhobosTeamLoadV1*>(table);
+            if (!strcmp(name,PH_DROP_CRATE_SERVICE) && bytes == sizeof(*t.drops))
+                t.drops = static_cast<const PhobosDropCrateV1*>(table);
             if (!strcmp(name,PH_MISSION_SERVICE) && bytes == sizeof(*t.mission))
                 t.mission = static_cast<const PhobosMissionV1*>(table);
             if (!strcmp(name,PH_HOUSE_ACTIONS_SERVICE) && bytes == sizeof(*t.house))
@@ -155,6 +159,7 @@ int wmain(int argc, wchar_t** argv)
     CheckStrike(tables.strike,Verify);
     CheckHouseActions(tables.house,Verify);
     CheckMission(tables.mission,Verify);
+    CheckDropCrate(tables.drops,Verify);
     CheckMapEvents(tables.events,Verify);
     CheckMapVariables(tables.variables,Verify);
     CheckTeamScripts(tables.orders,tables.load,tables.actions,Verify);
