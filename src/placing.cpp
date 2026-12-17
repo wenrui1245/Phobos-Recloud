@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "placing_api.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace {
+
+uint32_t __cdecl ScheduleImpl(uint32_t elapsed) {
+    if (elapsed >= 240u) {
+        return static_cast<uint32_t>(PH_PLACE_CHECK | PH_PLACE_LAST);
+    }
+
+    uint32_t result = 0u;
+    if ((elapsed % 8u) == 0u) {
+        result |= static_cast<uint32_t>(PH_PLACE_CHECK);
+    }
+    if ((elapsed % 40u) == 0u) {
+        result |= static_cast<uint32_t>(PH_PLACE_MOVE);
+    }
+    return result;
+}
+
+int32_t __cdecl AssignImpl(uint32_t units, uint32_t cells, uint32_t edges,
+    const uint32_t* offsets, const uint32_t* choices, uint32_t* results) {
+    try {
+        if (units == 0u) {
+            if (edges != 0u) {
+                return 0;
+            }
+            if (offsets != nullptr && offsets[0] != 0u) {
+                return 0;
+            }
+            return 1;
+        }
+
+        if (units > cells || units > edges || offsets == nullptr || results == nullptr) {
+            return 0;
+        }
+        if (edges != 0u && choices == nullptr) {
+            return 0;
+        }
+        if (offsets[0] != 0u || offsets[units] != edges) {
+            return 0;
+        }
+
+        for (uint32_t u = 0u; u < units; ++u) {
+            const uint32_t begin = offsets[u];
+            const uint32_t end = offsets[u + 1u];
+            if (begin > end || end > edges) {
+                return 0;
+            }
+            if (begin == end) {
+                return 0;
+            }
+        }
+
+        for (uint32_t i = 0u; i < edges; ++i) {
+            if (choices[i] >= cells) {
+                return 0;
+            }
+        }
+
+        // The host supplies dense candidate indices. Only compress sparse
+        // caller ranges, so ordinary placement needs no edge sort or copy.
+        std::vector<uint32_t> used_cells, remapped;
+        uint32_t distinct_cells = cells;
+        if (cells > edges) {
+            used_cells.assign(choices, choices + edges);
+            std::sort(used_cells.begin(), used_cells.end());
+            used_cells.erase(std::unique(used_cells.begin(), used_cells.end()), used_cells.end());
+            distinct_cells = static_cast<uint32_t>(used_cells.size());
+            if (distinct_cells < units) return 0;
+            remapped.reserve(edges);
+            for (uint32_t i = 0; i < edges; ++i) {
+                const auto it = std::lower_bound(used_cells.begin(), used_cells.end(), choices[i]);
+                remapped.push_back(static_cast<uint32_t>(it - used_cells.begin()));
+            }
+            choices = remapped.data();
+        }
+
+        constexpr uint32_t kNone = 0xFFFFFFFFu;
+        std::vector<uint32_t> match_cell(static_cast<std::size_t>(distinct_cells), kNone);
+        std::vector<uint64_t> visited_cell(static_cast<std::size_t>(distinct_cells), 0u);
+        std::vector<uint32_t> unit_cell(static_cast<std::size_t>(units), kNone);
+
+        struct Frame {
+            uint32_t unit;
+            uint32_t next;
+            uint32_t chosen;
+        };
+
+        std::vector<Frame> stack;
+        uint64_t visit_stamp = 0u;
+
+        const auto apply_stack = [&]() {
+            for (const Frame& frame : stack) {
+                match_cell[frame.chosen] = frame.unit;
+                unit_cell[frame.unit] = frame.chosen;
+            }
+        };
+
+        // Push a unit, preferring its first currently empty candidate. If one
+        // exists, the stack already forms a complete augmenting path and is
+        // applied immediately. The returned value says whether it succeeded.
+        const auto push_unit = [&](uint32_t unit) -> bool {
+            Frame frame{unit, offsets[unit], kNone};
+            const uint32_t end = offsets[unit + 1u];
+            for (uint32_t pos = frame.next; pos < end; ++pos) {
+                const uint32_t cell = choices[pos];
+                if (match_cell[cell] == kNone) {
+                    frame.chosen = cell;
+                    stack.push_back(frame);
+                    apply_stack();
+                    return true;
+                }
+            }
+            stack.push_back(frame);
+            return false;
+        };
+
+        const auto augment = [&](uint32_t root) -> bool {
+            ++visit_stamp;
+            stack.clear();
+            if (push_unit(root)) {
+                return true;
+            }
+
+            while (!stack.empty()) {
+                Frame& top = stack.back();
+                const uint32_t end = offsets[top.unit + 1u];
+                bool descended = false;
+
+                while (top.next < end) {
+                    const uint32_t cell = choices[top.next++];
+                    if (visited_cell[cell] == visit_stamp) {
+                        continue;
+                    }
+                    visited_cell[cell] = visit_stamp;
+
+                    const uint32_t occupant = match_cell[cell];
+                    if (occupant == kNone) {
+                        top.chosen = cell;
+                        apply_stack();
+                        return true;
+                    }
+
+                    top.chosen = cell;
+                    if (push_unit(occupant)) {
+                        return true;
+                    }
+                    descended = true;
+                    break;
+                }
+
+                if (!descended) {
+                    stack.pop_back();
+                }
+            }
+            return false;
+        };
+
+        for (uint32_t u = 0u; u < units; ++u) {
+            if (!augment(u)) {
+                return 0;
+            }
+        }
+
+        for (uint32_t u = 0u; u < units; ++u) {
+            if (unit_cell[u] >= distinct_cells) {
+                return 0;
+            }
+        }
+        for (uint32_t u = 0u; u < units; ++u) {
+            results[u] = used_cells.empty() ? unit_cell[u] : used_cells[unit_cell[u]];
+        }
+        return 1;
+    } catch (...) {
+        return 0;
+    }
+}
+
+const PhobosPlacingV1 kPhobosPlacingApi = {
+    static_cast<uint32_t>(sizeof(PhobosPlacingV1)),
+    &ScheduleImpl,
+    &AssignImpl
+};
+
+} // namespace
+
+extern "C" const PhobosPlacingV1* __cdecl PhobosPlacingAPI() {
+    return &kPhobosPlacingApi;
+}

@@ -57,6 +57,7 @@ const wchar_t* __cdecl Localize(void*, const char* key) { return !strcmp(key, "T
 #include "house_actions.inc"
 #include "mission.inc"
 #include "build_limits.inc"
+#include "placing_check.inc"
 #include "provider_rules_check.inc"
 #include "banner.inc"
 #include "drop_crate.inc"
@@ -97,6 +98,7 @@ int wmain(int argc, wchar_t** argv)
         const PhobosMapStrikeV1* strike{};
         const PhobosHouseActionsV1* house{};
         const PhobosMissionV1* mission{};
+        const PhobosPlacingV1* placing{};
         const PhobosAdjacencyV1* adjacency{};
         const PhobosBuildLimitsV1* limits{};
         const PhobosBannerV1* banners{};
@@ -126,6 +128,8 @@ int wmain(int argc, wchar_t** argv)
                 t.chrono = static_cast<const PhobosTeamChronoV1*>(table);
             if (!strcmp(name,PH_TEAM_LOAD_SERVICE) && bytes == sizeof(*t.load))
                 t.load = static_cast<const PhobosTeamLoadV1*>(table);
+            if (!strcmp(name,PH_PLACING_SERVICE) && bytes >= sizeof(*t.placing))
+                t.placing = static_cast<const PhobosPlacingV1*>(table);
             if (!strcmp(name,PH_ADJACENCY_SERVICE) && bytes >= sizeof(*t.adjacency))
                 t.adjacency = static_cast<const PhobosAdjacencyV1*>(table);
             if (!strcmp(name,PH_BUILD_LIMITS_SERVICE) && bytes == sizeof(*t.limits))
@@ -171,6 +175,7 @@ int wmain(int argc, wchar_t** argv)
     CheckStrike(tables.strike,Verify);
     CheckHouseActions(tables.house,Verify);
     CheckMission(tables.mission,Verify);
+    CheckPlacing(tables.placing,Verify);
     CheckProviderRules(Verify);
     Verify(tables.adjacency && tables.adjacency->struct_size>=sizeof(PhobosAdjacencyV1) &&
         tables.adjacency->flags && !tables.adjacency->flags(1),"standalone adjacency service");

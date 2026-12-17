@@ -17,7 +17,7 @@
 
 **建造范围**
 
-Phobos-x64 单独加载时通过 [Phobos.Adjacency v1](sdk/adjacency_api.h) 和 [yr.construction.providers v1](sdk/range_policy.h) 按待建建筑的 Adjacent 检查离线手动放置。未配置有效限制、也没有额外范围来源时沿用宿主判定。万花镜提供 yr.construction.range v1，阵营节的 Construction.AdjacentProvider 可改用周边建筑各自的范围，Construction.UnlimitedPlacement 优先。旧版未提供 Phobos.Adjacency 时仍可走原有双插件路径。建筑名单、施工状态和严格禁建距离见 [建筑邻接](README.md#p06-建筑邻接)。[yr.construction.extra_providers v1](sdk/range_extras.h) 允许步兵、载具、飞机和建筑以自身坐标额外提供范围，始终使用待建建筑的 Adjacent。范围填色和占位单位自动让路仍待移植。
+Phobos-x64 单独加载时通过 [Phobos.Adjacency v1](sdk/adjacency_api.h) 和 [yr.construction.providers v1](sdk/range_policy.h) 按待建建筑的 Adjacent 检查离线手动放置。未配置有效限制、也没有额外范围来源时沿用宿主判定。万花镜提供 yr.construction.range v1，阵营节的 Construction.AdjacentProvider 可改用周边建筑各自的范围，Construction.UnlimitedPlacement 优先。旧版未提供 Phobos.Adjacency 时仍可走原有双插件路径。建筑名单、施工状态和严格禁建距离见 [建筑邻接](README.md#p06-建筑邻接)。[yr.construction.extra_providers v1](sdk/range_extras.h) 允许步兵、载具、飞机和建筑以自身坐标额外提供范围，始终使用待建建筑的 Adjacent。范围填色仍待移植。离线手动放置时，[Phobos.ExtendedBuildingPlacing v1](sdk/placing_api.h) 可为主工厂和万花镜独立产线的已完工建筑安排让路。宿主按成品身份重查原产线，放置成功后由对应产线结算。Construction.PlaceFirst 的未付款地基不参与等待。
 
 **P04 共享接口**
 
