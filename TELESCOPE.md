@@ -6,7 +6,7 @@
 
 - Phobos.MapVariables v1 通过 [回调表](sdk/map_variables.h) 访问引擎管理的变量。地图动作、小队脚本与地图事件分别分派。Phobos 的小队脚本 18000–18071 不会占用万花镜的同号地图动作。吊运小队脚本仍预留 20000、20001，Phobos 分支突袭使用 20002、20003。编号清单见同级引擎的 modern/PHOBOS-EXTENSION.md。
 - [10103 装载接口](sdk/team_load_api.h)在等待空中载具降落前查询可选的 Kaleidoscope.CarryallBoarding v1。它接收两个借用的 YR_TechnoRefV1，依次表示运输载具和乘员。仅 PENDING 可开始调度并结束本次执行。DECLINED 跳过这对对象，NATIVE 交回原生流程，后二者不得修改成员或队列。服务缺席时直接采用原生流程。Telescope-x64 尚未提供此服务，已用接口测试覆盖三种返回值。
-- 地图规则版本 10 包括变量、地图动作、通用命令、权重、流程脚本及 [Phobos.TeamCombat v1](sdk/team_combat_api.h) 的攻击、移动和目标列表，另含 [Phobos.TeamRaid v1](sdk/team_raid_api.h) 的 20002、20003 及突袭条件。中间的 8,2 使用原生卸载。新增 [Phobos.AIConditions v1](sdk/ai_conditions_api.h)，包括嵌套条件、科技等级、国家科技线路与已选线路的同步。版本 11 额外要求上述登机服务。加载 [Phobos.MapEvents v1](sdk/map_events_api.h) 的组合对应版本 12 和 13，其中 13 启用登机服务。加载 [Phobos.MapStrike v1](sdk/strike_api.h) 后对应版本为 14 和 15，其中 15 启用特殊登机服务。继续加载 [Phobos.HouseActions v1](sdk/house_actions_api.h) 后对应版本为 16 和 17，其中 17 启用特殊登机服务。事件 601、602、604、605 和动作 505、506、606–610 不占用万花镜编号。开局规则摘要、原生录像和存档核对此项。万花镜其余玩法服务仍受各自会话限制。
+- 地图规则版本 10 包括变量、地图动作、通用命令、权重、流程脚本及 [Phobos.TeamCombat v1](sdk/team_combat_api.h) 的攻击、移动和目标列表，另含 [Phobos.TeamRaid v1](sdk/team_raid_api.h) 的 20002、20003 及突袭条件。中间的 8,2 使用原生卸载。新增 [Phobos.AIConditions v1](sdk/ai_conditions_api.h)，包括嵌套条件、科技等级、国家科技线路与已选线路的同步。版本 11 额外要求上述登机服务。加载 [Phobos.MapEvents v1](sdk/map_events_api.h) 的组合对应版本 12 和 13，其中 13 启用登机服务。加载 [Phobos.MapStrike v1](sdk/strike_api.h) 后对应版本为 14 和 15，其中 15 启用特殊登机服务。继续加载 [Phobos.HouseActions v1](sdk/house_actions_api.h) 后对应版本为 16 和 17，其中 17 启用特殊登机服务。再加载 [Phobos.Mission v1](sdk/mission_api.h) 后对应版本为 18 和 19，其中 19 启用特殊登机服务。事件 601、602、604、605 和动作 500、505、506、513、606–610 不占用万花镜编号。开局规则摘要、原生录像和存档核对此项。万花镜其余玩法服务仍受各自会话限制。
 
 **P06 建筑排队**
 
