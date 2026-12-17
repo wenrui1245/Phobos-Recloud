@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "adjacency_api.h"
 #include <cstring>
 #include <algorithm>
 #include <cstddef>
@@ -10,7 +11,10 @@
 namespace PhobosPlacement {
 class ProviderRules {
 public:
-    void clear() noexcept { rules_.clear(); }
+    void clear() noexcept {
+        rules_.clear();
+        noAreaDuringBuildupCount_ = 0;
+    }
     void add(int index, bool noAreaDuringBuildup, const char* allowedIDs, const char* disallowedIDs,
              bool prohibit, int (__cdecl *find)(const char*)) {
         if (index < 0) return;
@@ -20,10 +24,25 @@ public:
             rules_.resize(i+1);
         }
         Rule& r = rules_[i];
+        if (r.noAreaDuringBuildup != noAreaDuringBuildup) {
+            if (noAreaDuringBuildup) ++noAreaDuringBuildupCount_;
+            else --noAreaDuringBuildupCount_;
+        }
         r.noAreaDuringBuildup = noAreaDuringBuildup;
         r.prohibit = prohibit;
         r.allow = parse(allowedIDs, find);
         r.disallow = parse(disallowedIDs, find);
+    }
+    uint32_t flags(int target) const noexcept {
+        const Rule* t = rule(target);
+        uint32_t result = 0;
+        if (noAreaDuringBuildupCount_ != 0 ||
+            (t && (!t->allow.empty() || !t->disallow.empty()))) {
+            result |= PH_ADJ_FILTER;
+        }
+        if (t && t->prohibit && !t->disallow.empty()) result |= PH_ADJ_VETO;
+        if (t && t->noAreaDuringBuildup) result |= PH_ADJ_NO_BUILDUP;
+        return result;
     }
     int test(int target, int provider, bool sameOwner, bool underConstruction) const noexcept {
         const Rule* p = rule(provider);
@@ -71,6 +90,7 @@ public:
     }
 private:
     std::vector<Rule> rules_;
+    std::size_t noAreaDuringBuildupCount_ = 0;
 };
 
 class ExtraRules {

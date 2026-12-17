@@ -17,7 +17,7 @@
 
 **建造范围**
 
-Phobos-x64 通过 [yr.construction.providers v1](sdk/range_policy.h) 提供建筑范围过滤，万花镜通过 yr.construction.range v1 提供阵营和建筑策略。宿主同时取得两张服务表后才启用离线手动放置扩展。建筑提供者自身的 NoBuildAreaOnBuildup 优先，其次检查目标建筑的 Adjacent.Allowed，再按己方提供者的 Adjacent.Disallowed 和 Adjacent.Disallowed.Prohibit 判定。名单按规则和地图层配置，运行期只使用类型编号。未接入非建筑 ExtraBaseNormal、单独的禁止距离及范围填色。
+Phobos-x64 单独加载时通过 [Phobos.Adjacency v1](sdk/adjacency_api.h) 和 [yr.construction.providers v1](sdk/range_policy.h) 按待建建筑的 Adjacent 检查离线手动放置。未配置有效限制、也没有额外范围来源时沿用宿主判定。万花镜提供 yr.construction.range v1，阵营节的 Construction.AdjacentProvider 可改用周边建筑各自的范围，Construction.UnlimitedPlacement 优先。旧版未提供 Phobos.Adjacency 时仍可走原有双插件路径。建筑名单、施工状态和严格禁建距离见 [建筑邻接](README.md#p06-建筑邻接)。[yr.construction.extra_providers v1](sdk/range_extras.h) 允许步兵、载具、飞机和建筑以自身坐标额外提供范围，始终使用待建建筑的 Adjacent。范围填色和占位单位自动让路仍待移植。
 
 **P04 共享接口**
 

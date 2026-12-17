@@ -42,6 +42,8 @@ extern "C" const PhobosTeamOrdersV1* PhobosTeamOrdersAPI();
 extern "C" const PhobosMapActionsV1* PhobosMapActionsAPI();
 #include "queue_policy.h"
 #include "range_policy.h"
+#include "adjacency_api.h"
+extern "C" const PhobosAdjacencyV1* PhobosAdjacencyAPI();
 #include "range_extras.h"
 extern "C" const YR_RangeExtrasV1* PhobosRangeExtrasAPI();
 extern "C" const YR_RangeFilterV1* PhobosProvidersAPI();
@@ -345,6 +347,7 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
                 || publish(registry->context, PH_MAP_ACTIONS_SERVICE, 1, PhobosMapActionsAPI(), sizeof(PhobosMapActionsV1))
                 || publish(registry->context, PH_TECHNO_POLICY_SERVICE, 1, PhobosTechnoPolicyAPI(), sizeof(PhobosTechnoPolicyV1))
                 || publish(registry->context, YR_QUEUE_POLICY_SERVICE, 1, PhobosQueuePolicyAPI(), sizeof(YR_QueuePolicyV1))
+                || publish(registry->context, PH_ADJACENCY_SERVICE, 1, PhobosAdjacencyAPI(), sizeof(PhobosAdjacencyV1))
                 || publish(registry->context, YR_RANGE_FILTER_SERVICE, 1, PhobosProvidersAPI(), sizeof(YR_RangeFilterV1))
                 || publish(registry->context, YR_RANGE_EXTRAS_SERVICE, 1, PhobosRangeExtrasAPI(), sizeof(YR_RangeExtrasV1))
                 || publish(registry->context, "Phobos.HUD", 1, &hud, sizeof(hud));

@@ -111,6 +111,15 @@ void __cdecl addProvider(const YR_SidebarConfigV2* cfg,YR_RangeHas has,YR_RangeF
     } catch (...) { invalidProviders=true; }
 }
 }
+extern "C" const PhobosAdjacencyV1* PhobosAdjacencyAPI()
+{
+    static const PhobosAdjacencyV1 api{sizeof(api),
+        [](int32_t target)->uint32_t {
+            return invalidProviders ? (PH_ADJ_FILTER | PH_ADJ_VETO) : providers.flags(target);
+        }};
+    return &api;
+}
+
 extern "C" const YR_RangeFilterV1* PhobosProvidersAPI()
 {
     static const YR_RangeFilterV1 api{sizeof(api),

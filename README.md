@@ -36,7 +36,7 @@ DLL 输出到 `build/v145-x64/Release/Phobos-x64.dll`。独立编译使用 [SDK 
 | P03 | 双向服务、SelectedDisplay、超武侧栏、协议按钮、换肤及字幕 | 第三批已接入，待实机与协议系统 |
 | P04 | 类型规则、对象引用和同步基础 | 五项规则已接入存档、联机握手与原生录像校验，待实机验证 |
 | P05 | 地图与小队脚本 | 整数变量、地图动作、10000–10017、10050–10061、10100–10105、12000–12002、14000–14004、16000–16005、[20002–20003](#p05-工程师突袭)、[AI 触发条件与科技线路](#p05-ai-触发条件与科技线路)、[所属方动作 606–610](#p05-所属方动作)、[地图存档与任务计时器](#p05-地图存档与任务计时器)、[死亡掉箱](#p05-死亡掉箱)、[地图横幅](#p05-地图横幅) 已接入，待实机 |
-| P06 | 经济、建造与运输 | [建造限制组](#p06-建造限制组) 已接入，待实机 |
+| P06 | 经济、建造与运输 | [建造限制组](#p06-建造限制组)、[建筑邻接](#p06-建筑邻接) 已接入，待实机 |
 | P07–P10 | 对象效果、战斗、AI、环境与发布 | 后续批次 |
 
 - 同级引擎仓库的 modern/PHOBOS-EXTENSION.md 保留各批次接点、配置示例和回归记录。
@@ -613,6 +613,29 @@ BuildLimitGroup.NotBuildableIfQueueMatch=yes
 - `BuildLimitGroup.ExtraLimit.Types` 列出提供额外名额的类型，`BuildLimitGroup.ExtraLimit.Nums` 逐项指定每个实例增加的名额，使用实际持有数，不乘权重。`BuildLimitGroup.ExtraLimit.MaxCount` 逐项限制计入的实例数，`BuildLimitGroup.ExtraLimit.MaxNum` 限制加成后的最终上限，缺省或非正数均不限。
 
 [Phobos.BuildLimits v1](sdk/build_limits_api.h) 只判断是否允许生产。与 Phobos-Mix 的差异是查询时不会主动撤单或退款。额外名额消失后，已开工产品沿用宿主流程，等待订单轮到开工时按当时的持有量重新检查。需要配套 x64 宿主，地图规则版本 24 或 25，存档版本 21，与旧版存档不兼容。
+
+## P06 建筑邻接
+
+在离线战役或遭遇战中，手动摆放建筑时可以限定哪些建筑提供建造范围。单独加载 Phobos-x64 即可使用。以下示例只允许从盟军建造场或发电厂延伸，发电厂施工期间暂不提供范围。
+
+```ini
+[GAPILE]
+Adjacent=2
+Adjacent.Allowed=GACNST,GAPOWR
+
+[GAPOWR]
+NoBuildAreaOnBuildup=yes
+```
+
+将标签写入已有类型节。地图同名键优先，空名单可清除规则中的名单。新增布尔值默认均为 `no`。
+
+- 待建建筑的 `Adjacent` 表示两者边缘之间最多可留多少格，0 允许紧邻。普通路径按待建建筑的宽高检查周边，忽略占地框内部。实际占地、地形和视野仍由宿主判定。
+- 先排除设置了 `NoBuildAreaOnBuildup=yes` 且仍在施工的建筑，再检查 `Adjacent.Allowed`。未设置允许名单时不限制类型。盟友还须满足对局允许借用盟友建造范围及其建筑自身的资格。
+- `Adjacent.Disallowed` 排除己方指定建筑。加上 `Adjacent.Disallowed.Prohibit=yes` 后，符合前述筛选的禁建来源可以否决整个位置，即使附近还有其他有效来源。正数 `Adjacent.Disallowed.ProhibitDistance` 单独指定否决距离，默认 0 沿用正常距离。覆盖范围以外跳过严格禁令。
+- `[General]` 中的 `CheckExtraBaseNormal=yes` 开启额外范围。给来源类型设置 `ExtraBaseNormal=yes`，需要共享给盟友时再加 `ExtraBaseForAllyBuilding=yes`。步兵、载具、飞机和建筑均可按自身坐标提供范围。待建建筑可用 `Adjacent.AllowedExtra` 和 `Adjacent.DisallowedExtra` 筛选这些来源，禁止名单优先。额外范围不能抵消严格禁令。
+- [万花镜联动](TELESCOPE.md) 可切换到周边建筑各自的半径。额外来源始终使用待建建筑的半径。
+
+当前不在联机、录像录制或回放中启用。读档时按可用的规则和地图重新配置。此批不包含 `ExtendedBuildingPlacing` 自动让路或范围填色。
 
 ## 来源
 
