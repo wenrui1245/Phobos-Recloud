@@ -176,6 +176,7 @@ int wmain(int argc, wchar_t** argv)
     CheckHouseActions(tables.house,Verify);
     CheckMission(tables.mission,Verify);
     CheckPlacing(tables.placing,Verify);
+    CheckAutoPlace(reinterpret_cast<const PhobosPlacingAutoV1*>(tables.placing),Verify);
     CheckProviderRules(Verify);
     Verify(tables.adjacency && tables.adjacency->struct_size>=sizeof(PhobosAdjacencyV1) &&
         tables.adjacency->flags && !tables.adjacency->flags(1),"standalone adjacency service");

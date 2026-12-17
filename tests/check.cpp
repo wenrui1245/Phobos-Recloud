@@ -85,8 +85,10 @@ int wmain(int argc, wchar_t** argv)
     CheckPlacing(static_cast<const PhobosPlacingV1*>(game.FindService(
         PH_PLACING_SERVICE,1,sizeof(PhobosPlacingV1))),Check);
     CheckProviderRules(Check);
+    CheckAutoPlace(static_cast<const PhobosPlacingAutoV1*>(game.FindService(
+        PH_PLACING_SERVICE,1,sizeof(PhobosPlacingAutoV1))),Check);
     Check(!game.FindService(PH_PLACING_SERVICE,2,sizeof(PhobosPlacingV1)) &&
-        !game.FindService(PH_PLACING_SERVICE,1,sizeof(PhobosPlacingV1)+1),"evacuation ABI fallback");
+        !game.FindService(PH_PLACING_SERVICE,1,sizeof(PhobosPlacingAutoV1)+1),"evacuation ABI fallback");
     const auto* adjacency=static_cast<const PhobosAdjacencyV1*>(
         game.FindService(PH_ADJACENCY_SERVICE,1,sizeof(PhobosAdjacencyV1)));
     Check(adjacency && adjacency->flags && !adjacency->flags(0) &&

@@ -20,4 +20,17 @@ typedef struct PhobosPlacingV1 {
     int32_t (__cdecl *assign)(uint32_t units, uint32_t cells, uint32_t edges,
         const uint32_t* offsets, const uint32_t* choices, uint32_t* results);
 } PhobosPlacingV1;
+
+// Optional tail for native DeploysInto and AI placement. Legacy clients can
+// still request only PhobosPlacingV1. All calls are pure, with no retained data.
+enum { PH_AUTO_DEPLOY = 1, PH_AUTO_AI = 2 };
+enum { PH_AUTO_CLEAR = 0, PH_AUTO_MOBILE = 1, PH_AUTO_BLOCKED = 2 };
+enum { PH_AUTO_ABORT = 0, PH_AUTO_PLACE = 1, PH_AUTO_WAIT = 2, PH_AUTO_MOVE = 3 };
+typedef struct PhobosPlacingAutoV1 {
+    PhobosPlacingV1 base;
+    // Elapsed since first blocked attempt, elapsed since last evacuation order
+    // (UINT32_MAX on first attempt). Delay is in game frames, nonzero for WAIT and MOVE.
+    uint32_t (__cdecl *decide)(uint32_t kind, uint32_t state, uint32_t elapsed,
+        uint32_t since_move, uint32_t* delay);
+} PhobosPlacingAutoV1;
 #pragma pack(pop)

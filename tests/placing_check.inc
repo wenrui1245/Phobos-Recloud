@@ -220,3 +220,113 @@ static void CheckPlacing(const PhobosPlacingV1* api, void (*verify)(bool, const 
     verify(error_results[0] == 0xDEADBEEFu,
            "invalid empty task leaves results untouched");
 }
+
+static void CheckAutoPlace(const PhobosPlacingAutoV1* api,
+                           void (*verify)(bool, const char*)) {
+    if (verify == nullptr) {
+        return;
+    }
+    if (api == nullptr || api->base.struct_size < sizeof(*api) || api->decide == nullptr) {
+        verify(false, "Auto placing API and decide callback must be non-null");
+        return;
+    }
+
+    auto expect = [&](uint32_t kind, uint32_t state, uint32_t elapsed,
+                      uint32_t since_move, bool pass_delay,
+                      uint32_t want_action, uint32_t want_delay,
+                      const char* what) {
+        uint32_t delay = 0xDEADBEEFu;
+        const uint32_t action = api->decide(
+            kind, state, elapsed, since_move, pass_delay ? &delay : nullptr);
+        bool ok = action == want_action;
+        if (pass_delay && delay != want_delay) {
+            ok = false;
+        }
+        verify(ok, what);
+    };
+
+    const uint32_t kinds[] = { PH_AUTO_DEPLOY, PH_AUTO_AI };
+    const uint32_t invalid_kinds[] = { 0u, 3u, UINT32_MAX };
+    const uint32_t invalid_states[] = { 3u, UINT32_MAX };
+
+    expect(PH_AUTO_DEPLOY, PH_AUTO_CLEAR, 0u, 0u, false, PH_AUTO_ABORT, 0u,
+        "DeploysInto rejects a null delay");
+    expect(PH_AUTO_AI, PH_AUTO_MOBILE, 0u, 0u, false, PH_AUTO_ABORT, 0u,
+        "AI rejects a null delay");
+
+    for (uint32_t bad_kind : invalid_kinds) {
+        expect(bad_kind, PH_AUTO_CLEAR, 0u, 0u, true, PH_AUTO_ABORT, 0u,
+            "Invalid placement kind aborts and clears delay");
+        expect(bad_kind, PH_AUTO_MOBILE, 0u, 0u, true, PH_AUTO_ABORT, 0u,
+            "Invalid placement kind aborts for MOBILE and clears delay");
+    }
+
+    for (uint32_t kind : kinds) {
+        for (uint32_t bad_state : invalid_states) {
+            expect(kind, bad_state, 0u, 0u, true, PH_AUTO_ABORT, 0u,
+                "Invalid state aborts and clears delay for both roles");
+        }
+        expect(kind, PH_AUTO_BLOCKED, 0u, 0u, true, PH_AUTO_ABORT, 0u,
+            "Hard obstacle state aborts and clears delay for both roles");
+    }
+
+    const uint32_t clear_elapsed[] = { 0u, 239u, 240u, 241u, UINT32_MAX };
+    for (uint32_t kind : kinds) {
+        for (uint32_t elapsed : clear_elapsed) {
+            expect(kind, PH_AUTO_CLEAR, elapsed, UINT32_MAX, true,
+                PH_AUTO_PLACE, 0u,
+                "CLEAR places at and beyond timeout for both roles");
+        }
+    }
+
+    const uint32_t timeout_elapsed[] = { 240u, 241u, UINT32_MAX };
+    for (uint32_t kind : kinds) {
+        for (uint32_t elapsed : timeout_elapsed) {
+            expect(kind, PH_AUTO_MOBILE, elapsed, UINT32_MAX, true,
+                PH_AUTO_ABORT, 0u,
+                "MOBILE timeout aborts before any move for both roles");
+        }
+        expect(kind, PH_AUTO_MOBILE, 0u, UINT32_MAX, true, PH_AUTO_MOVE, 8u,
+            "First MOBILE attempt orders a move for both roles");
+        expect(kind, PH_AUTO_MOBILE, 239u, UINT32_MAX, true, PH_AUTO_MOVE, 1u,
+            "First move remains allowed just before timeout for both roles");
+        expect(kind, PH_AUTO_MOBILE, 17u, 40u, true, PH_AUTO_MOVE, 7u,
+            "MOBILE interval of 40 frames orders a move for both roles");
+        expect(kind, PH_AUTO_MOBILE, 41u, 41u, true, PH_AUTO_MOVE, 7u,
+            "MOBILE interval above 40 frames orders a move for both roles");
+    }
+
+    struct WaitCase {
+        uint32_t elapsed;
+        uint32_t since_move;
+        uint32_t delay;
+        const char* what;
+    };
+    const WaitCase wait_cases[] = {
+        { 0u, 0u, 8u, "Aligned MOBILE wait uses the 8-frame check cadence" },
+        { 8u, 8u, 8u, "Aligned MOBILE wait repeats every 8 frames" },
+        { 32u, 32u, 8u, "MOBILE wait caps at the next move boundary" },
+        { 33u, 33u, 7u, "MOBILE wait reaches the move boundary from frame 33" },
+        { 39u, 39u, 1u, "MOBILE wait reaches the move boundary from frame 39" },
+        { 34u, 39u, 1u, "MOBILE wait is capped by the next move opportunity" },
+        { 239u, 0u, 1u, "MOBILE wait is capped by the timeout boundary" },
+        { 238u, 0u, 2u, "Unaligned MOBILE wait respects the timeout boundary" },
+        { 233u, 0u, 7u, "Unaligned MOBILE wait targets the final check" },
+        { 232u, 0u, 8u, "MOBILE wait at frame 232 reaches timeout exactly" },
+        { 231u, 0u, 1u, "Unaligned MOBILE wait targets the next 8-frame check" },
+        { 237u, 0u, 3u, "Unaligned MOBILE wait near timeout stays in bounds" },
+        { 1u, 0u, 7u, "Unaligned first-frame wait targets frame 8" },
+        { 3u, 3u, 5u, "Unaligned MOBILE wait targets the next 8-frame check" },
+        { 7u, 0u, 1u, "Unaligned MOBILE wait reaches frame 8" },
+        { 41u, 1u, 7u, "Post-move unaligned wait targets frame 48" },
+        { 225u, 0u, 7u, "Unaligned MOBILE wait targets the next check" },
+        { 223u, 32u, 1u, "Unaligned wait prefers the nearer move boundary" },
+        { 239u, 38u, 1u, "Unaligned wait combines move and timeout caps" }
+    };
+    for (uint32_t kind : kinds) {
+        for (const WaitCase& c : wait_cases) {
+            expect(kind, PH_AUTO_MOBILE, c.elapsed, c.since_move, true,
+                PH_AUTO_WAIT, c.delay, c.what);
+        }
+    }
+}

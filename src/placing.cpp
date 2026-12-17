@@ -182,14 +182,28 @@ int32_t __cdecl AssignImpl(uint32_t units, uint32_t cells, uint32_t edges,
     }
 }
 
-const PhobosPlacingV1 kPhobosPlacingApi = {
-    static_cast<uint32_t>(sizeof(PhobosPlacingV1)),
-    &ScheduleImpl,
-    &AssignImpl
+uint32_t __cdecl DecideImpl(uint32_t kind, uint32_t state, uint32_t elapsed,
+                            uint32_t since_move, uint32_t* delay) {
+    if (!delay) return PH_AUTO_ABORT;
+    *delay=0;
+    if (kind!=PH_AUTO_DEPLOY && kind!=PH_AUTO_AI) return PH_AUTO_ABORT;
+    // A clear site on the deadline can still complete. Use relative intervals
+    // so a delayed native mission tick never skips the next evacuation.
+    if (state==PH_AUTO_CLEAR) return PH_AUTO_PLACE;
+    if (state!=PH_AUTO_MOBILE || elapsed>=240u) return PH_AUTO_ABORT;
+    *delay=8u-elapsed%8u;
+    if (since_move>=40u) return PH_AUTO_MOVE;
+    *delay=std::min(*delay,40u-since_move);
+    return PH_AUTO_WAIT;
+}
+
+const PhobosPlacingAutoV1 kPhobosPlacingApi = {
+    { sizeof(PhobosPlacingAutoV1), &ScheduleImpl, &AssignImpl },
+    &DecideImpl
 };
 
 } // namespace
 
 extern "C" const PhobosPlacingV1* __cdecl PhobosPlacingAPI() {
-    return &kPhobosPlacingApi;
+    return &kPhobosPlacingApi.base;
 }
