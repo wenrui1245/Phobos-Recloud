@@ -24,7 +24,7 @@ DLL 输出到 `build/v145-x64/Release/Phobos-x64.dll`。独立编译使用 [SDK 
 ..\ra2-decomp\tools\start-phobos-x64.ps1 -GameDir 'D:\CnC：War of Dawn vR1.0.0' -PluginPath '.\build\v145-x64\Release\Phobos-x64.dll' -CheckOnly
 ```
 
-引擎也可以通过 YR_PHOBOS_DIR 引入这个仓库。此时用引擎接口头构建，输出到引擎 Release 目录。引擎内的测试链接真实宿主，独立测试从导出入口加载 DLL。修改接口时保持 V2 前缀和调用约定，更新 SDK 快照并分别跑两组测试。
+引擎可通过 `cmake --preset v145-x64 -DYR_PHOBOS_DIR=../Phobos-x64` 显式启用联合构建。DLL 始终使用本仓库的 SDK，联合构建时输出到引擎 Release 目录。引擎内的测试链接真实宿主，独立测试从导出入口加载 DLL。修改接口时保持 V2 前缀和调用约定，更新 SDK 快照并分别跑两组测试。
 
 ## 进度
 
