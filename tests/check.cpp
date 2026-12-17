@@ -5,6 +5,7 @@
 #include "strike.inc"
 #include "house_actions.inc"
 #include "mission.inc"
+#include "build_limits.inc"
 #include "banner.inc"
 #include "drop_crate.inc"
 #include "team_scripts.inc"
@@ -79,6 +80,8 @@ int wmain(int argc, wchar_t** argv)
         static_cast<const PhobosTeamOrdersV1*>(game.FindService(PH_TEAM_ORDERS_SERVICE,1,sizeof(PhobosTeamOrdersV1))),
         static_cast<const PhobosTeamLoadV1*>(game.FindService(PH_TEAM_LOAD_SERVICE,1,sizeof(PhobosTeamLoadV1))),
         static_cast<const PhobosMapActionsV1*>(game.FindService(PH_MAP_ACTIONS_SERVICE,1,sizeof(PhobosMapActionsV1))),Check);
+    CheckBuildLimits(static_cast<const PhobosBuildLimitsV1*>(game.FindService(
+        PH_BUILD_LIMITS_SERVICE,1,sizeof(PhobosBuildLimitsV1))),Check);
     CheckBanner(static_cast<const PhobosBannerV1*>(game.FindService(
         PH_BANNER_SERVICE,1,sizeof(PhobosBannerV1))),Check);
     CheckDropCrate(static_cast<const PhobosDropCrateV1*>(game.FindService(

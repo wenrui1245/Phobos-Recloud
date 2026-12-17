@@ -20,6 +20,8 @@ extern "C" const PhobosTeamCombatV1* PhobosTeamCombatAPI();
 #include "team_orders_api.h"
 #include "map_actions_api.h"
 #include "map_events_api.h"
+#include "build_limits_api.h"
+extern "C" const PhobosBuildLimitsV1* PhobosBuildLimitsAPI();
 #include "banner_api.h"
 extern "C" const PhobosBannerV1* PhobosBannerAPI();
 #include "drop_crate_api.h"
@@ -333,6 +335,7 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
                 || publish(registry->context, PH_TEAM_COMBAT_SERVICE, 1, PhobosTeamCombatAPI(), sizeof(PhobosTeamCombatV1))
                 || publish(registry->context, PH_TEAM_FLOW_SERVICE, 1, PhobosTeamFlowAPI(), sizeof(PhobosTeamFlowV1))
                 || publish(registry->context, PH_TEAM_ORDERS_SERVICE, 1, PhobosTeamOrdersAPI(), sizeof(PhobosTeamOrdersV1))
+                || publish(registry->context, PH_BUILD_LIMITS_SERVICE, 1, PhobosBuildLimitsAPI(), sizeof(PhobosBuildLimitsV1))
                 || publish(registry->context, PH_BANNER_SERVICE, 1, PhobosBannerAPI(), sizeof(PhobosBannerV1))
                 || publish(registry->context, PH_DROP_CRATE_SERVICE, 1, PhobosDropCrateAPI(), sizeof(PhobosDropCrateV1))
                 || publish(registry->context, PH_MISSION_SERVICE, 1, PhobosMissionAPI(), sizeof(PhobosMissionV1))

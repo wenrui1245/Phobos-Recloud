@@ -36,7 +36,8 @@ DLL 输出到 `build/v145-x64/Release/Phobos-x64.dll`。独立编译使用 [SDK 
 | P03 | 双向服务、SelectedDisplay、超武侧栏、协议按钮、换肤及字幕 | 第三批已接入，待实机与协议系统 |
 | P04 | 类型规则、对象引用和同步基础 | 五项规则已接入存档、联机握手与原生录像校验，待实机验证 |
 | P05 | 地图与小队脚本 | 整数变量、地图动作、10000–10017、10050–10061、10100–10105、12000–12002、14000–14004、16000–16005、[20002–20003](#p05-工程师突袭)、[AI 触发条件与科技线路](#p05-ai-触发条件与科技线路)、[所属方动作 606–610](#p05-所属方动作)、[地图存档与任务计时器](#p05-地图存档与任务计时器)、[死亡掉箱](#p05-死亡掉箱)、[地图横幅](#p05-地图横幅) 已接入，待实机 |
-| P06–P10 | 生产、对象效果、战斗、AI、环境与发布 | 后续批次 |
+| P06 | 经济、建造与运输 | [建造限制组](#p06-建造限制组) 已接入，待实机 |
+| P07–P10 | 对象效果、战斗、AI、环境与发布 | 后续批次 |
 
 - 同级引擎仓库的 modern/PHOBOS-EXTENSION.md 保留各批次接点、配置示例和回归记录。
 - [万花镜联动清单](TELESCOPE.md) 记录两个方向的接口和兼容要求。可通过 -CompanionPaths 附加同级 Telescope-x64 构建的 Kaleidoscope-x64.dll，单独使用 Phobos 时留空。
@@ -593,6 +594,25 @@ Hide=1,802,0,33,0,0,0,0,A
 - Duration 和 Delay 按绘制次数计算，均默认为 -1。负 Duration 持续显示。显示结束后，负 Delay 保持隐藏，非负值决定再次显示前等待的绘制次数。SHP.RefreshAfterDelay 默认关闭，开启后每次重新显示都从首帧开始。
 
 需要 [Phobos.Banner v1](sdk/banner_api.h) 和配套引擎。地图规则版本为 22，同时启用万花镜特殊登机服务时为 23。存档版本 20，旧存档需要开新局。横幅会保存类型配置、变量引用和播放进度，读档时重新加载本机素材。
+
+## P06 建造限制组
+
+以下配置让 LRFSV 与三种变体共享 9 个名额。限制只控制写有该配置的产品。要对四种形态同时生效，在另外三个已有的类型节里也写入这几行。
+
+```ini
+[LRFSV]
+BuildLimitGroup.Types=LRFSV,LRFSV2,LRFSVUP,LRFSVUP2
+BuildLimitGroup.Nums=9
+BuildLimitGroup.Factor=1
+BuildLimitGroup.NotBuildableIfQueueMatch=yes
+```
+
+- `BuildLimitGroup.Nums` 写一个数时合计整组，部署前后两种形态同时列入时各算一次。写与 `BuildLimitGroup.Types` 等长的多个数时逐项比较。未知成员、重复 ID 或数量不匹配会跳过该组，原有 `BuildLimit` 依然有效。
+- `BuildLimitGroup.Factor` 是该类型每个实例占用的名额，默认 1。比如剩余 1 个名额时，权重 2 的产品无法再下单。
+- `BuildLimitGroup.ContentIfAnyMatch=yes` 表示逐项比较时任一项到限即阻止生产，默认要求全部到限。`BuildLimitGroup.NotBuildableIfQueueMatch=yes` 让新订单同时检查等待队列。在产对象已进入持有计数时只算一次。两项默认均为 `no`，可在 `[General]` 设置，类型节可覆盖。地图同名键优先。
+- `BuildLimitGroup.ExtraLimit.Types` 列出提供额外名额的类型，`BuildLimitGroup.ExtraLimit.Nums` 逐项指定每个实例增加的名额，使用实际持有数，不乘权重。`BuildLimitGroup.ExtraLimit.MaxCount` 逐项限制计入的实例数，`BuildLimitGroup.ExtraLimit.MaxNum` 限制加成后的最终上限，缺省或非正数均不限。
+
+[Phobos.BuildLimits v1](sdk/build_limits_api.h) 只判断是否允许生产。与 Phobos-Mix 的差异是查询时不会主动撤单或退款。额外名额消失后，已开工产品沿用宿主流程，等待订单轮到开工时按当时的持有量重新检查。需要配套 x64 宿主，地图规则版本 24 或 25，存档版本 21，与旧版存档不兼容。
 
 ## 来源
 
