@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Local-only policy for Phobos-Mix SelectedButton/SelectedInfoClass.
 #include "../sdk/selected_display.h"
+#include "../sdk/factory_bars.h"
+#include <string_view>
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -31,6 +33,59 @@ int Number(const char* value, int fallback)
     char* end{};
     long parsed = strtol(value, &end, 10);
     return end != value && !*end ? int(parsed) : fallback;
+}
+
+// Phobos-Mix Rules/Body.cpp. Observers bypass the mask at draw time.
+int FactoryVisibility(std::string_view s, int fallback) noexcept
+{
+    int mask = 0;
+    if (s.empty()) return fallback;
+    for (;;) {
+        const auto comma = s.find(',');
+        auto t = s.substr(0,comma);
+        const auto first = t.find_first_not_of(" \t\r\n");
+        if (first == t.npos) return fallback;
+        t = t.substr(first,t.find_last_not_of(" \t\r\n")-first+1);
+        const auto is = [t](const char* name) {
+            return t.size() == strlen(name) && !_strnicmp(t.data(),name,t.size());
+        };
+        if (is("all")) mask |= 7;
+        else if (is("team") || is("allies")) mask |= 3;
+        else if (is("owner") || is("self")) mask |= 1;
+        else if (is("enemies") || is("enemy")) mask |= 4;
+        else if (!is("observer") && !is("observers") && !is("none")) return fallback;
+        if (comma == s.npos) return mask;
+        s.remove_prefix(comma+1);
+    }
+}
+
+void __cdecl FactoryStyle(const YR_SidebarConfigV2* cfg, YR_FactoryStyleV1* out) noexcept
+{
+    if (!out) return;
+    *out = {0,7,0,0,3,{}};
+    if (!cfg || !cfg->read) return;
+    for (const auto layer : {YR_INI_RULES,YR_INI_MAP}) {
+        char buf[512]{};
+        auto get = [&](const char* key) {
+            buf[0] = 0;
+            cfg->read(cfg->context,layer,"AudioVisual",key,buf,sizeof buf);
+            buf[sizeof(buf)-1] = 0;
+            return *buf != 0;
+        };
+        if (get("FactoryProgressDisplay")) {
+            if (Yes(buf)) out->enabled = 1;
+            else if (!_stricmp(buf,"no") || !_stricmp(buf,"false") || !strcmp(buf,"0")) out->enabled = 0;
+        }
+        if (get("FactoryProgressDisplay.VisibleToHouses")) out->visibility = FactoryVisibility(buf,out->visibility);
+        if (get("FactoryProgressDisplay.Pips")) out->frame = Number(buf,out->frame);
+        int x{},y{};
+        if (get("FactoryProgressDisplay.Offset") && sscanf_s(buf,"%d , %d",&x,&y)==2) {
+            out->x = x;
+            out->y = y;
+        }
+        if (get("ProgressDisplay.Buildings.PipsShape") && strlen(buf)<sizeof out->shape)
+            strcpy_s(out->shape,buf);
+    }
 }
 
 void __cdecl Configure(const YR_SidebarConfigV2* cfg, PhobosSelectedOptions* out)
@@ -178,3 +233,8 @@ extern "C" const void* PhobosSelectedAPI()
     return &api;
 }
 extern "C" uint32_t PhobosSelectedAPISize() { return sizeof(PhobosSelectedV1); }
+extern "C" const YR_FactoryBarsV1* PhobosFactoryBarsAPI()
+{
+    static const YR_FactoryBarsV1 api{sizeof(api), FactoryStyle};
+    return &api;
+}

@@ -2,6 +2,7 @@
 // Native implementation of Phobos-Mix sidebar options (Phobos.INI.cpp,
 // Ext/Side/Body.cpp and Misc/Hooks.UI.cpp). No engine C++ objects cross the ABI.
 #include "extension.h"
+#include "factory_bars.h"
 #include "cinema.h"
 #include "../sdk/companion_ui.h"
 #include "tooltip_api.h"
@@ -57,6 +58,7 @@ extern "C" const void* PhobosCameoOrderAPI();
 extern "C" uint32_t PhobosCameoOrderAPISize();
 
 extern "C" const void* PhobosSelectedAPI();
+extern "C" const YR_FactoryBarsV1* PhobosFactoryBarsAPI();
 extern "C" uint32_t PhobosSelectedAPISize();
 extern "C" const void* PhobosSWBarAPI();
 extern "C" uint32_t PhobosSWBarAPISize();
@@ -327,6 +329,7 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
             auto publish = registry->publish;
             return publish(registry->context, PH_AIRPORT_EXIT_SERVICE, 1, &AirportExitAPI, sizeof(AirportExitAPI))
                 || publish(registry->context, "Phobos.SelectedDisplay", 1, PhobosSelectedAPI(), PhobosSelectedAPISize())
+                || publish(registry->context, YR_FACTORY_BARS_SERVICE, 1, PhobosFactoryBarsAPI(), sizeof(YR_FactoryBarsV1))
                 || publish(registry->context, "Phobos.SWSidebar", 1, PhobosSWBarAPI(), PhobosSWBarAPISize())
                 || publish(registry->context, "Phobos.Tooltips", 1, PhobosTooltipAPI(), sizeof(PhobosTooltipV1))
                 || publish(registry->context, "Phobos.CameoOrder", 1, PhobosCameoOrderAPI(), PhobosCameoOrderAPISize())

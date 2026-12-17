@@ -2,6 +2,10 @@
 
 联动属于移植范围。以原 Phobos-Mix 和同级 Telescope（万花镜平台，main，889d05a）双方源码为基准。两个旧仓库继续负责 x86，保留原导出和回退。新 Phobos 独立仓库为 Phobos-x64。万花镜原生模块位于同级 Telescope-x64。多 DLL 注册、发现、断开与回退已接入，以下按能力分别跟踪。
 
+**P06 建筑生产进度**
+
+通过 [yr.display.factory_bars v1](sdk/factory_bars.h) 为宿主提供 AudioVisual 下的 FactoryProgressDisplay、Offset、Pips、VisibleToHouses 与 ProgressDisplay.Buildings.PipsShape。规则先于地图，观察者绕过归属名单。普通主工厂取所属方生产槽，建筑与防御分开。独立工厂由万花镜 yr.production.progress v1 按配置顺序提供两条进度，空闲不借用公共队列。宿主沿用建筑后绘制及当前可见性判断。未接入核心建造阶段。配置和测试见同级 Telescope-x64 的 README 与 PORTING。
+
 **P05 变量与编号**
 
 - Phobos.MapVariables v1 通过 [回调表](sdk/map_variables.h) 访问引擎管理的变量。地图动作、小队脚本与地图事件分别分派。Phobos 的小队脚本 18000–18071 不会占用万花镜的同号地图动作。吊运小队脚本仍预留 20000、20001，Phobos 分支突袭使用 20002、20003。编号清单见同级引擎的 modern/PHOBOS-EXTENSION.md。
