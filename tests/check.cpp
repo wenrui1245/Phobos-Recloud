@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "extension_host.h"
+#include "map_variables.inc"
+#include "map_events.inc"
+#include "strike.inc"
+#include "house_actions.inc"
+#include "team_scripts.inc"
+#include "team_flow.inc"
+#include "team_combat.inc"
+#include "team_raid.inc"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -58,6 +66,24 @@ int wmain(int argc, wchar_t** argv)
     GameExtensions::Module game(nullptr);
     Check(_wputenv_s(L"YR_X64_EXTENSION", argv[1]) == 0, "configuration");
     game.Load_Configured();
+    CheckRaidService(static_cast<const PhobosTeamRaidV1*>(game.FindService(PH_TEAM_RAID_SERVICE,1,sizeof(PhobosTeamRaidV1))),Check);
+    CheckCombatService(static_cast<const PhobosTeamCombatV1*>(game.FindService(PH_TEAM_COMBAT_SERVICE,1,sizeof(PhobosTeamCombatV1))),Check);
+    CheckFlowServices(
+        static_cast<const PhobosTeamFlowV1*>(game.FindService(PH_TEAM_FLOW_SERVICE,1,sizeof(PhobosTeamFlowV1))),
+        static_cast<const PhobosTeamRepairV1*>(game.FindService(PH_TEAM_REPAIR_SERVICE,1,sizeof(PhobosTeamRepairV1))),
+        static_cast<const PhobosTeamChronoV1*>(game.FindService(PH_TEAM_CHRONO_SERVICE,1,sizeof(PhobosTeamChronoV1))),Check);
+    CheckTeamScripts(
+        static_cast<const PhobosTeamOrdersV1*>(game.FindService(PH_TEAM_ORDERS_SERVICE,1,sizeof(PhobosTeamOrdersV1))),
+        static_cast<const PhobosTeamLoadV1*>(game.FindService(PH_TEAM_LOAD_SERVICE,1,sizeof(PhobosTeamLoadV1))),
+        static_cast<const PhobosMapActionsV1*>(game.FindService(PH_MAP_ACTIONS_SERVICE,1,sizeof(PhobosMapActionsV1))),Check);
+    CheckHouseActions(static_cast<const PhobosHouseActionsV1*>(game.FindService(
+        PH_HOUSE_ACTIONS_SERVICE,1,sizeof(PhobosHouseActionsV1))),Check);
+    CheckStrike(static_cast<const PhobosMapStrikeV1*>(game.FindService(
+        PH_STRIKE_SERVICE,1,sizeof(PhobosMapStrikeV1))),Check);
+    CheckMapEvents(static_cast<const PhobosMapEventsV1*>(game.FindService(
+        PH_MAP_EVENTS_SERVICE,1,sizeof(PhobosMapEventsV1))),Check);
+    CheckMapVariables(static_cast<const PhobosMapVariablesV1*>(game.FindService(
+        PH_MAP_VARIABLES_SERVICE,1,sizeof(PhobosMapVariablesV1))),Check);
     Check(game.HasSidebar() && game.NeedsSidebar(1, 1), "V2 activation");
     Settings opts;
     const YR_SidebarConfigV2 config{"Nod", &opts, Read, Localize};

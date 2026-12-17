@@ -29,12 +29,459 @@ DLL 输出到 `build/v145-x64/Release/Phobos-x64.dll`。独立编译使用 [SDK 
 | P00 | 原生 DLL 启停及接口协商 | Release 通过 |
 | P01 | 资金显示步长、电力差值、Weeds 计数 | 自动化通过，待实机 |
 | P02 | 矿车、四页签生产进度、超武计时器排序与百分比 | 自动化通过，待实机 |
-| P03 | 双向服务、SelectedDisplay、超武侧栏、协议按钮、换肤及字幕 | 待实现 |
-| P04–P10 | 类型和同步基础、地图脚本、生产、对象效果、战斗、AI、环境与发布 | 待实现 |
+| P03 | 双向服务、SelectedDisplay、超武侧栏、协议按钮、换肤及字幕 | 第三批已接入，待实机与协议系统 |
+| P04 | 类型规则、对象引用和同步基础 | 五项规则已接入存档、联机握手与原生录像校验，待实机验证 |
+| P05 | 地图与小队脚本 | 整数变量、地图动作、10000–10017、10050–10061、10100–10105、12000–12002、14000–14004、16000–16005、[20002–20003](#p05-工程师突袭)、[AI 触发条件与科技线路](#p05-ai-触发条件与科技线路)、[所属方动作 606–610](#p05-所属方动作) 已接入，待实机 |
+| P06–P10 | 生产、对象效果、战斗、AI、环境与发布 | 后续批次 |
 
-- [引擎移植计划及配置](../ra2-decomp/modern/PHOBOS-EXTENSION.md) 保留各批次接点、配置示例和回归记录。
-- [万花镜联动清单](TELESCOPE.md) 记录两个方向的接口和兼容要求。当前没有可运行的 x64 万花镜模块。
+- 同级引擎仓库的 modern/PHOBOS-EXTENSION.md 保留各批次接点、配置示例和回归记录。
+- [万花镜联动清单](TELESCOPE.md) 记录两个方向的接口和兼容要求。可通过 -CompanionPaths 附加同级 Telescope-x64 构建的 Kaleidoscope-x64.dll，单独使用 Phobos 时留空。
 - [插件源代码](src/sidebar.cpp)、[独立回归](tests/standalone.cpp) 和 [宿主回归](tests/check.cpp)。
+
+## P03 配置和验证
+
+- RA2MD.INI 的 [Phobos] 支持 SelectedDisplay.Enable、SelectedDisplay.Expand、SelectedDisplay.MaxCameo 和 SuperWeaponSidebar.RequiredSignificance。单选支持生命、弹药、载员和储矿。多选支持分组、滚动和筛选。
+- UIMD.INI 的 [Sidebar] 支持 SuperWeaponSidebar 及其 Pyramid、Interval、LeftOffset、CameoHeight、Max、MaxColumns 子项。各阵营的 SelectedInfo.* 和 SuperWeaponSidebar.*PCX 从规则读取。协议按钮素材由 [Sidebar] 的 SelectedDisplay.ProtocolButton 和 SelectedDisplay.ProtocolButtonPalette 提供，按钮还依赖万花镜的协议服务。
+- [GlobalControls] 的 SuperWeaponSidebarKeysEnabled 和 ToggleSuperWeaponSidebarKeyEnabled 控制注册，快捷键沿用 KeyboardMD.ini 的 FireTacticalSW1 至 FireTacticalSW10 和 Toggle Super Weapon Sidebar。就绪时首列前十项显示绑定键。键名超过 58 像素或未绑定时保留状态文字。
+- 载入页背景属于引擎资源接口。1920×1080、3840×2160 的 8 位 PCX 走页面路径，100 像素仅约束选中信息栏面板高度。详见引擎移植计划。
+
+### 图标提示与排列
+
+- UIMD.INI 的 [ToolTips] 支持 ExtendedToolTips、AnchoredToolTips、MaxWidth、CostLabel、PowerLabel、TimeLabel。标签读取 CSF，缺省使用 $、⚡、⌚。RA2MD.INI 的 [Phobos] 支持 ToolTipDescriptions、RealTimeTimers 和 RealTimeTimers.Adaptive。
+- 单位及超武节的 UIDescription 指向 CSF。单位的 UIDescription.Unbuildable 在引擎判定禁止建造时附加，不针对普通队列忙碌。地图同名键优先，<none> 可取消说明。显示内容最长 4095 个 UTF-16 代码单元，实际高度受战场视口限制。
+- [AudioVisual] 或阵营节可设置 ToolTip.Background.Color、ToolTip.Background.Opacity，阵营值优先。在 RA2MD.INI 的 [Phobos] 开启 ToolTipBlur=yes，再在规则的 [AudioVisual] 或阵营节设置 ToolTip.Background.BlurSize（0 到 64，默认 0）。WoD 各阵营使用 0.75。仅模糊半透明提示框下面的区域，DX11 和软件渲染允许少量色差。旧版插件和无法分配局部纹理时保留背景着色。扩展超武次数和护盾读数待补。
+- 在类型节用 CameoPriority 指定优先级，高值在前。CameoPriority.Houses 命中当前国家时优先。[General] SortCameoByName=yes 在原生同级比较时先比较内部 Name，结果相同沿用 UIName。
+
+### 建造场换肤
+
+配合新版 Kaleidoscope-x64.dll 时，Phobos 选中栏、超武侧栏和提示框读取目标阵营的素材或样式。选中栏和超武侧栏共用从上向下的过渡和粒子。缺少配套插件时沿用本方显示。此处不含右侧原生生产栏和顶栏。
+
+- 规则 [General] 的 Sidebar.YardSkinTransition 默认开启。Sidebar.YardSkinPrimaryOnly 默认为 no，选中己方建造场触发。改成 yes 后仅手动设为主要时触发。Sidebar.YardSkinDuration 以毫秒计，默认 1400，范围 250 到 5000。
+- 在 [AI] 的 BuildConst 登记建造场，再在 [Sidebar.YardSkins] 用建筑 ID 指定从 0 开始的阵营序号。GACNST、NACNST、YACNST、MACNST 默认对应 0 到 3。各阵营节的 Sidebar.YardSkinColor 取目标阵营 RGB，例如 40,146,255。地图同名配置优先。
+- 地图动作 18040 的 Param3 指定目标阵营，-1 恢复本方。例如 18040,0,0,1,0,0,0,A 切到序号 1。连续发起时完成当前切换后处理最后一个有效请求。该动作只影响本地显示。
+
+### 选中信息
+
+单位节可填写 SelectedInfo.UpperType、BelowType、CameoType 及对应的 UpperIndex、BelowIndex、CameoIndex，所有键都使用 SelectedInfo. 前缀。支持 Health、Ammo、Passengers、Storage、Tiberium、MindControl、Spawns、Experience、Occupants、GattlingStage、ROF、Reload、SpawnTimer、GattlingTimer、ProduceCash、SuperWeapon、IronCurtain、TemporalLife 和 FactoryProcess。计时数据取自原生计时器，无法取得总时长时显示占位。SuperWeapon 使用原生两个槽位。Art 图像节可填写 CameoPCX.SelectedInfo，图像为 60×48 的 PCX。
+
+## P04 类型规则与存档兼容性
+
+使用新版 gamemd_x64.exe 和 Phobos-x64.dll，在战役或遭遇战的类型节内配置。五个开关默认均为 no，地图同名键优先，显式 no 可取消规则中的 yes。这五项开关在存档中保存最终生效值，修改 INI 后读档仍沿用原值。未启用规则的存档继续保持关闭。其他功能仍需保留原有规则和地图。
+
+**兼容性**　请配套更新宿主和 DLL。x64 存档格式 15、布局 0x6400002F，旧 x64 档不兼容。读取含此规则的存档需要支持同一语义版本的 Phobos。启动器联机所有参与者应使用协议 0x64010013，相同规则能力和相同的地图最终规则。双方都未加载插件也可通过。原生 RECORD.BIN 在播放前校验插件和规则，旧版录像不兼容。本批未增加录制按钮，也未更改启动器 ReplayFile。
+
+| 标签 | 生效范围 |
+| --- | --- |
+| NoManualMove | 禁止玩家手动移动。可收起建筑不会因移动指令自动打包，工厂仍可设置集结点。 |
+| NoAutoFire.AI | 阻止非人类控制的单位自动搜索目标。人类仍使用原有 NoAutoFire。 |
+| NoManualEject | 载具跳过部署时的乘客卸载分支。脚本 8 也走这个分支，同样受影响。 |
+| Deploy.SkipPassengerUnload | 载具部署时跳过乘客卸载，保留其他部署动作。WoD 的 SHAD_Hover、HIND_Hover、AV14_Hover 使用此项。 |
+| Deploy.NoPassenger | 载具空载时允许执行其他部署动作。已开始卸载时仍完成关门流程。 |
+
+示例沿用 WoD 单位名，已有同名节时把键写入原节。
+
+```ini
+[QLTKE]
+NoManualMove=yes
+
+[SHAD_Hover]
+Deploy.SkipPassengerUnload=true
+```
+
+## P05 地图与小队脚本共用变量
+
+地图里的 `[VariableNames]` 定义局部变量，规则文件同名节定义全局变量。写法为 `编号=名称,初值`，未填初值时为 0。两种作用域可以使用相同编号。只占用已声明的条目，支持高编号和负数值。每个文件中已有同名节时合并键值。
+
+例如在规则文件中声明任务限额，在地图中记录完成数。以下是已有触发器和脚本的行示例，填写时替换为地图中的真实 ID。
+
+```ini
+; 规则文件
+[VariableNames]
+512=Quota,3
+```
+
+```ini
+; 地图文件
+[VariableNames]
+1234=Completed,7
+
+[Events]
+P5TEST=1,524,2,1234,512
+
+[Actions]
+P5TEST=2,504,0,1234,2,512,0,1,A,501,0,1234,1,-2,0,0,A
+
+[P5ORDERS]
+0=18001,132306
+1=18049,33555666
+```
+
+事件 524 判断局部 1234 是否大于全局 512。条件成立后，动作 504 减去全局值 3，动作 501 再加 −2，完成数从 7 降至 2。若再执行示例小队脚本，两步分别加 2、加全局变量 512 的值，结果回到 7。示例没有自动绑定触发器和小队。
+
+**事件**　格式为 `事件号,2,左侧变量编号,右侧常量或编号`。每组由起始号依次加 0 至 5，分别为大于、小于、等于、大于等于、小于等于、按位与非零。变量缺失时条件不成立。
+
+| 左侧 | 右侧常量 | 右侧局部变量 | 右侧全局变量 |
+| --- | --- | --- | --- |
+| 局部变量 | 500 | 512 | 524 |
+| 全局变量 | 506 | 518 | 530 |
+
+**动作**　作用域 0 为局部，1 为全局。表中仅列单条动作，整行最前面还要写动作数。
+
+| 单条格式 | 效果 |
+| --- | --- |
+| `501,0,编号,运算,常量,作用域,0,A` | 用常量修改变量 |
+| `502,0,编号,下限,上限,作用域,0,A` | 使用场景随机数，含上下限，反向区间会交换 |
+| `503,0,编号,作用域,0,0,0,A` | 在游戏消息中显示该整数 |
+| `504,0,编号,运算,来源编号,目标作用域,来源作用域,A` | 用另一个变量修改目标 |
+
+**小队脚本**　编号等于下表起始号加运算号。参数等于 `目标编号 + 65536 × 常量或来源编号`，两部分均按 Mix 源码取无符号 16 位值，范围 0 至 65535。合并结果超过 2147483647 时减去 4294967296 写作有符号整数。直接使用负常量时可用动作 501。
+
+| 目标 | 常量 | 局部来源 | 全局来源 |
+| --- | --- | --- | --- |
+| 局部变量 | 18000 | 18024 | 18048 |
+| 全局变量 | 18012 | 18036 | 18060 |
+
+运算号 0 至 11 依次为赋值、加、减、乘、整数除法、取余、左移、算术右移、对目标按位取反、异或、按位或、按位与。加减乘保留低 32 位。变量缺失、除零、最小整数除以 −1 或对 −1 取余、移位量超出 0 至 31、随机区间上下限之差达到 2147483647 时保持原值，小队仍继续执行。原版布尔读写可访问已声明的整数，非零为真，写入时置 0 或 1。
+
+存档保留局部、全局和战役重试时继承的全局值。读档需要相同版本的变量服务。此版本未移植将变量另存为外部 INI、横幅或任务计时器的功能。
+
+## P05 小队命令与地图动作
+
+以下写法用于小队引用的脚本节。脚本按行推进，保持原有编号。示例让已编好的运输队装载、集结并短时警戒。飞机补弹可以单独作为下一轮出击前的一步。
+
+```ini
+[P5Convoy]
+Name=Convoy
+0=10103,0
+1=10102,8
+2=10100,15
+
+[P5Reload]
+Name=Wait for reload
+0=10101,0
+```
+
+| 脚本 | 行为 |
+| --- | --- |
+| `10100,N` | 入步时下达一次区域警戒，经过 N 秒继续。每秒按 15 个模拟刻计算。0 立即继续 |
+| `10101,0` | 等待需要机场的飞机和可自行补弹的地面单位满弹。一次通知全部缺弹飞机。已排队进场、正在进场或停稳的飞机保留当前流程 |
+| `10102,N` | 以已就绪成员或飞机中 LeadershipRating 最高者为中心，同分取队列中靠前者。使用 CloseEnough 判定距离。0 等到到齐，正数维持指定秒数，负数跳过。空弹且依赖机场的飞机先返场，无队长时继续 |
+| `10103,0` | 按小队顺序装载，检查乘客名单、体积限制和剩余载荷。每次最多新增一次登机请求。普通空中运输机需要先降落。没有合适的载具或乘员时继续 |
+
+10102 会跳过舱内和已离场成员，附近正在攻击的队员可继续作战。10103 为万花镜预留了[吊运机登机接口](TELESCOPE.md#p05-变量与编号)。目前 Telescope-x64 尚未提供特殊登机调度，普通载具使用原生进入命令。自定义集结半径仍待移植。
+
+以下每行是 [Actions] 的一条动作，整行开头还要写动作数。与同号的变量比较事件分别解析。
+
+| 示例 | 行为 |
+| --- | --- |
+| `510,0,0,1,0,0,0,A` | 允许基地车重新收起。将第 4 项改为 0 可关闭，已接受的收起命令仍完成 |
+| `511,-10,NACNST,0,0,0,0,H` | 让国家索引 0 的符合条件的 NACNST 收起后前往航点 H。支持多人席位。建筑名可用 `<All>`，第 2 项可读 10 或 -10 |
+| `512,0,0,1,0,0,0,A` | 让当前载具数组索引 1 的车辆跟随关联此触发器的载具。多个关联时取最后一个有效的前车。越界和环链不会拆掉旧连接 |
+| `611,4,ALL02T.MAP,0,0,0,0,A` | 战役中同时修改 NextScenario 与 AltNextScenario。沿用原生选关流程，直接跳转需配置 [Basic] SkipMapSelect=yes。0 或超过 31 字节的名称不改变路线 |
+
+511 只对当前可收起且配置了 UndeploysInto 的建筑下令。建造场还受收起开关和心控状态限制。尚未接入 AllowDeployControlledMCV 和 LimboDelivery。收起后出车和移动由原生游戏处理。
+
+## P05 超时空、维修和流程控制
+
+| 小队脚本 | 参数与行为 |
+| --- | --- |
+| `10104,N` | 使用超时空传送仪把小队送到敌方基地附近。目标距离为 [General] AISafeDistance 加 N 格，N 可以为负。按队长移动类型在附近找落点 |
+| `10105,N` | 工程师修复航点 N 上的可维修建筑。支持友方受损建筑、可恢复废墟、损坏桥梁的维修小屋和符合条件的中立驻军楼。无工程师或没有合法目标时继续 |
+| `14001,N` / `14002,N` | 给第一条关联当前小队类型的 AI 触发增加或扣除 N 点权重，限制在对应触发的最小值与最大值之间。N ≤ 0 时分别采用 AITriggerSuccessWeightDelta 的绝对值和 AITriggerFailureWeightDelta 原值 |
+| `14003,0` | 取消当前小队由 `49,0` 等指令登记的成功标记，不撤销已经结算的权重 |
+| `16000,N` | 每 N 秒中断并重新执行当时所在的脚本行，直到关闭或替换计时器 |
+| `16001,N` | N 秒后中断当时所在的脚本行，继续它的下一行，仅生效一次 |
+| `16002,0` | 关闭跳转计时器。16000 和 16001 的 N ≤ 0 也会关闭。每秒按 15 个模拟刻计算 |
+| `16003,N` | 以 N% 的概率跳过紧随其后的一行。0 和 100 也会各抽一次场景随机数 |
+| `16004,N` | 从 [AIScriptsList] 中的第 N 组随机选择一条脚本，保存当前返回位置。组号从 0 开始，允许嵌套 |
+| `16005,0` | 回到最近一次调用者，从 16004 后一行继续。没有调用者时继续当前脚本 |
+
+**超武选择**　10104 优先读取地图和规则里的 [General] AIChronoSphereSW、AIChronoWarpSW。指定前者且未指定后者时先尝试 SW.PostDependent，其他缺项回退到注册表中最后一个对应类型的超武。当前仅接入 10104，原有 56、57 沿用引擎逻辑。未达 AIMinorSuperReadyPercent、断电或无合法敌方基地时跳过。达到阈值后等待充满。以 WoD 的 AISafeDistance=34 和 AIMinorSuperReadyPercent=.7 为例，`10104,-4` 会尝试在距敌方基地中心约 30 格处落地，已充能 70% 时就愿意等待。
+
+**随机脚本示例**　在 rulesmd.ini 声明可选组，脚本本身仍需在 aimd.ini 或地图的 [ScriptTypes] 中注册。组号取声明顺序，键名可自定。地图同名键覆盖原组，新键追加。重复 ID 保留多份抽签机会。选中错误 ID 或空脚本时继续原脚本，空组不抽签。
+
+```ini
+[AIScriptsList]
+Patrol=P5Short,P5Short,P5Long
+
+[P5Main]
+Name=Patrol cycle
+0=16004,0
+1=10102,5
+2=6,1
+
+[P5Short]
+Name=Short guard
+0=10100,10
+1=16005,0
+
+[P5Long]
+Name=Long guard
+0=10100,25
+1=16005,0
+```
+
+子脚本需要显式写 16005。跳转计时器属于整个小队，跨越脚本切换，普通动作提前结束时仍会继续计时。要限定某个动作的最长执行时间，可按 `16001,30`、`10105,7`、`16002,0` 的顺序编排。
+
+## P05 攻击、移动与目标选择
+
+脚本写在 aimd.ini 或地图的脚本节。第二个参数有两种含义。按类别选敌时用 1 到 40 的目标编号，按清单选敌时用 [AITargetTypes] 里从 0 开始的组序号。
+
+| 选择方式 | 近处反复 | 近处单次 | 远处反复 | 远处单次 |
+|---|---|---|---|---|
+| 目标类别 | 10000 | 10001 | 10005 | 10006 |
+| 类型清单 | 10002 | 10003 | 10007 | 10008 |
+| 清单内随机一种 | 10004 | — | 10009 | — |
+| 类别按威胁排序 | 10010 | 10011 | 10014 | 10015 |
+| 清单按威胁排序 | 10012 | 10013 | 10016 | 10017 |
+
+单次攻击在本队击杀指定目标后完成。第三方击杀或目标失效时重新搜索。反复攻击持续到没有合适目标或小队不能继续作战。按威胁排序会计入距离、伤势、特殊威胁、敌对关系及预计生命值，近处取分数最高者，远处按 Mix 算法取最低者。随机命令按符合条件的对象抽取类型，再按距离选该类型中的一个目标，持有目标时不重复抽取。
+
+| 移动目标 | 最近敌方 | 最近友方 | 最远敌方 | 最远友方 |
+|---|---|---|---|---|
+| 类别 | 10050 | 10053 | 10056 | 10059 |
+| 清单 | 10051 | 10054 | 10057 | 10060 |
+| 清单内随机一种 | 10052 | 10055 | 10058 | 10061 |
+
+| 准备动作 | 参数和作用 |
+|---|---|
+| 12000,N | 没找到目标时每 30 个模拟刻再试一次，最多重试 N 次，N≤0 时一直等。找到目标即清除。无效编号直接跳过 |
+| 12001,N | 下一次移动的到达半径，单位为格。N≤0 使用 CloseEnough |
+| 12002,N | 下一次移动由队长抵达（0）、任意一人抵达（1）或全部可行动队员抵达（2）结束 |
+| 14000,N | 本队下次击杀指定目标时给关联触发器加 N 点权重，只结算一次，受触发器上下限约束。仅正数有效 |
+| 14004,N | 本方全体小队的扩展攻击和对敌移动是否只找首要敌人。-1 恢复各小队 OnlyTargetHouseEnemy，0 关闭，1 打开，2 在执行时随机决定一次 |
+
+常用类别有 1 任意非中立敌方目标、2 普通建筑、4 步兵、9 发电设施、11 可占领科技建筑、22 雷达或间谍卫星、37 损坏桥梁的维修小屋。完整分类见引擎的 modern/game/extensions/team_masks.cpp。类别 0 无效。地图可按键替换规则中的清单或追加新组。忽略未知类型，保留空组位置。
+
+```ini
+; rulesmd.ini 或地图
+[AITargetTypes]
+Oil=CAOILD,CAOILD_AI1
+Airfield=CAAIRP
+
+; aimd.ini 中的工程师小队，示例假设 Oil 是首组
+[CaptureOil]
+0=12000,2
+1=10003,0
+2=49,0
+
+; 飞机等装填后，单次攻击最近的可打击敌人
+[AirStrike]
+0=10101,0
+1=10001,1
+2=49,0
+```
+
+## P05 工程师突袭
+
+工程师突袭供非战役对局中存活的电脑玩家使用。被动阵营不参与。以下两项须同时生效，地图可单独覆盖其中一项。曙光之战已在 rulesmod.ini 开启突袭，在 SmartAI.ini 提供 Assisted。已有同名节时请合并键值。
+
+```ini
+[AI]
+AI.System.Mode=Assisted
+AI.Strategy.CaptureRaids=yes
+```
+
+**触发条件**　以下使用曙光之战的美军条目。aimd.ini 的 [AITriggerTypes] 已有 WODRAIDGAM，规则中以同名节绑定条件。其余六组可按各自的运输载具和工程师替换 Object。
+
+```ini
+[Conditions]
+WODRAIDCAM=WODRAIDCAM
+
+[Subtype]
+WODRAID_ON=WODRAID_ON
+WODRAIDPAMFV=WODRAIDPAMFV
+WODRAIDPENGINEER=WODRAIDPENGINEER
+
+[WODRAIDGAM]
+Conditions=WODRAIDCAM
+RespectTechLevel=yes
+
+[WODRAIDCAM]
+Type=All
+Subtype=WODRAID_ON,WODRAIDPAMFV,WODRAIDPENGINEER
+
+[WODRAID_ON]
+Type=CaptureRaids
+House=Self
+Value=yes
+
+[WODRAIDPAMFV]
+Type=Prerequisite
+House=Self
+Object=AMFV
+Value=yes
+
+[WODRAIDPENGINEER]
+Type=Prerequisite
+House=Self
+Object=ENGINEER
+Value=yes
+```
+
+CaptureRaids 可以单独注册，也能与其他条件任意组合。注册方式、科技等级与地图覆盖规则见下节。
+
+**小队脚本**　曙光之战已有以下定义，保留 20000、20001 给万花镜。
+
+```ini
+[WODRAIDSC]
+Name=Engineer transport raid
+0=10103,0
+1=20002,0
+2=8,2
+3=20003,0
+4=49,0
+```
+
+1. 10103 装载乘客。20002 让载有乘员的运输单位前往主敌基地 32 格内、已经发现且可占领的敌方生产建筑或登记的科技建筑。地面载具检查通行区域。
+2. 运输单位进入目标 5 格内并离开建筑占地后，原生 8,2 负责卸载并释放运输单位。
+3. 20003 仅让 12 格内下车的己方工程师占领原目标。目标失效或已归友方时停止。途中存档会保存目标及进度。
+4. 接近和占领各最多等待 1200 个逻辑帧，每 20 帧复核一次。49 仍由脚本自行标记成功，不能据此判断建筑已经易主。占领后自动修筑碉堡属于后续 AI 建造规划。
+
+## P05 AI 触发条件与科技线路
+
+**科技等级**　在规则或地图的现有 [AI] 节加入以下键，对全部 AI 触发生效。默认关闭。
+
+```ini
+[AI]
+AITrigger.RespectTechLevel=yes
+```
+
+开启后还会检查 aimd.ini 中 [AITriggerTypes] 第四列的原始科技等级。全局开启时单条 RespectTechLevel=no 无法豁免。仅想限制某几条时，关闭全局选项，在触发同名节写 RespectTechLevel=yes。TechLevel.Min 默认为 0，TechLevel.Max 默认为 -1，表示无上限。上下界均包含端点。原版特遣部队科技要求依然生效。
+
+**命名条件**　下例要求 AI 已经选中工业线，电力充足，并且满足资金至少 3000 或敌方已经拥有重工厂之一。将 ExampleTrigger 换成实际 AITriggerTypes 的注册名。把各键并入已有节，避免注册槽重复。
+
+```ini
+[ExampleTrigger]
+Conditions=IndustrialAttack
+TechLevel.Min=5
+TechLevel.Max=10
+
+[Conditions]
+ExampleRoot=IndustrialAttack
+
+[Subtype]
+ExamplePath=Industrial
+ExamplePower=Powered
+ExampleAny=Opportunity
+ExampleCash=Reserve
+ExampleEnemy=EnemyFactory
+
+[IndustrialAttack]
+Type=All
+Subtype=Industrial,Powered,Opportunity
+
+[Industrial]
+Type=TechRoute
+House=Self
+Route=Industry
+
+[Powered]
+Type=LowPower
+Value=no
+
+[Opportunity]
+Type=Any
+Subtype=Reserve,EnemyFactory
+
+[Reserve]
+Type=Money
+Operator=>=
+Value=3000
+
+[EnemyFactory]
+Type=Count
+House=Enemy
+Object=GAWEAP
+Operator=>=
+Value=1
+```
+
+根条件须在 [Conditions] 注册。被其他条件引用的节点须在 [Subtype] 注册，同一节点可在两处注册。All 要求全部成立，Any 要求至少一项成立，Not 只能有一个子项。最多 128 层，叶子计一层。循环、未知注册名、无效类型或参数会使相关触发失效。地图按同名键覆盖规则，Conditions=<none> 恢复原生主条件。
+
+命名条件替换原版的主判断。难度、阵营、科技等级、生产资格、组队与数量限制仍生效。仅设置等级时保留原生主判断。House 可取 Self（默认）、Enemy 或 Neutral。数值判断支持 `<`、`<=`、`==`、`>=`（默认）、`>`、`!=`，布尔 Value 默认 yes。
+
+| Type | 参数与含义 |
+| --- | --- |
+| Count | Object 为单位或建筑，Value 为非负整数。用原生在场计数，升级件按已安装数量计算 |
+| Prerequisite | Object 对应的建造前提是否满足，含 Ares 前提 |
+| Money | Value 与可用资金比较 |
+| PowerSurplus | Value 与发电减耗电的差额比较，可以为负 |
+| LowPower | Value 表示是否缺电 |
+| SuperWeapon | Object 为超武注册名，Value 为 0 到 100 的充能百分比。未授予时判断失败 |
+| TechRoute | Route 为已注册的科技线路。未选线时判断失败 |
+| CaptureRaids | Value 判断该所属方当前是否允许工程师突袭 |
+
+**科技线路**　曙光之战苏俄已有如下设置，保留现有 Electric 和 Industry 节的完整 Buildings 清单。NARADR 在两条线路上均可用。
+
+```ini
+[AITechRoutes]
+0=Electric
+1=Industry
+
+[Russians]
+AI.TechRoutes=Electric,Industry
+AI.TechRouteChances=60%,40%
+```
+
+每条线路用同名节的 Buildings 指定建筑白名单，含共用建筑和升级件。PlaceBuilding.Extra=yes 时，OnLand、OnWater 变体继承主建筑的线路资格。白名单只缩小 AI 候选范围，仍需满足建造前提。玩家不受限制，已拥有的建筑保留。用 TechRoute 条件限定单位小队。
+
+概率按顺序对应，可省略百分号，支持六位小数，总和必须恰好为 100%。配置错误时该国停用线路限制。每家 AI 在新局使用同步随机数选一次，读档恢复原选择和触发条件。线路选择不依赖 AI.System.Mode。
+
+## P05 所属方与单元格事件
+
+地图 `[Events]` 使用 FA2 参数格式 2。下例省略触发器和动作定义，每行对应一个独立的触发器 ID。
+
+```ini
+[Events]
+OwnsTank=1,601,2,4475,MTNK
+NoTank=1,602,2,4475,MTNK
+TankEntered=1,604,2,-2,MTNK
+ListEntered=1,605,2,-1,0
+```
+
+- 601 和 602 分别要求指定所属方持有或没有该类型。支持国家索引和 4475–4482 多人席位。非建筑读取持有数，建筑读取在场数，未放置的建筑不满足 601。无效类型和空席位两项都返回假。
+- 604 按进入单位的类型 ID 判断，605 按 `[AITargetTypes]` 中从 0 开始的列表序号判断。使用单元格标签。所属方填 -1 允许所有人，-2 只允许触发器所属方，也可指定国家或多人席位。未解析的所属方不会放宽为任意所属方。列表序号必须为十进制非负整数，空组、越界和非法字符均不触发。
+- 本批使用 [Phobos.MapEvents v1](sdk/map_events_api.h)。地图规则版本为 12，配合万花镜登机服务时为 13。读取存档时须匹配同一版本。旧的假飞机映射不适用于原生 Jumpjet 生产，请直接使用真实单位 ID。600、606 尚待护盾和附加效果模块。
+
+## P05 地图发射超武
+
+在地图的 `[Actions]` 里填写以下动作。示例采用 `[SuperWeaponTypes]` 中索引为 3 的超武，请按实际注册顺序调整。
+
+```ini
+[Actions]
+AtCell=1,505,0,0,3,4475,80,72,A
+RandomY=1,505,0,0,3,-1,80,-1,A
+AtWaypoint=1,506,0,0,3,-2,105,0,A
+```
+
+- 505 的最后两个数字是地格 X、Y。负数表示随机选择该轴，两个轴都可以随机。只在地图可玩区域内取点。示例第二行固定 X 为 80，由随机非中立所属方发射。
+- 506 使用数值航点，示例第三行由第一家中立所属方向 105 号航点发射。末尾保留 `0,A`。
+- 超武索引后填写所属方。支持国家索引和多人席位 4475–4482。-1 随机选非中立，-2 选首个 MultiplayPassive 所属方，-3 随机选人类。两个随机模式都会排除观察者和已战败方。
+- 引擎直接执行超武效果，允许发射未授予的超武，保留玩家已有的冷却、就绪状态、资金和一次性使用资格。超武本身的效果仍可能改变战场和经济。未定义的航点、区域外目标、错误索引和无候选所属方会跳过本次发射，继续执行后续动作。
+- 仍需满足具体效果的条件，例如空投必须配置载荷。超时空传送需要先选起点再发射关联的终点，沿用所属方的当前选点状态。正在等待投送时不会覆盖该次投送。持续耗能型、火风暴和电池型开关不支持这种单次发射。
+- 此功能要求 [Phobos.MapStrike v1](sdk/strike_api.h)。地图规则版本为 14，有万花镜特殊登机服务时为 15。旧版 12/13 规则的存档不能用这组新规则续玩。联机双方需使用相同的规则版本。
+
+## P05 所属方动作
+
+以下动作修改触发所属方。每行是一个独立的地图动作示例，左侧应换成地图中的触发 ID。
+
+~~~ini
+[Actions]
+AddAnger=1,606,0,4475,1,50,0,0,A
+ClearAll=1,607,0,-1,0,0,0,0,A
+ForceEnemy=1,608,0,0,4475,0,0,0,A
+AutoEnemy=1,608,0,0,-1,0,0,0,A
+FreeRadar=1,609,0,0,1,0,0,0,A
+TeamDelay=1,610,0,0,90,0,0,0,A
+~~~
+
+- 606 修改指定目标的仇恨值。示例给多人席位 4475 加 50。可填国家索引或席位 4475–4482，-1 表示所有目标。跳过自己及盟友。运算编号 0–11 依次为赋值、加、减、乘、除、取余、左移、算术右移、按位取反、异或、或、与。整数按 32 位回绕。除数为零或移位数超出 0–31 时跳过。
+- 607 清零指定目标的仇恨值。目标格式同 606，-1 会连同盟友的旧记录一起清零。
+- 608 指定主要敌人。填国家索引或多人席位，-1 恢复按仇恨选敌，-2 暂停选敌。期间继续记录仇恨。目标结盟或战败后解除强制指定。
+- 609 只对人类生效。1 提供免费雷达，仍受雷达中断影响。2 强制开启，3 强制关闭，0 恢复地图与建筑规则。
+- 610 指定 AI 组队间隔，单位为帧。0 允许每帧检查，负数恢复当前难度的 TeamDelays。当前运行中的倒计时只会缩短。
+- 要求 [Phobos.HouseActions v1](sdk/house_actions_api.h) 及配套 x64 宿主。地图规则版本为 16，启用万花镜特殊登机服务时为 17。联机与读档要求规则版本匹配。此批引擎已更新存档布局，升级后请开新局。地图事件 606 与动作 606 各自编号。
 
 ## 来源
 

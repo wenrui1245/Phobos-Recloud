@@ -2,6 +2,52 @@
 // Native implementation of Phobos-Mix sidebar options (Phobos.INI.cpp,
 // Ext/Side/Body.cpp and Misc/Hooks.UI.cpp). No engine C++ objects cross the ABI.
 #include "extension.h"
+#include "cinema.h"
+#include "../sdk/companion_ui.h"
+#include "tooltip_api.h"
+#include "techno_policy_api.h"
+#include "map_variables.h"
+#include "team_load_api.h"
+#include "team_chrono_api.h"
+#include "team_repair_api.h"
+#include "team_flow_api.h"
+#include "team_combat_api.h"
+#include "ai_conditions_api.h"
+extern "C" const PhobosAIConditionsV1* PhobosAIConditionsAPI();
+#include "team_raid_api.h"
+extern "C" const PhobosTeamRaidV1* PhobosTeamRaidAPI();
+extern "C" const PhobosTeamCombatV1* PhobosTeamCombatAPI();
+#include "team_orders_api.h"
+#include "map_actions_api.h"
+#include "map_events_api.h"
+#include "house_actions_api.h"
+extern "C" const PhobosHouseActionsV1* PhobosHouseActionsAPI();
+#include "strike_api.h"
+extern "C" const PhobosMapStrikeV1* PhobosMapStrikeAPI();
+extern "C" const PhobosMapEventsV1* PhobosMapEventsAPI();
+extern "C" const PhobosMapVariablesV1* PhobosMapVariablesAPI();
+extern "C" const PhobosTeamLoadV1* PhobosTeamLoadAPI();
+extern "C" const PhobosTeamChronoV1* PhobosTeamChronoAPI();
+extern "C" const PhobosTeamRepairV1* PhobosTeamRepairAPI();
+extern "C" const PhobosTeamFlowV1* PhobosTeamFlowAPI();
+extern "C" const PhobosTeamOrdersV1* PhobosTeamOrdersAPI();
+extern "C" const PhobosMapActionsV1* PhobosMapActionsAPI();
+#include "queue_policy.h"
+#include "range_policy.h"
+#include "range_extras.h"
+extern "C" const YR_RangeExtrasV1* PhobosRangeExtrasAPI();
+extern "C" const YR_RangeFilterV1* PhobosProvidersAPI();
+extern "C" const YR_QueuePolicyV1* PhobosQueuePolicyAPI();
+extern "C" const PhobosTechnoPolicyV1* PhobosTechnoPolicyAPI();
+
+extern "C" const PhobosTooltipV1* PhobosTooltipAPI();
+extern "C" const void* PhobosCameoOrderAPI();
+extern "C" uint32_t PhobosCameoOrderAPISize();
+
+extern "C" const void* PhobosSelectedAPI();
+extern "C" uint32_t PhobosSelectedAPISize();
+extern "C" const void* PhobosSWBarAPI();
+extern "C" uint32_t PhobosSWBarAPISize();
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
@@ -12,6 +58,8 @@
 
 namespace {
 struct Sidebar {
+    PhobosHudV1 hud{sizeof(PhobosHudV1), nullptr};
+    PhobosCinema::Bridge cinema{};
     bool hideTotal = false, onlyTotal = false, percentage = false;
     double harvestYellow = 0.99, harvestRed = 0.50;
     uint32_t harvestGood = YR_TOOLTIP_RGB, harvestWarn = 0xffff00, harvestBad = 0xff0000;
@@ -98,7 +146,7 @@ int32_t __cdecl Start(const YR_ExtensionHostV1* host, void** state)
     if (!host || host->struct_size < sizeof(*host) || host->abi_version != YR_EXTENSION_ABI_V2 || !state) return 1;
     *state = new (std::nothrow) Sidebar;
     if (!*state) return 1;
-    if (host->log) host->log(host->log_context, "Phobos-x64 P01: sidebar extension ready (ABI 2)");
+    if (host->log) host->log(host->log_context, "Phobos-x64 native extensions ready (ABI 2)");
     return 0;
 }
 
@@ -107,7 +155,11 @@ void __cdecl Stop(void* state) { delete static_cast<Sidebar*>(state); }
 uint32_t __cdecl Configure(void* state, const YR_SidebarConfigV2* config)
 {
     auto& s = *static_cast<Sidebar*>(state);
+    const auto bridge = s.hud;
+    const auto cinema = s.cinema;
     s = Sidebar{};
+    s.hud = bridge;
+    s.cinema = cinema;
     if (!config || !config->read) return 0;
     Options ini{*config};
     const char* step = ini.Read(YR_INI_UI, "Sidebar", "CreditsIndicator.MaxStep");
@@ -247,4 +299,60 @@ extern "C" __declspec(dllexport) const YR_ExtensionApiV1* __cdecl YR_Extension_Q
         {Counted, Harvest, Progress, TimerStyle, TimerText}
     };
     return version == YR_EXTENSION_ABI_V2 ? &api.prefix.base : nullptr;
+}
+
+#include "airport_exit.inc"
+
+extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_Services(uint32_t version)
+{
+    static const YR_ServiceHooksV1 hooks{
+        sizeof(hooks), YR_SERVICES_ABI_V1,
+        [](void* state, const YR_ServicesV1* registry) -> int32_t {
+            if (!registry || registry->struct_size < sizeof(*registry) || !registry->publish ||
+                registry->abi_version != YR_SERVICES_ABI_V1) return 1;
+            if (!state || PhobosCinema::Publish(static_cast<Sidebar*>(state)->cinema, registry)) return 1;
+            auto& hud = static_cast<Sidebar*>(state)->hud;
+            auto publish = registry->publish;
+            return publish(registry->context, PH_AIRPORT_EXIT_SERVICE, 1, &AirportExitAPI, sizeof(AirportExitAPI))
+                || publish(registry->context, "Phobos.SelectedDisplay", 1, PhobosSelectedAPI(), PhobosSelectedAPISize())
+                || publish(registry->context, "Phobos.SWSidebar", 1, PhobosSWBarAPI(), PhobosSWBarAPISize())
+                || publish(registry->context, "Phobos.Tooltips", 1, PhobosTooltipAPI(), sizeof(PhobosTooltipV1))
+                || publish(registry->context, "Phobos.CameoOrder", 1, PhobosCameoOrderAPI(), PhobosCameoOrderAPISize())
+                || publish(registry->context, PH_MAP_VARIABLES_SERVICE, 1, PhobosMapVariablesAPI(), sizeof(PhobosMapVariablesV1))
+                || publish(registry->context, PH_TEAM_LOAD_SERVICE, 1, PhobosTeamLoadAPI(), sizeof(PhobosTeamLoadV1))
+                || publish(registry->context, PH_TEAM_CHRONO_SERVICE, 1, PhobosTeamChronoAPI(), sizeof(PhobosTeamChronoV1))
+                || publish(registry->context, PH_TEAM_REPAIR_SERVICE, 1, PhobosTeamRepairAPI(), sizeof(PhobosTeamRepairV1))
+                || publish(registry->context, PH_AI_CONDITIONS_SERVICE, 1, PhobosAIConditionsAPI(), sizeof(PhobosAIConditionsV1))
+                || publish(registry->context, PH_TEAM_RAID_SERVICE, 1, PhobosTeamRaidAPI(), sizeof(PhobosTeamRaidV1))
+                || publish(registry->context, PH_TEAM_COMBAT_SERVICE, 1, PhobosTeamCombatAPI(), sizeof(PhobosTeamCombatV1))
+                || publish(registry->context, PH_TEAM_FLOW_SERVICE, 1, PhobosTeamFlowAPI(), sizeof(PhobosTeamFlowV1))
+                || publish(registry->context, PH_TEAM_ORDERS_SERVICE, 1, PhobosTeamOrdersAPI(), sizeof(PhobosTeamOrdersV1))
+                || publish(registry->context, PH_HOUSE_ACTIONS_SERVICE, 1, PhobosHouseActionsAPI(), sizeof(PhobosHouseActionsV1))
+                || publish(registry->context, PH_STRIKE_SERVICE, 1, PhobosMapStrikeAPI(), sizeof(PhobosMapStrikeV1))
+                || publish(registry->context, PH_MAP_EVENTS_SERVICE, 1, PhobosMapEventsAPI(), sizeof(PhobosMapEventsV1))
+                || publish(registry->context, PH_MAP_ACTIONS_SERVICE, 1, PhobosMapActionsAPI(), sizeof(PhobosMapActionsV1))
+                || publish(registry->context, PH_TECHNO_POLICY_SERVICE, 1, PhobosTechnoPolicyAPI(), sizeof(PhobosTechnoPolicyV1))
+                || publish(registry->context, YR_QUEUE_POLICY_SERVICE, 1, PhobosQueuePolicyAPI(), sizeof(YR_QueuePolicyV1))
+                || publish(registry->context, YR_RANGE_FILTER_SERVICE, 1, PhobosProvidersAPI(), sizeof(YR_RangeFilterV1))
+                || publish(registry->context, YR_RANGE_EXTRAS_SERVICE, 1, PhobosRangeExtrasAPI(), sizeof(YR_RangeExtrasV1))
+                || publish(registry->context, "Phobos.HUD", 1, &hud, sizeof(hud));
+        },
+        [](void* state, const YR_ServicesV1* registry) -> int32_t {
+            if (!registry || registry->struct_size < sizeof(*registry) || !registry->find ||
+                registry->abi_version != YR_SERVICES_ABI_V1) return 1;
+            if (!state) return 1;
+            PhobosCinema::Connect(static_cast<Sidebar*>(state)->cinema, registry);
+            auto& peer = static_cast<Sidebar*>(state)->hud.companion;
+            peer = static_cast<const KaleidoscopeHudV1*>(registry->find(
+                registry->context, "Kaleidoscope.HUD", 1, sizeof(KaleidoscopeHudV1)));
+            if (peer && peer->struct_size < sizeof(*peer)) peer = nullptr;
+            return 0;
+        },
+        [](void* state) {
+            if (!state) return;
+            static_cast<Sidebar*>(state)->hud.companion = nullptr;
+            static_cast<Sidebar*>(state)->cinema.peer = nullptr;
+        }
+    };
+    return version == YR_SERVICES_ABI_V1 ? &hooks : nullptr;
 }

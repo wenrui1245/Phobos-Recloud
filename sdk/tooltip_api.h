@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "extension.h"
+
+#pragma pack(push, 8)
+typedef struct PhobosTipOptions {
+    int32_t enabled, descriptions, anchored, max_width, realtime, adaptive, opacity;
+    uint32_t rgb;
+    wchar_t cost[64], time[64], power[64];
+} PhobosTipOptions;
+typedef struct PhobosTipKeys {
+    char normal[128], unbuildable[128];
+} PhobosTipKeys;
+typedef struct PhobosTipValues {
+    const wchar_t *name, *description, *disabled;
+    int32_t special, price, ticks, power, speed, fps, locked;
+} PhobosTipValues;
+typedef struct PhobosTooltipV1 {
+    uint32_t struct_size;
+    void (__cdecl *configure)(const YR_SidebarConfigV2*, PhobosTipOptions*);
+    void (__cdecl *keys)(const YR_SidebarConfigV2*, uint32_t, const char*, PhobosTipKeys*);
+    void (__cdecl *format)(const PhobosTipOptions*, const PhobosTipValues*, wchar_t*, uint32_t);
+    // Optional tail. Both registry bytes and struct_size must cover it.
+    // pixels points to the clipped tooltip's top left, pitch is in pixels.
+    float (__cdecl *blur_size)(const YR_SidebarConfigV2*);
+    void (__cdecl *blur_rgb565)(uint16_t* pixels, int32_t width, int32_t height, int32_t pitch, float size);
+} PhobosTooltipV1;
+#define PHOBOS_TOOLTIP_V1_BASE_SIZE offsetof(PhobosTooltipV1, blur_size)
+#pragma pack(pop)

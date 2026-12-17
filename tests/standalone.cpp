@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <windows.h>
 #include "extension.h"
+#include "selected_display.h"
+#include "sw_sidebar.h"
+#include "companion_ui.h"
+#include "tooltip_api.h"
+#include "cameo_order.h"
+#include "techno_policy_api.h"
 #include <cstdio>
 #include <cwchar>
 #include <cstring>
@@ -43,6 +49,19 @@ int32_t __cdecl Read(void* context, uint32_t source, const char* section, const 
 const wchar_t* __cdecl Localize(void*, const char* key) { return !strcmp(key, "TXT_MINE") ? L"M%" : nullptr; }
 }
 
+#include "cameo_order.inc"
+#include "techno_policy.inc"
+#include "map_variables.inc"
+#include "map_events.inc"
+#include "strike.inc"
+#include "house_actions.inc"
+#include "team_scripts.inc"
+#include "team_flow.inc"
+#include "team_combat.inc"
+#include "team_raid.inc"
+#include "tooltip_check.inc"
+#include "selected_extra.inc"
+
 int wmain(int argc, wchar_t** argv)
 {
     Verify(argc == 2, "DLL argument");
@@ -55,6 +74,108 @@ int wmain(int argc, wchar_t** argv)
     YR_ExtensionHostV1 host{sizeof(host), 2};
     void* state{};
     Verify(!api->prefix.base.start(&host, &state), "start");
+    auto services = reinterpret_cast<YR_ExtensionServicesQuery>(GetProcAddress(lib, YR_SERVICES_QUERY_EXPORT));
+    Verify(services && !services(2) && services(1), "versioned services");
+    auto hooks = services(1);
+    struct Tables {
+        const PhobosTechnoPolicyV1* policy{};
+        const PhobosMapVariablesV1* variables{};
+        const PhobosTeamOrdersV1* orders{};
+        const PhobosTeamLoadV1* load{};
+        const PhobosTeamRaidV1* raid{};
+        const PhobosTeamCombatV1* combat{};
+        const PhobosTeamFlowV1* flow{};
+        const PhobosTeamRepairV1* repair{};
+        const PhobosTeamChronoV1* chrono{};
+        const PhobosMapActionsV1* actions{};
+        const PhobosMapEventsV1* events{};
+        const PhobosMapStrikeV1* strike{};
+        const PhobosHouseActionsV1* house{};
+        const PhobosSelectedV1* selected{};
+        const PhobosSWBarV1* sw{};
+        const PhobosHudV1* hud{};
+        const PhobosTooltipV1* tips{};
+        const PhobosCameoOrderV1* order{};
+        KaleidoscopeHudV1 peer{sizeof(KaleidoscopeHudV1)};
+    } tables;
+    YR_ServicesV1 registry{sizeof(registry), 1, &tables,
+        [](void* ctx, const char* name, uint32_t version, const void* table, uint32_t bytes) -> int32_t {
+            auto& t = *static_cast<Tables*>(ctx);
+            if (!table || version != 1) return 1;
+            if (!strcmp(name,PH_TEAM_ORDERS_SERVICE) && bytes == sizeof(*t.orders))
+                t.orders = static_cast<const PhobosTeamOrdersV1*>(table);
+            if (!strcmp(name,PH_TEAM_RAID_SERVICE) && bytes == sizeof(*t.raid))
+                t.raid = static_cast<const PhobosTeamRaidV1*>(table);
+            if (!strcmp(name,PH_TEAM_COMBAT_SERVICE) && bytes == sizeof(*t.combat))
+                t.combat = static_cast<const PhobosTeamCombatV1*>(table);
+            if (!strcmp(name,PH_TEAM_FLOW_SERVICE) && bytes == sizeof(*t.flow))
+                t.flow = static_cast<const PhobosTeamFlowV1*>(table);
+            if (!strcmp(name,PH_TEAM_REPAIR_SERVICE) && bytes == sizeof(*t.repair))
+                t.repair = static_cast<const PhobosTeamRepairV1*>(table);
+            if (!strcmp(name,PH_TEAM_CHRONO_SERVICE) && bytes == sizeof(*t.chrono))
+                t.chrono = static_cast<const PhobosTeamChronoV1*>(table);
+            if (!strcmp(name,PH_TEAM_LOAD_SERVICE) && bytes == sizeof(*t.load))
+                t.load = static_cast<const PhobosTeamLoadV1*>(table);
+            if (!strcmp(name,PH_HOUSE_ACTIONS_SERVICE) && bytes == sizeof(*t.house))
+                t.house = static_cast<const PhobosHouseActionsV1*>(table);
+            if (!strcmp(name,PH_STRIKE_SERVICE) && bytes == sizeof(*t.strike))
+                t.strike = static_cast<const PhobosMapStrikeV1*>(table);
+            if (!strcmp(name,PH_MAP_EVENTS_SERVICE) && bytes == sizeof(*t.events))
+                t.events = static_cast<const PhobosMapEventsV1*>(table);
+            if (!strcmp(name,PH_MAP_ACTIONS_SERVICE) && bytes == sizeof(*t.actions))
+                t.actions = static_cast<const PhobosMapActionsV1*>(table);
+            if (!strcmp(name,PH_MAP_VARIABLES_SERVICE) && bytes == sizeof(*t.variables))
+                t.variables = static_cast<const PhobosMapVariablesV1*>(table);
+            if (!strcmp(name,PH_TECHNO_POLICY_SERVICE) && bytes == sizeof(*t.policy))
+                t.policy = static_cast<const PhobosTechnoPolicyV1*>(table);
+            if (!strcmp(name,"Phobos.SelectedDisplay") && bytes == sizeof(*t.selected))
+                t.selected = static_cast<const PhobosSelectedV1*>(table);
+            if (!strcmp(name,"Phobos.SWSidebar") && bytes == sizeof(*t.sw))
+                t.sw = static_cast<const PhobosSWBarV1*>(table);
+            if (!strcmp(name,"Phobos.Tooltips") && bytes == sizeof(*t.tips))
+                t.tips = static_cast<const PhobosTooltipV1*>(table);
+            if (!strcmp(name,"Phobos.CameoOrder") && bytes == sizeof(*t.order))
+                t.order = static_cast<const PhobosCameoOrderV1*>(table);
+            if (!strcmp(name,"Phobos.HUD") && bytes == sizeof(*t.hud))
+                t.hud = static_cast<const PhobosHudV1*>(table);
+            return 0;
+        },
+        [](void* ctx, const char* name, uint32_t version, uint32_t bytes) -> const void* {
+            auto& peer = static_cast<Tables*>(ctx)->peer;
+            return !strcmp(name,"Kaleidoscope.HUD") && version == 1 && bytes <= sizeof(peer) ? &peer : nullptr;
+        }};
+    Verify(!hooks->publish(state,&registry) && tables.hud && tables.sw && tables.selected, "HUD tables");
+    Verify(tables.order && tables.tips, "ordering and tooltip services");
+    Verify(tables.policy != nullptr, "techno policy published");
+    CheckTechnoPolicy(*tables.policy);
+    CheckStrike(tables.strike,Verify);
+    CheckHouseActions(tables.house,Verify);
+    CheckMapEvents(tables.events,Verify);
+    CheckMapVariables(tables.variables,Verify);
+    CheckTeamScripts(tables.orders,tables.load,tables.actions,Verify);
+    CheckRaidService(tables.raid,Verify);
+    CheckCombatService(tables.combat,Verify);
+    CheckFlowServices(tables.flow,tables.repair,tables.chrono,Verify);
+    CheckCameoOrder(*tables.order);
+    CheckTooltips(*tables.tips);
+    CheckSelectedExtra(*tables.selected);
+    tables.peer.struct_size = 1;
+    Verify(!hooks->connect(state,&registry) && !tables.hud->companion, "short companion rejected");
+    hooks->disconnect(state);
+    tables.peer.struct_size = sizeof(tables.peer);
+    Verify(!hooks->connect(state,&registry) && tables.hud->companion == &tables.peer, "companion bound");
+    PhobosSelectedView view{1920,1080,32,5,0,0,354,1,1,1,60,18};
+    PhobosSelectedOptions selected{1,0,10};
+    PhobosSelectedLayout layout{};
+    tables.selected->layout(&selected,&view,&layout);
+    Verify(layout.bottom == 1052 && layout.visible == 5 && layout.footer == 390 && layout.protocolX == 388 &&
+        tables.selected->hit(&view,&layout,5,1000) == PH_CAMEO && tables.selected->pick(5,7,0) == 2, "selection hit and grouping");
+    PhobosSWOptionsV1 options{1,1,0,1,20,5,50,14,3};
+    PhobosSWItemV1 items[40]{};
+    for (int i=0; i<40; ++i) items[i].index = 39-i;
+    Verify(tables.sw->layout(&options,1920,1080,items,40) == 39 && items[0].index == 0 &&
+        items[0].x == 5 && items[0].y == 191 && items[14].x == 85 && items[14].y == 216, "pyramid layout");
+    Verify(!tables.sw->layout(&options,1920,300,items,40), "no room");
     Settings settings{};
     YR_SidebarConfigV2 cfg{"GDI", &settings, Read, Localize};
     auto configure = [&]() { return api->prefix.configure_sidebar(state, &cfg); };
@@ -98,7 +219,10 @@ int wmain(int argc, wchar_t** argv)
     Verify(!wcscmp(text, L"100.00%"), "instant");
     x.timer_text(state, 5, 3, text, 24);
     Verify(!wcscmp(text, L"0.00%"), "clamp");
+    Verify(tables.hud->companion == &tables.peer, "configuration preserves peer");
+    hooks->disconnect(state);
+    Verify(!tables.hud->companion, "disconnect");
     api->prefix.base.stop(state);
     FreeLibrary(lib);
-    std::puts("PASS standalone Phobos-x64 P01/P02");
+    std::puts("PASS standalone Phobos-x64 P01/P02/P03");
 }

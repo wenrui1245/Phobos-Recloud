@@ -1,8 +1,36 @@
 # 万花镜双向联动与后续移植
 
-联动属于移植范围。以原 Phobos-Mix 和同级 Telescope（万花镜平台，main，889d05a）双方源码为基准。两个旧仓库继续负责 x86，保留原导出和回退。新 Phobos 独立仓库为 Phobos-x64。万花镜计划也以独立 x64 模块接入，保留 Telescope 作为参考。当前引擎一次只能加载一个扩展，以下联动仍待 x64 双端实现。
+联动属于移植范围。以原 Phobos-Mix 和同级 Telescope（万花镜平台，main，889d05a）双方源码为基准。两个旧仓库继续负责 x86，保留原导出和回退。新 Phobos 独立仓库为 Phobos-x64。万花镜原生模块位于同级 Telescope-x64。多 DLL 注册、发现、断开与回退已接入，以下按能力分别跟踪。
 
-**P03 前置工作**。给宿主增加多模块装载和按能力查询的版本化 C 接口，插件分别注册、全部注册后才互相发现。按模块管理回调的有效期、注销和失败回滚。UI 通过只读快照、界面命令与资源句柄交互。影响模拟的交互等到 P04 加入同步命令、联机握手和存档校验后启用。禁止以地址猜测、扫描函数或强转 x86 对象的方式兼容。一个动作只有一个执行者，明确区分“未接管”“已处理”“拒绝”，避免重复结算。
+**P05 变量与编号**
+
+- Phobos.MapVariables v1 通过 [回调表](sdk/map_variables.h) 访问引擎管理的变量。地图动作、小队脚本与地图事件分别分派。Phobos 的小队脚本 18000–18071 不会占用万花镜的同号地图动作。吊运小队脚本仍预留 20000、20001，Phobos 分支突袭使用 20002、20003。编号清单见同级引擎的 modern/PHOBOS-EXTENSION.md。
+- [10103 装载接口](sdk/team_load_api.h)在等待空中载具降落前查询可选的 Kaleidoscope.CarryallBoarding v1。它接收两个借用的 YR_TechnoRefV1，依次表示运输载具和乘员。仅 PENDING 可开始调度并结束本次执行。DECLINED 跳过这对对象，NATIVE 交回原生流程，后二者不得修改成员或队列。服务缺席时直接采用原生流程。Telescope-x64 尚未提供此服务，已用接口测试覆盖三种返回值。
+- 地图规则版本 10 包括变量、地图动作、通用命令、权重、流程脚本及 [Phobos.TeamCombat v1](sdk/team_combat_api.h) 的攻击、移动和目标列表，另含 [Phobos.TeamRaid v1](sdk/team_raid_api.h) 的 20002、20003 及突袭条件。中间的 8,2 使用原生卸载。新增 [Phobos.AIConditions v1](sdk/ai_conditions_api.h)，包括嵌套条件、科技等级、国家科技线路与已选线路的同步。版本 11 额外要求上述登机服务。加载 [Phobos.MapEvents v1](sdk/map_events_api.h) 的组合对应版本 12 和 13，其中 13 启用登机服务。加载 [Phobos.MapStrike v1](sdk/strike_api.h) 后对应版本为 14 和 15，其中 15 启用特殊登机服务。继续加载 [Phobos.HouseActions v1](sdk/house_actions_api.h) 后对应版本为 16 和 17，其中 17 启用特殊登机服务。事件 601、602、604、605 和动作 505、506、606–610 不占用万花镜编号。开局规则摘要、原生录像和存档核对此项。万花镜其余玩法服务仍受各自会话限制。
+
+**P06 建筑排队**
+
+- Phobos 通过 [yr.production.queue v1](sdk/queue_policy.h) 读取 [General] BuildingProductionQueue。地图设置优先，缺少服务时维持单建筑订单。宿主在未录像的离线对局中把同一结果传给原生建筑队列和万花镜的派单服务，双方不单独解析开关。
+- [Phobos.AirportExit v1](sdk/airport_exit.h) 提供机场 Jumpjet 出口偏移。支持地图覆盖和显式留空。产品 ExitCoord 优先，其次为建筑 JumpjetExitCoord 和 ExitCoord。宿主通过万花镜的 yr.production.dispatch 获取机场模式与白名单。真实 Jumpjet 保留 Unit 身份，原生模式使用机场生产进度，旧式双产线按 Production.Categories 取进度。旧式假飞机转换仍未接入。
+- 万花镜的独立建筑可并行生产地面载具、地面步兵和普通 AircraftType。选中面板的编号进度按 Production.Categories 配置顺序读取，空闲槽不借用其他产线或共享工厂进度。默认进度取首个活动订单。载具和飞机作为移动生产者时只有一条独立产线。同型生产者多选时，生产提示保留 Phobos 的原文并追加各厂订单数与状态。原生主工厂仍保留普通页签。双端测试包含两种加载顺序、单独加载、卸载及地图覆盖。
+- 独立建造场的建筑和防御共用一条生产线。公共订单与指定订单都遵守 Phobos 的 BuildingProductionQueue。关闭排队时只接受可立即开工的订单。成品由引擎绑定到对应建造场，放置失败保留，成功后才继续下一项。
+
+**建造范围**
+
+Phobos-x64 通过 [yr.construction.providers v1](sdk/range_policy.h) 提供建筑范围过滤，万花镜通过 yr.construction.range v1 提供阵营和建筑策略。宿主同时取得两张服务表后才启用离线手动放置扩展。建筑提供者自身的 NoBuildAreaOnBuildup 优先，其次检查目标建筑的 Adjacent.Allowed，再按己方提供者的 Adjacent.Disallowed 和 Adjacent.Disallowed.Prohibit 判定。名单按规则和地图层配置，运行期只使用类型编号。未接入非建筑 ExtraBaseNormal、单独的禁止距离及范围填色。
+
+**P04 共享接口**
+
+- 引擎在插件绑定前发布 yr.techno.reader v1，Phobos 和万花镜可以共用 [只读对象引用](sdk/techno_ref_api.h)。检查返回值是否等于 YR_TECHNO_OK，离场返回 YR_TECHNO_LIMBO。引用、登记号和快照不得持久化或参与网络同步。原地转换保留身份，重新读取当前类型。
+- Phobos.TechnoPolicy v1 在宿主共用的类型加载阶段解析五个开关。P04 阶段存档、原生录像和启动器联机核对这五项的规则语义，万花镜的生产、招募等服务仍单独限制在离线对局。当前未通过此接口发放协议建筑，也未开放跨插件写操作。
+- [yr.simulation.v1](sdk/simulation_api.h) 可由两边共同查询。只有引擎明确授权的同步模拟回调能消耗场景随机数或提交延迟接管，普通帧通知和 UI 不能调用。未来移植时两边须使用同一套命令队列和随机流。
+
+**P03 已接入的接口**
+
+- Phobos 提供 `Phobos.Tooltips`、`Phobos.CameoOrder`、`Phobos.SelectedDisplay`、`Phobos.SWSidebar`、`Phobos.HUD` 和 `yr.text_action`。万花镜可提供 `Kaleidoscope.HUD` 与 `yr.cinema`。字幕未接管时仍显示原版消息。过场隐藏面板时暂停命中与快捷键响应。
+- 万花镜通过 Kaleidoscope.HUD 提供隐藏状态和目标皮肤。yr.sidebar.yard_skin v1 负责建造场映射、地图动作、动画时钟和粒子。引擎只在 HUD 绘制开始时获取一次边界，Phobos 选中栏与超武侧栏共用。缺少万花镜时沿用本方素材。原生右侧生产栏和顶栏的整套换肤属于万花镜模块，仍待接入。
+- 协议按钮同时要求 protocol_status 和 open_protocol。缺一项便隐藏，不伪造冷却或本地购买。WoD 的 21 项协议共 74 项建筑效果，待 P04 后接入同步选择、账户、冷却、QuerySuperWeaponAvailability 与 DeliverProtocolBuilding，再验证交付失败重试及幂等性。
+- 宿主采用版本化 C 接口，插件分别注册、全部注册后才互相发现。按模块管理回调的有效期、注销和失败回滚。UI 通过只读快照、界面命令与资源句柄交互。影响模拟的交互等到 P04 加入同步命令、联机握手和存档校验后启用。禁止以地址猜测、扫描函数或强转 x86 对象的方式兼容。一个动作只有一个执行者，明确区分“未接管”“已处理”“拒绝”，避免重复结算。
 
 | 对应批次 | Phobos 需要万花镜提供 | 万花镜需要 Phobos 提供或双方要约定 | 缺失与双端验收 |
 | --- | --- | --- | --- |
@@ -15,4 +43,4 @@
 
 核对入口包括 Phobos-Mix/src/Interop、Ext/Techno/Body.Visuals.cpp、Ext/Sidebar/SelectedButton、Ext/Sidebar/SWSidebar、Ext/Script/Body.h，以及 Telescope/src/Interop、UI/Sidebar、Misc/CampaignCinematic.cpp、Modules/IndependentProduction 和 Features。此表用于安排双向联调。每批还要搜索双方的 GetProcAddress、DEFINE_EXPORT、版本探测与间接调用，记录单独运行、共同运行、版本不匹配和卸载重载的结果。只有实际双端通过的项目才标记为联动完成。
 
-完整里程碑见同级 [引擎移植计划](../ra2-decomp/modern/PHOBOS-EXTENSION.md)。
+完整里程碑见同级引擎的 modern/PHOBOS-EXTENSION.md。

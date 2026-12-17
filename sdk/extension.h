@@ -32,7 +32,7 @@ typedef struct YR_ExtensionApiV1 {
 
 // V2 keeps the V1 prefix and start signature. Both version fields are 2.
 // Configuration views and strings are borrowed only during configure_sidebar.
-enum { YR_INI_UI, YR_INI_PLAYER, YR_INI_RULES };
+enum { YR_INI_UI, YR_INI_PLAYER, YR_INI_RULES, YR_INI_MAP, YR_INI_ART = 0x53504152 };
 typedef struct YR_SidebarConfigV2 {
     const char* side;
     void* context;
@@ -87,6 +87,36 @@ typedef struct YR_ExtensionApiV2Display {
 
 // The returned table must remain valid until the extension is unloaded.
 typedef const YR_ExtensionApiV1* (__cdecl *YR_ExtensionQuery)(uint32_t abi_version);
+
+// Optional export YR_Extension_Services(version). Independent of the V1/V2
+// extension prefix. All callbacks run synchronously on the game thread.
+#define YR_SERVICES_ABI_V1 1u
+#define YR_SERVICES_QUERY_EXPORT "YR_Extension_Services"
+#pragma pack(push, 8)
+typedef struct YR_ServicesV1 {
+    uint32_t struct_size;
+    uint32_t abi_version;
+    void* context;
+    // Only during publish. Table and its contents remain provider-owned and
+    // valid through disconnect. Duplicate (case-sensitive name, version) fails.
+    int32_t (__cdecl *publish)(void*, const char* name, uint32_t version, const void* table, uint32_t bytes);
+    // Only during connect. Missing, mismatched or short tables return NULL.
+    const void* (__cdecl *find)(void*, const char* name, uint32_t version, uint32_t minimum_bytes);
+} YR_ServicesV1;
+
+typedef struct YR_ServiceHooksV1 {
+    uint32_t struct_size;
+    uint32_t abi_version;
+    // Both callbacks are optional. Return zero on success. Do not retain the
+    // registry. Bind other tables in connect; only use them after all connect.
+    int32_t (__cdecl *publish)(void* state, const YR_ServicesV1* registry);
+    int32_t (__cdecl *connect)(void* state, const YR_ServicesV1* registry);
+    // Required if connect is present. Drop peer references, never call peers
+    // here. Invoked even if connect partially bound and then returned failure.
+    void (__cdecl *disconnect)(void* state);
+} YR_ServiceHooksV1;
+#pragma pack(pop)
+typedef const YR_ServiceHooksV1* (__cdecl *YR_ExtensionServicesQuery)(uint32_t version);
 
 #ifdef __cplusplus
 }
