@@ -217,6 +217,10 @@ uint32_t __cdecl Configure(const YR_SidebarConfigV2* config, int32_t kind, const
         if (self == 1) result |= PH_AUTO_TARGET_OWN_POSITION_SELF;
     }
     if (Setting(*config,id,"RateDown.Reset") == 1) result |= PH_RATE_DOWN_RESET;
+    if (kind == YR_TECHNO_BUILDING) {
+        if (Enabled(*config,id,"FactoryPlant.Powered")) result |= PH_FACTORY_PLANT_POWERED;
+        if (Enabled(*config,id,"OrePurifier.Powered")) result |= PH_ORE_PURIFIER_POWERED;
+    }
     return result;
 }
 
@@ -358,7 +362,8 @@ extern "C" const PhobosTechnoPolicyV1* PhobosTechnoPolicyAPI()
         ConfigureCrateReroll,ConfigureWallDamage,ConfigureEngineerRepair,
         PH_TECHNO_CAP_ENGINEER_REPAIR | PH_TECHNO_CAP_NO_KICK_OUT_PASSENGERS |
             PH_TECHNO_CAP_ALLOW_DAMAGE_ON_SELF | PH_TECHNO_CAP_IGNORE_FOR_BASE_CENTER |
-            PH_TECHNO_CAP_TARGETING_OPTIONS | PH_TECHNO_CAP_COMBAT_TARGETING};
+            PH_TECHNO_CAP_TARGETING_OPTIONS | PH_TECHNO_CAP_COMBAT_TARGETING |
+            PH_TECHNO_CAP_FACILITY_POWER};
     return &policy;
 }
 

@@ -6,7 +6,8 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
         api.configure_crate_reroll && api.configure_wall_damage && api.configure_engineer_repair &&
         api.capabilities == (PH_TECHNO_CAP_ENGINEER_REPAIR | PH_TECHNO_CAP_NO_KICK_OUT_PASSENGERS |
             PH_TECHNO_CAP_ALLOW_DAMAGE_ON_SELF | PH_TECHNO_CAP_IGNORE_FOR_BASE_CENTER |
-            PH_TECHNO_CAP_TARGETING_OPTIONS | PH_TECHNO_CAP_COMBAT_TARGETING),
+            PH_TECHNO_CAP_TARGETING_OPTIONS | PH_TECHNO_CAP_COMBAT_TARGETING |
+            PH_TECHNO_CAP_FACILITY_POWER),
         "techno policy ABI");
     struct Config {
         const char* overrideMove;
@@ -77,6 +78,10 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
         const char* autoFireSelfAliasMap;
         const char* rateDownResetRules;
         const char* rateDownResetMap;
+        const char* factoryPowerRules;
+        const char* factoryPowerMap;
+        const char* purifierPowerRules;
+        const char* purifierPowerMap;
     } data{};
     data.overrideMove = "no";
     data.allowRules = "yes";
@@ -173,6 +178,12 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
             if (!strcmp(section,"UNIT") && !strcmp(key,"CrateGoodie.RerollChance")) {
                 if (source == YR_INI_RULES) option = config.chanceRules;
                 if (source == YR_INI_MAP) option = config.chanceMap;
+            }
+            if (!strcmp(section,"PLANT") && !strcmp(key,"FactoryPlant.Powered")) {
+                option = source == YR_INI_RULES ? config.factoryPowerRules : config.factoryPowerMap;
+            }
+            if (!strcmp(section,"REFINERY") && !strcmp(key,"OrePurifier.Powered")) {
+                option = source == YR_INI_RULES ? config.purifierPowerRules : config.purifierPowerMap;
             }
             if (!strcmp(section,"General") || !strcmp(section,"TIMERS")) {
                 static const char* keys[] = {
@@ -845,6 +856,35 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
         "map RateDown.Reset overrides a false rules value");
     data.rateDownResetRules = "";
     data.rateDownResetMap = "";
+    Verify(api.configure_type(&cfg,YR_TECHNO_BUILDING,"PLANT") == 0 &&
+        api.configure_type(&cfg,YR_TECHNO_BUILDING,"REFINERY") == 0,
+        "powered-only facility bonuses default to off");
+    data.factoryPowerRules = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_BUILDING,"PLANT") == PH_FACTORY_PLANT_POWERED &&
+        api.configure_type(&cfg,YR_TECHNO_UNIT,"PLANT") == 0 &&
+        api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"PLANT") == 0,
+        "FactoryPlant.Powered applies only to building types");
+    data.factoryPowerMap = "no";
+    Verify(api.configure_type(&cfg,YR_TECHNO_BUILDING,"PLANT") == 0,
+        "map FactoryPlant.Powered overrides rules");
+    data.factoryPowerMap = "bad";
+    Verify(api.configure_type(&cfg,YR_TECHNO_BUILDING,"PLANT") == PH_FACTORY_PLANT_POWERED,
+        "unparseable FactoryPlant.Powered overlay retains rules");
+    data.purifierPowerRules = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_BUILDING,"REFINERY") == PH_ORE_PURIFIER_POWERED &&
+        api.configure_type(&cfg,YR_TECHNO_UNIT,"REFINERY") == 0 &&
+        api.configure_type(&cfg,YR_TECHNO_BUILDING,"PLANT") == PH_FACTORY_PLANT_POWERED,
+        "OrePurifier.Powered applies independently to building types");
+    data.purifierPowerMap = "false";
+    Verify(api.configure_type(&cfg,YR_TECHNO_BUILDING,"REFINERY") == 0,
+        "map OrePurifier.Powered overrides rules");
+    data.purifierPowerMap = "bad";
+    Verify(api.configure_type(&cfg,YR_TECHNO_BUILDING,"REFINERY") == PH_ORE_PURIFIER_POWERED,
+        "unparseable OrePurifier.Powered overlay retains rules");
+    data.factoryPowerRules = "";
+    data.factoryPowerMap = "";
+    data.purifierPowerRules = "";
+    data.purifierPowerMap = "";
     Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == 0,
         "IsALoaner leaves the original aircraft rule unchanged by default");
     data.aircraftLoanerRules = "yes";
