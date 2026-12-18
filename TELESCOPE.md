@@ -6,6 +6,10 @@
 
 通过 [yr.display.factory_bars v1](sdk/factory_bars.h) 为宿主提供 AudioVisual 下的 FactoryProgressDisplay、Offset、Pips、VisibleToHouses 与 ProgressDisplay.Buildings.PipsShape。规则先于地图，观察者绕过归属名单。普通主工厂取所属方生产槽，建筑与防御分开。宿主调用可选的 yr.production.progress v1；空闲不借用公共队列。万花镜已提供该服务。两种加载顺序、空闲槽位和卸载已通过联调。宿主沿用建筑后绘制及当前可见性判断。未接入核心建造阶段。配置和宿主、插件测试见 Phobos-x64 的 README 与引擎移植计划。
 
+**P08 混乱目标筛选**
+
+Phobos-x64 在规则或地图的 `[CombatDamage]` 解析 `BerzerkTargeting`，将允许开火的所属方类别压缩为四位掩码。宿主在 `TechnoClass::Can_Fire` 的混乱分支直接检查掩码和当前所属方关系，不依赖万花镜服务。规则只在配置阶段读取，掩码进入策略头、规则摘要、联机握手和原生录像校验；旧插件或宿主缺少该能力时保持原版。配置和验证见 Phobos-x64 的 README 与引擎移植计划。
+
 **P05 变量与编号**
 
 - Phobos.MapVariables v1 通过 [回调表](sdk/map_variables.h) 访问引擎管理的变量。地图动作、小队脚本与地图事件分别分派。Phobos 的小队脚本 18000–18071 不会占用万花镜的同号地图动作。吊运小队脚本仍预留 20000、20001，Phobos 分支突袭使用 20002、20003。编号清单见同级引擎的 modern/PHOBOS-EXTENSION.md。
@@ -26,7 +30,7 @@ Phobos-x64 单独加载时通过 [Phobos.Adjacency v1](sdk/adjacency_api.h) 和 
 **P04 共享接口**
 
 - 引擎在插件绑定前发布 yr.techno.reader v1，Phobos 和万花镜可以共用 [只读对象引用](sdk/techno_ref_api.h)。检查返回值是否等于 YR_TECHNO_OK，离场返回 YR_TECHNO_LIMBO。引用、登记号和快照不得持久化或参与网络同步。原地转换保留身份，重新读取当前类型。
-- Phobos.TechnoPolicy v1 在宿主共用的类型加载阶段解析五个开关。P04 阶段存档、原生录像和启动器联机核对这五项的规则语义，万花镜的生产、招募等服务仍单独限制在离线对局。当前未通过此接口发放协议建筑，也未开放跨插件写操作。
+- Phobos.TechnoPolicy v1 在宿主共用的类型加载阶段解析五个基础类型开关，可选尾部还提供全局与弹头规则。P04 阶段存档、原生录像和启动器联机核对启用规则的语义，万花镜的生产、招募等服务仍单独限制在离线对局。当前未通过此接口发放协议建筑，也未开放跨插件写操作。
 - [yr.simulation.v1](sdk/simulation_api.h) 可由两边共同查询。只有引擎明确授权的同步模拟回调能消耗场景随机数或提交延迟接管，普通帧通知和 UI 不能调用。未来移植时两边须使用同一套命令队列和随机流。
 
 **P03 已接入的接口**

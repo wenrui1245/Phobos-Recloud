@@ -1,8 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
 {
-    Verify(api.struct_size == sizeof(api) && api.semantics == 1 && api.configure_type, "techno policy ABI");
-    struct Config { const char* overrideMove; bool wrongSource; } data{"no",false};
+    Verify(api.struct_size == sizeof(api) && api.semantics == 1 && api.configure_type && api.configure_global &&
+        api.configure_warhead && api.configure_crates && api.configure_weapon && api.configure_timers,
+        "techno policy ABI");
+    struct Config {
+        const char* overrideMove;
+        bool wrongSource;
+        const char* allowRules;
+        const char* allowMap;
+        const char* canRules;
+        const char* canMap;
+        const char* attackRules;
+        const char* attackMap;
+        const char* stopAliasRules;
+        const char* stopAliasMap;
+        const char* stopRules;
+        const char* stopMap;
+        const char* globalStopAliasRules;
+        const char* globalStopAliasMap;
+        const char* globalStopRules;
+        const char* globalStopMap;
+        const char* berzerkRules;
+        const char* berzerkMap;
+        const char* crateRules;
+        const char* crateMap;
+        const char* healRules;
+        const char* healMap;
+        const char* freeRules;
+        const char* freeMap;
+        const char* capRules;
+        const char* capMap;
+        const char* thresholdRules;
+        const char* thresholdMap;
+        const char* delayRules;
+        const char* delayMap;
+        const char* timerGeneralRules[4]{};
+        const char* timerGeneralMap[4]{};
+        const char* timerRules[4]{};
+        const char* timerMap[4]{};
+    } data{};
+    data.overrideMove = "no";
+    data.allowRules = "yes";
     const YR_SidebarConfigV2 cfg{"",&data,
         [](void* ctx, uint32_t source, const char* section, const char* key, char* dst, uint32_t n) -> int32_t {
             auto& config = *static_cast<Config*>(ctx);
@@ -18,7 +57,68 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
                     if (!strcmp(key,"NoAutoFire.AI")) option = "Yes";
                 }
             }
-            return std::snprintf(dst,n,"%s",option);
+            if (!strcmp(section,"General") && !strcmp(key,"AllowDeployControlledMCV")) {
+                if (source == YR_INI_RULES) option = config.allowRules;
+                if (source == YR_INI_MAP) option = config.allowMap;
+            }
+            if (!strcmp(section,"General") && !strcmp(key,"AttackMove.IgnoreWeaponCheck")) {
+                if (source == YR_INI_RULES) option = config.attackRules;
+                if (source == YR_INI_MAP) option = config.attackMap;
+            }
+            if (!strcmp(section,"STOP") || !strcmp(section,"General")) {
+                const bool general = !strcmp(section,"General");
+                const char* aliasRules = general ? config.globalStopAliasRules : config.stopAliasRules;
+                const char* aliasMap = general ? config.globalStopAliasMap : config.stopAliasMap;
+                const char* rules = general ? config.globalStopRules : config.stopRules;
+                const char* map = general ? config.globalStopMap : config.stopMap;
+                if (!strcmp(key,"AttackMove.StopWhenTargetAcquired")) {
+                    if (source == YR_INI_RULES) option = aliasRules;
+                    if (source == YR_INI_MAP) option = aliasMap;
+                }
+                if (!strcmp(key,"ApproachTarget.StopWhenInRange")) {
+                    if (source == YR_INI_RULES) option = rules;
+                    if (source == YR_INI_MAP) option = map;
+                }
+            }
+            if (!strcmp(section,"WH") && !strcmp(key,"CanKill")) {
+                if (source == YR_INI_RULES) option = config.canRules;
+                if (source == YR_INI_MAP) option = config.canMap;
+            }
+            if (!strcmp(section,"WEAPON") && !strcmp(key,"Burst.NoDelay")) {
+                if (source == YR_INI_RULES) option = config.delayRules;
+                if (source == YR_INI_MAP) option = config.delayMap;
+            }
+            if (!strcmp(section,"General") || !strcmp(section,"TIMERS")) {
+                static const char* keys[] = {
+                    "NoRearm.UnderEMP","NoRearm.Temporal","NoReload.UnderEMP","NoReload.Temporal"};
+                const bool general = !strcmp(section,"General");
+                for (int i = 0; i < 4; ++i) {
+                    if (strcmp(key,keys[i])) continue;
+                    if (general)
+                        option = source == YR_INI_RULES ? config.timerGeneralRules[i] : config.timerGeneralMap[i];
+                    else
+                        option = source == YR_INI_RULES ? config.timerRules[i] : config.timerMap[i];
+                }
+            }
+            if (!strcmp(section,"CombatDamage") && !strcmp(key,"BerzerkTargeting")) {
+                if (source == YR_INI_RULES) option = config.berzerkRules;
+                if (source == YR_INI_MAP) option = config.berzerkMap;
+            }
+            if (!strcmp(section,"CrateRules") && !strcmp(key,"CrateOnlyOnLand")) {
+                if (source == YR_INI_RULES) option = config.crateRules;
+                if (source == YR_INI_MAP) option = config.crateMap;
+            }
+            if (!strcmp(section,"CrateRules") && !strcmp(key,"HealBaseNoScatter")) {
+                if (source == YR_INI_RULES) option = config.healRules;
+                if (source == YR_INI_MAP) option = config.healMap;
+            }
+            if (!strcmp(section,"CrateRules")) {
+                if (!strcmp(key,"FreeMCV")) option = source == YR_INI_RULES ? config.freeRules : config.freeMap;
+                if (!strcmp(key,"UnitCrateVehicleCap")) option = source == YR_INI_RULES ? config.capRules : config.capMap;
+                if (!strcmp(key,"FreeMCV.CreditsThreshold"))
+                    option = source == YR_INI_RULES ? config.thresholdRules : config.thresholdMap;
+            }
+            return option ? std::snprintf(dst,n,"%s",option) : 0;
         },nullptr};
     Verify(api.configure_type(&cfg,YR_TECHNO_UNIT,"P4") == (PH_NO_MANUAL_EJECT | PH_NO_AUTO_FIRE_AI |
         PH_DEPLOY_NO_PASSENGER | PH_DEPLOY_SKIP_PASSENGER_UNLOAD), "rule/map merge and explicit no");
@@ -27,4 +127,304 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
         "invalid overlay retains lower layer and vehicle flags stay local");
     Verify(!api.configure_type(&cfg,YR_TECHNO_UNIT,"OTHER") && !api.configure_type(&cfg,4,"P4") &&
         !api.configure_type(nullptr,0,nullptr) && !data.wrongSource, "default off and simulation-only config sources");
+    data.healRules = "no";
+    Verify(api.configure_global(&cfg) == PH_ALLOW_DEPLOY_CONTROLLED_MCV,
+        "global rule enables controlled MCV deployment");
+    data.allowMap = "no";
+    Verify(!api.configure_global(&cfg), "explicit map false overrides the global rule");
+    data.allowMap = "bad";
+    Verify(api.configure_global(&cfg) == PH_ALLOW_DEPLOY_CONTROLLED_MCV,
+        "unparseable map overlay retains the global lower layer");
+    data.allowMap = "TRUE";
+    Verify(api.configure_global(&cfg) == PH_ALLOW_DEPLOY_CONTROLLED_MCV,
+        "global map true enables controlled MCV deployment");
+    data.attackRules = "yes";
+    Verify(api.configure_global(&cfg) == (PH_ALLOW_DEPLOY_CONTROLLED_MCV | PH_ATTACK_MOVE_IGNORE_WEAPON_CHECK),
+        "global rule enables attack-move without a type weapon");
+    data.attackMap = "no";
+    Verify(api.configure_global(&cfg) == PH_ALLOW_DEPLOY_CONTROLLED_MCV,
+        "explicit map false disables attack-move independently");
+    data.attackMap = "bad";
+    Verify(api.configure_global(&cfg) == (PH_ALLOW_DEPLOY_CONTROLLED_MCV | PH_ATTACK_MOVE_IGNORE_WEAPON_CHECK),
+        "unparseable attack-move overlay retains the global rule");
+    data.attackRules = "no";
+    data.attackMap = "TRUE";
+    Verify(api.configure_global(&cfg) == (PH_ALLOW_DEPLOY_CONTROLLED_MCV | PH_ATTACK_MOVE_IGNORE_WEAPON_CHECK),
+        "global map true enables attack-move independently");
+    data.attackRules = "no";
+    data.attackMap = "";
+    data.allowMap = "";
+    data.allowRules = "no";
+    Verify(!api.configure_global(&cfg) && !api.configure_global(nullptr),
+        "global rule defaults off and requires a reader");
+    constexpr uint32_t stop = PH_APPROACH_STOP_IN_RANGE_SET | PH_APPROACH_STOP_IN_RANGE;
+    Verify(!api.configure_type(&cfg,YR_TECHNO_BUILDING,"STOP") && !api.configure_global(&cfg),
+        "approach targeting stop rules default to off");
+    data.stopRules = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_BUILDING,"STOP") == stop,
+        "approach targeting stop rule enables a type");
+    data.stopMap = "no";
+    Verify(api.configure_type(&cfg,YR_TECHNO_UNIT,"STOP") == PH_APPROACH_STOP_IN_RANGE_SET,
+        "explicit type false overrides the rules value");
+    data.stopMap = "bad";
+    Verify(api.configure_type(&cfg,YR_TECHNO_UNIT,"STOP") == stop,
+        "invalid type overlay retains the rules value");
+    data.stopMap = "<default>";
+    data.stopAliasMap = "yes";
+    Verify(!api.configure_type(&cfg,YR_TECHNO_UNIT,"STOP"),
+        "type reset clears the map value and shadows rules");
+    data.stopMap = "bad";
+    Verify(api.configure_type(&cfg,YR_TECHNO_UNIT,"STOP") == stop,
+        "invalid canonical keeps the alias value");
+    data.stopMap = "";
+    data.stopAliasMap = "";
+    data.stopAliasRules = "no";
+    Verify(api.configure_type(&cfg,YR_TECHNO_UNIT,"STOP") == stop,
+        "canonical rules value overrides the alias");
+    data.stopRules = "<default>";
+    Verify(!api.configure_type(&cfg,YR_TECHNO_UNIT,"STOP"),
+        "reset canonical clears the alias rules value");
+    data.stopRules = "no";
+    data.stopAliasRules = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_UNIT,"STOP") == PH_APPROACH_STOP_IN_RANGE_SET,
+        "canonical rules false overrides the alias");
+    data.stopRules = data.stopAliasRules = "";
+    data.globalStopRules = "yes";
+    Verify(api.configure_global(&cfg) == PH_APPROACH_STOP_IN_RANGE,
+        "global approach targeting stop rule");
+    data.globalStopMap = "no";
+    Verify(!api.configure_global(&cfg),
+        "explicit global map false overrides the rules value");
+    data.globalStopMap = "bad";
+    Verify(api.configure_global(&cfg) == PH_APPROACH_STOP_IN_RANGE,
+        "invalid global overlay retains the rules value");
+    data.globalStopMap = "<default>";
+    data.globalStopAliasMap = "yes";
+    Verify(!api.configure_global(&cfg),
+        "global reset clears the map value and shadows rules");
+    data.globalStopMap = data.globalStopAliasMap = "";
+    data.globalStopRules = data.globalStopAliasRules = "";
+    data.wrongSource = false;
+    const auto berzerk = [](uint32_t mask) {
+        return PH_BERZERK_TARGETING | (mask << PH_BERZERK_TARGETING_SHIFT);
+    };
+    Verify(!api.configure_global(&cfg), "BerzerkTargeting defaults to all houses");
+    data.berzerkRules = "ALL";
+    Verify(!api.configure_global(&cfg), "explicit BerzerkTargeting all uses the default");
+    data.berzerkRules = "owner";
+    Verify(api.configure_global(&cfg) == berzerk(1), "BerzerkTargeting owner is case-insensitive");
+    data.berzerkMap = "";
+    Verify(api.configure_global(&cfg) == berzerk(1), "missing map BerzerkTargeting retains rules");
+    data.berzerkMap = "allies,enemies";
+    Verify(api.configure_global(&cfg) == berzerk(6),
+        "BerzerkTargeting map overrides rules and ORs comma-separated houses");
+    data.berzerkMap = "bad";
+    Verify(api.configure_global(&cfg) == berzerk(1),
+        "unknown map BerzerkTargeting retains the rules value");
+    data.berzerkMap = "all";
+    Verify(!api.configure_global(&cfg), "explicit map all overrides a restricted rules value");
+    data.berzerkMap = "none";
+    Verify(api.configure_global(&cfg) == berzerk(0),
+        "explicit BerzerkTargeting none stays active with an empty mask");
+    data.berzerkMap = " team , NEUTRAL ";
+    Verify(api.configure_global(&cfg) == berzerk(11),
+        "BerzerkTargeting trims entries and combines team with neutral");
+    data.berzerkMap = "ally,enemy";
+    Verify(api.configure_global(&cfg) == berzerk(6), "BerzerkTargeting accepts ally and enemy aliases");
+    data.berzerkMap = "self";
+    Verify(api.configure_global(&cfg) == berzerk(1), "BerzerkTargeting accepts the self alias");
+    data.berzerkMap = "others";
+    Verify(api.configure_global(&cfg) == berzerk(7), "BerzerkTargeting accepts others");
+    data.berzerkRules = "enemy";
+    data.berzerkMap = "owner,bogus";
+    Verify(api.configure_global(&cfg) == berzerk(4),
+        "an unknown BerzerkTargeting list entry rejects the whole map value");
+    data.berzerkMap = "owner,";
+    Verify(api.configure_global(&cfg) == berzerk(4), "empty trailing BerzerkTargeting entry is invalid");
+    data.berzerkMap = "owner,,enemy";
+    Verify(api.configure_global(&cfg) == berzerk(4), "empty middle BerzerkTargeting entry is invalid");
+    char overlong[161];
+    std::memset(overlong,'o',160);
+    overlong[160] = 0;
+    data.berzerkRules = "neutral";
+    data.berzerkMap = overlong;
+    Verify(api.configure_global(&cfg) == berzerk(8),
+        "overlong BerzerkTargeting retains the rules value");
+    Verify(!api.configure_global(nullptr), "BerzerkTargeting requires a reader");
+    data.berzerkRules = "";
+    data.berzerkMap = "";
+    Verify(!api.configure_global(&cfg), "land-only crate placement defaults off");
+    data.crateRules = "yes";
+    Verify(api.configure_global(&cfg) == PH_CRATE_ONLY_ON_LAND,
+        "CrateOnlyOnLand enables random crate placement on land only");
+    data.crateMap = "no";
+    Verify(!api.configure_global(&cfg), "explicit map CrateOnlyOnLand false overrides rules");
+    data.crateMap = "bad";
+    Verify(api.configure_global(&cfg) == PH_CRATE_ONLY_ON_LAND,
+        "unparseable CrateOnlyOnLand overlay retains rules");
+    data.crateRules = "no";
+    data.crateMap = "TRUE";
+    Verify(api.configure_global(&cfg) == PH_CRATE_ONLY_ON_LAND,
+        "global map true enables CrateOnlyOnLand independently");
+    data.crateRules = "no";
+    data.crateMap = "";
+    Verify(!api.configure_global(&cfg), "CrateOnlyOnLand defaults off without configuration");
+    data.healRules = "";
+    data.healMap = "";
+    Verify(api.configure_global(&cfg) == PH_HEAL_BASE_NO_SCATTER,
+        "HealBaseNoScatter defaults enabled");
+    data.healRules = "no";
+    Verify(!api.configure_global(&cfg), "explicit rules false disables HealBaseNoScatter");
+    data.healMap = "bad";
+    Verify(!api.configure_global(&cfg), "unparseable HealBaseNoScatter overlay retains rules");
+    data.healMap = "TRUE";
+    Verify(api.configure_global(&cfg) == PH_HEAL_BASE_NO_SCATTER,
+        "map true enables HealBaseNoScatter independently");
+    data.healRules = "bad";
+    data.healMap = "";
+    Verify(api.configure_global(&cfg) == PH_HEAL_BASE_NO_SCATTER,
+        "invalid HealBaseNoScatter rules retain the enabled default");
+    data.healRules = "";
+    PhobosCrateOptionsV1 options{};
+    Verify(!api.configure_crates(nullptr,&options) && !api.configure_crates(&cfg,nullptr),
+        "crate options require a reader and output");
+    Verify(api.configure_crates(&cfg,&options) == (PH_CRATE_OPTIONS | PH_FREE_MCV) &&
+        options.unitCrateVehicleCap == 50 && options.freeMcvCreditsThreshold == 1500,
+        "crate options default to a 50 vehicle cap, 1500 credits and free MCV enabled");
+    data.capRules = "80h";
+    data.thresholdRules = "$2000";
+    data.freeRules = "no";
+    Verify(api.configure_crates(&cfg,&options) == PH_CRATE_OPTIONS && options.unitCrateVehicleCap == 128 &&
+        options.freeMcvCreditsThreshold == 2000, "CrateRules integer forms and explicit FreeMCV false");
+    data.capMap = "100";
+    data.thresholdMap = "20h";
+    data.freeMap = "yes";
+    Verify(api.configure_crates(&cfg,&options) == (PH_CRATE_OPTIONS | PH_FREE_MCV) &&
+        options.unitCrateVehicleCap == 100 && options.freeMcvCreditsThreshold == 32,
+        "map crate options override rules");
+    data.capMap = "bad";
+    data.thresholdMap = "bad";
+    data.freeMap = "bad";
+    Verify(api.configure_crates(&cfg,&options) == PH_CRATE_OPTIONS &&
+        options.unitCrateVehicleCap == 128 && options.freeMcvCreditsThreshold == 2000,
+        "unparseable crate option overlays retain rules");
+    data.capMap = "-1";
+    Verify(api.configure_crates(&cfg,&options) == PH_CRATE_OPTIONS &&
+        options.unitCrateVehicleCap == -1 && options.freeMcvCreditsThreshold == 2000,
+        "a negative crate vehicle cap disables the cap");
+    data.capMap = "-999999999999999999999";
+    data.thresholdMap = "999999999999999999999";
+    Verify(api.configure_crates(&cfg,&options) == PH_CRATE_OPTIONS &&
+        options.unitCrateVehicleCap == 128 && options.freeMcvCreditsThreshold == 2000,
+        "out-of-range crate options retain rules instead of wrapping or disabling the cap");
+    data.thresholdMap = "bad";
+    data.capMap = "100junkh";
+    Verify(api.configure_crates(&cfg,&options) == PH_CRATE_OPTIONS &&
+        options.unitCrateVehicleCap == 128,
+        "malformed hexadecimal value retains the lower layer");
+    data.capMap = "100junk";
+    Verify(api.configure_crates(&cfg,&options) == PH_CRATE_OPTIONS &&
+        options.unitCrateVehicleCap == 100,
+        "decimal value follows the original leading-number parsing");
+    data.capMap = "$100junk";
+    Verify(api.configure_crates(&cfg,&options) == PH_CRATE_OPTIONS &&
+        options.unitCrateVehicleCap == 100,
+        "currency value follows the original leading-number parsing");
+    data.capMap = "";
+    data.freeRules = "bad";
+    data.freeMap = "";
+    Verify(api.configure_crates(&cfg,&options) == (PH_CRATE_OPTIONS | PH_FREE_MCV),
+        "invalid FreeMCV retains the enabled default");
+    data.capRules = "";
+    data.thresholdRules = "";
+    Verify(api.configure_crates(&cfg,&options) == (PH_CRATE_OPTIONS | PH_FREE_MCV) &&
+        options.unitCrateVehicleCap == 50 && options.freeMcvCreditsThreshold == 1500,
+        "crate option defaults survive reset fields");
+    Verify(api.configure_warhead && api.configure_warhead(&cfg,"WH") == 0,
+        "CanKill defaults to true");
+    data.canRules = "false";
+    Verify(api.configure_warhead(&cfg,"WH") == PH_NO_KILL,
+        "CanKill false suppresses lethal damage");
+    data.canMap = "yes";
+    Verify(api.configure_warhead(&cfg,"WH") == 0, "map CanKill overrides rules");
+    data.canMap = "False";
+    data.canRules = "yes";
+    Verify(api.configure_warhead(&cfg,"WH") == PH_NO_KILL,
+        "explicit map CanKill false overrides rules");
+    data.canMap = "bad";
+    data.canRules = "false";
+    Verify(api.configure_warhead(&cfg,"WH") == PH_NO_KILL,
+        "unparseable CanKill overlay retains rules");
+    data.canMap = "";
+    data.canRules = "TRUE";
+    Verify(api.configure_warhead(&cfg,"WH") == 0, "CanKill accepts the first ASCII character");
+    Verify(api.configure_warhead(nullptr,"WH") == 0 && api.configure_warhead(&cfg,nullptr) == 0 &&
+        api.configure_warhead(&cfg,"") == 0, "CanKill requires a reader and section");
+    Verify(api.configure_weapon(&cfg,"WEAPON") == 0, "Burst.NoDelay defaults to false");
+    data.delayRules = "yes";
+    Verify(api.configure_weapon(&cfg,"WEAPON") == PH_BURST_NO_DELAY,
+        "Burst.NoDelay suppresses inter-shot delays");
+    data.delayMap = "no";
+    Verify(api.configure_weapon(&cfg,"WEAPON") == 0, "map Burst.NoDelay overrides rules");
+    data.delayMap = "bad";
+    Verify(api.configure_weapon(&cfg,"WEAPON") == PH_BURST_NO_DELAY,
+        "unparseable Burst.NoDelay overlay retains rules");
+    data.delayRules = "no";
+    data.delayMap = "TRUE";
+    Verify(api.configure_weapon(&cfg,"WEAPON") == PH_BURST_NO_DELAY,
+        "map Burst.NoDelay enables the weapon independently");
+    Verify(api.configure_weapon(nullptr,"WEAPON") == 0 && api.configure_weapon(&cfg,nullptr) == 0 &&
+        api.configure_weapon(&cfg,"") == 0, "Burst.NoDelay requires a reader and section");
+    data.healRules = "no";
+    constexpr uint32_t timerPauses = PH_NO_REARM_UNDER_EMP | PH_NO_REARM_TEMPORAL |
+        PH_NO_RELOAD_UNDER_EMP | PH_NO_RELOAD_TEMPORAL;
+    Verify(api.configure_timers(&cfg,-1,nullptr) == 0, "timer pauses default to off");
+    data.timerGeneralRules[0] = "yes";
+    Verify(api.configure_timers(&cfg,-1,nullptr) == PH_NO_REARM_UNDER_EMP,
+        "NoRearm.UnderEMP enables the global pause");
+    data.timerGeneralMap[0] = "no";
+    Verify(api.configure_timers(&cfg,-1,nullptr) == 0, "map NoRearm.UnderEMP overrides rules");
+    data.timerGeneralMap[0] = "bad";
+    Verify(api.configure_timers(&cfg,-1,nullptr) == PH_NO_REARM_UNDER_EMP,
+        "unparseable global timer overlay retains rules");
+    data.timerGeneralRules[0] = "no";
+    data.timerGeneralMap[0] = "TRUE";
+    Verify(api.configure_timers(&cfg,-1,nullptr) == PH_NO_REARM_UNDER_EMP,
+        "map NoRearm.UnderEMP enables the pause independently");
+    data.timerGeneralRules[0] = "";
+    data.timerGeneralMap[0] = "";
+    for (int i = 0; i < 4; ++i) data.timerGeneralRules[i] = "yes";
+    Verify(api.configure_timers(&cfg,-1,nullptr) == timerPauses,
+        "all four global timer pauses combine");
+    Verify(api.configure_timers(nullptr,-1,nullptr) == 0, "timer policy requires a reader");
+    Verify(api.configure_timers(&cfg,YR_TECHNO_UNIT,"TIMERS") == 0, "type timer overrides default to General");
+    constexpr uint32_t rearmEmp = PH_NO_REARM_UNDER_EMP_SET | PH_NO_REARM_UNDER_EMP;
+    data.timerRules[0] = "yes";
+    Verify(api.configure_timers(&cfg,YR_TECHNO_UNIT,"TIMERS") == rearmEmp,
+        "a type enables the rearm pause explicitly");
+    data.timerMap[0] = "no";
+    Verify(api.configure_timers(&cfg,YR_TECHNO_UNIT,"TIMERS") == PH_NO_REARM_UNDER_EMP_SET,
+        "an explicit type false overrides General");
+    data.timerMap[0] = "bad";
+    Verify(api.configure_timers(&cfg,YR_TECHNO_UNIT,"TIMERS") == rearmEmp,
+        "unparseable type timer overlay retains rules");
+    data.timerMap[0] = "<default>";
+    Verify(api.configure_timers(&cfg,YR_TECHNO_UNIT,"TIMERS") == 0,
+        "type reset clears the override and lets General apply");
+    data.timerMap[0] = "";
+    data.timerRules[0] = "no";
+    data.timerMap[0] = "TRUE";
+    Verify(api.configure_timers(&cfg,YR_TECHNO_UNIT,"TIMERS") == rearmEmp,
+        "map timer true enables the override independently");
+    for (int i = 0; i < 4; ++i) {
+        data.timerRules[i] = "yes";
+        data.timerMap[i] = "";
+    }
+    Verify(api.configure_timers(&cfg,YR_TECHNO_UNIT,"TIMERS") ==
+        (timerPauses | PH_NO_REARM_UNDER_EMP_SET | PH_NO_REARM_TEMPORAL_SET |
+        PH_NO_RELOAD_UNDER_EMP_SET | PH_NO_RELOAD_TEMPORAL_SET),
+        "all four type timer overrides combine");
+    Verify(api.configure_timers(&cfg,4,"TIMERS") == 0 && api.configure_timers(&cfg,0,nullptr) == 0 &&
+        api.configure_timers(&cfg,0,"") == 0, "timer policy validates category and section");
+    Verify(!data.wrongSource, "global parsing uses only simulation configuration layers");
 }

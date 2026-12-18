@@ -6,9 +6,12 @@
 #include "provider_rules.h"
 #include "range_extras.h"
 #include <charconv>
+#include <cerrno>
+#include <cstring>
+#include <cstdlib>
 
 namespace {
-bool Enabled(const YR_SidebarConfigV2& config, const char* section, const char* key)
+int Setting(const YR_SidebarConfigV2& config, const char* section, const char* key)
 {
     // An explicit map "no" cancels a rules "yes". An absent or unparseable
     // overlay leaves the previously configured value intact.
@@ -23,7 +26,121 @@ bool Enabled(const YR_SidebarConfigV2& config, const char* section, const char* 
         }
     };
     const int overlay = source(YR_INI_MAP);
-    return (overlay < 0 ? source(YR_INI_RULES) : overlay) == 1;
+    return overlay < 0 ? source(YR_INI_RULES) : overlay;
+}
+
+int IntegerSetting(const YR_SidebarConfigV2& config, const char* section, const char* key, int fallback)
+{
+    int result = fallback;
+    for (const auto ini : {YR_INI_RULES,YR_INI_MAP}) {
+        char value[64]{};
+        if (config.read(config.context,ini,section,key,value,sizeof(value)) <= 0) continue;
+        const char* first = value;
+        int base = 10;
+        if (*first == '$') {
+            ++first;
+        } else {
+            const size_t length = strlen(value);
+            if (length && (value[length-1] == 'h' || value[length-1] == 'H')) {
+                value[length-1] = 0;
+                base = 16;
+            }
+        }
+        char* end = nullptr;
+        errno = 0;
+        const long parsed = std::strtol(first,&end,base);
+        if (end != first && errno != ERANGE && (base == 10 || !*end)) result = int(parsed);
+    }
+    return result;
+}
+
+bool Enabled(const YR_SidebarConfigV2& config, const char* section, const char* key)
+{
+    return Setting(config,section,key) == 1;
+}
+
+int BerzerkValue(const YR_SidebarConfigV2& config, uint32_t layer)
+{
+    char value[128]{};
+    const int length = config.read(config.context,layer,"CombatDamage","BerzerkTargeting",
+        value,sizeof(value));
+    if (length <= 0 || length >= int(sizeof(value))) return -1;
+    struct Token { const char* name; unsigned mask; };
+    static constexpr Token names[] = {
+        {"owner",1},{"self",1},{"allies",2},{"ally",2},{"enemies",4},{"enemy",4},
+        {"neutral",8},{"team",3},{"others",7},{"all",15},{"none",0}};
+    unsigned result = 0;
+    const char* part = value;
+    for (;;) {
+        const char* end = part;
+        while (*end && *end != ',') ++end;
+        const char* first = part;
+        while (first < end && (*first == ' ' || *first == '\t' || *first == '\r')) ++first;
+        const char* last = end;
+        while (last > first && (last[-1] == ' ' || last[-1] == '\t' || last[-1] == '\r')) --last;
+        bool matched = false;
+        for (const auto& token : names) {
+            const size_t size = strlen(token.name);
+            if (size_t(last - first) == size && _strnicmp(first,token.name,size) == 0) {
+                result |= token.mask;
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) return -1;
+        if (!*end) return int(result);
+        part = end + 1;
+    }
+}
+
+enum class Option : int8_t { absent = -1, off = 0, on = 1, reset = 2 };
+
+Option ParseOption(const char* value)
+{
+    while (*value == ' ' || *value == '\t') ++value;
+    if (!*value || !_stricmp(value, "<default>")) return Option::reset;
+    switch (*value) {
+    case '1': case 'T': case 't': case 'Y': case 'y': return Option::on;
+    case '0': case 'F': case 'f': case 'N': case 'n': return Option::off;
+    default: return Option::absent;
+    }
+}
+
+Option LayerOption(const YR_SidebarConfigV2& config, uint32_t layer, const char* section,
+    const char* key, const char* alias)
+{
+    Option result = Option::absent;
+    for (const char* name : {alias, key}) {
+        char value[32]{};
+        if (config.read(config.context,layer,section,name,value,sizeof(value)) <= 0) continue;
+        const auto parsed = ParseOption(value);
+        if (parsed != Option::absent) result = parsed;
+    }
+    return result;
+}
+
+// Optional booleans inherit from the global setting. A map reset shadows rules.
+int ApproachSetting(const YR_SidebarConfigV2& config, const char* section)
+{
+    for (const auto layer : {YR_INI_MAP,YR_INI_RULES}) {
+        const auto value = LayerOption(config,layer,section,"ApproachTarget.StopWhenInRange",
+            "AttackMove.StopWhenTargetAcquired");
+        if (value == Option::reset) return -1;
+        if (value != Option::absent) return int(value);
+    }
+    return -1;
+}
+
+int TimerSetting(const YR_SidebarConfigV2& config, const char* section, const char* key)
+{
+    for (const auto layer : {YR_INI_MAP,YR_INI_RULES}) {
+        char value[32]{};
+        if (config.read(config.context,layer,section,key,value,sizeof(value)) <= 0) continue;
+        const auto parsed = ParseOption(value);
+        if (parsed == Option::reset) return -1;
+        if (parsed != Option::absent) return int(parsed);
+    }
+    return -1;
 }
 
 uint32_t __cdecl Configure(const YR_SidebarConfigV2* config, int32_t kind, const char* id)
@@ -37,13 +154,76 @@ uint32_t __cdecl Configure(const YR_SidebarConfigV2* config, int32_t kind, const
         if (Enabled(*config,id,"Deploy.SkipPassengerUnload")) result |= PH_DEPLOY_SKIP_PASSENGER_UNLOAD;
         if (Enabled(*config,id,"Deploy.NoPassenger")) result |= PH_DEPLOY_NO_PASSENGER;
     }
+    if (const int approach = ApproachSetting(*config,id); approach >= 0)
+        result |= PH_APPROACH_STOP_IN_RANGE_SET | (approach ? PH_APPROACH_STOP_IN_RANGE : 0);
+    return result;
+}
+
+uint32_t __cdecl ConfigureGlobal(const YR_SidebarConfigV2* config)
+{
+    if (!config || !config->read) return 0;
+    uint32_t result = 0;
+    if (Enabled(*config,"General","AllowDeployControlledMCV")) result |= PH_ALLOW_DEPLOY_CONTROLLED_MCV;
+    if (Enabled(*config,"General","AttackMove.IgnoreWeaponCheck")) result |= PH_ATTACK_MOVE_IGNORE_WEAPON_CHECK;
+    if (ApproachSetting(*config,"General") == 1) result |= PH_APPROACH_STOP_IN_RANGE;
+    int berzerk = BerzerkValue(*config,YR_INI_MAP);
+    if (berzerk < 0) berzerk = BerzerkValue(*config,YR_INI_RULES);
+    if (berzerk >= 0 && berzerk != 15)
+        result |= PH_BERZERK_TARGETING | (uint32_t(berzerk) << PH_BERZERK_TARGETING_SHIFT);
+    if (Enabled(*config,"CrateRules","CrateOnlyOnLand")) result |= PH_CRATE_ONLY_ON_LAND;
+    if (Setting(*config,"CrateRules","HealBaseNoScatter") != 0) result |= PH_HEAL_BASE_NO_SCATTER;
+    return result;
+}
+
+uint32_t __cdecl ConfigureWarhead(const YR_SidebarConfigV2* config, const char* id)
+{
+    if (!config || !config->read || !id || !*id) return 0;
+    return Setting(*config,id,"CanKill") == 0 ? PH_NO_KILL : 0;
+}
+
+uint32_t __cdecl ConfigureCrates(const YR_SidebarConfigV2* config, PhobosCrateOptionsV1* options)
+{
+    if (!config || !config->read || !options) return 0;
+    options->unitCrateVehicleCap = IntegerSetting(*config,"CrateRules","UnitCrateVehicleCap",50);
+    options->freeMcvCreditsThreshold = IntegerSetting(*config,"CrateRules","FreeMCV.CreditsThreshold",1500);
+    return PH_CRATE_OPTIONS | (Setting(*config,"CrateRules","FreeMCV") != 0 ? PH_FREE_MCV : 0);
+}
+
+uint32_t __cdecl ConfigureWeapon(const YR_SidebarConfigV2* config, const char* id)
+{
+    if (!config || !config->read || !id || !*id) return 0;
+    return Setting(*config,id,"Burst.NoDelay") == 1 ? PH_BURST_NO_DELAY : 0;
+}
+
+uint32_t __cdecl ConfigureTimers(const YR_SidebarConfigV2* config, int32_t kind, const char* id)
+{
+    if (!config || !config->read) return 0;
+    if (kind < 0) {
+        uint32_t result = 0;
+        if (Enabled(*config,"General","NoRearm.UnderEMP")) result |= PH_NO_REARM_UNDER_EMP;
+        if (Enabled(*config,"General","NoRearm.Temporal")) result |= PH_NO_REARM_TEMPORAL;
+        if (Enabled(*config,"General","NoReload.UnderEMP")) result |= PH_NO_RELOAD_UNDER_EMP;
+        if (Enabled(*config,"General","NoReload.Temporal")) result |= PH_NO_RELOAD_TEMPORAL;
+        return result;
+    }
+    if (!id || !*id || kind > YR_TECHNO_BUILDING) return 0;
+    uint32_t result = 0;
+    const auto add = [&](const char* key, unsigned set, unsigned value) {
+        const int setting = TimerSetting(*config,id,key);
+        if (setting >= 0) result |= set | (setting ? value : 0);
+    };
+    add("NoRearm.UnderEMP",PH_NO_REARM_UNDER_EMP_SET,PH_NO_REARM_UNDER_EMP);
+    add("NoRearm.Temporal",PH_NO_REARM_TEMPORAL_SET,PH_NO_REARM_TEMPORAL);
+    add("NoReload.UnderEMP",PH_NO_RELOAD_UNDER_EMP_SET,PH_NO_RELOAD_UNDER_EMP);
+    add("NoReload.Temporal",PH_NO_RELOAD_TEMPORAL_SET,PH_NO_RELOAD_TEMPORAL);
     return result;
 }
 }
 
 extern "C" const PhobosTechnoPolicyV1* PhobosTechnoPolicyAPI()
 {
-    static const PhobosTechnoPolicyV1 policy{sizeof(policy),1,Configure};
+    static const PhobosTechnoPolicyV1 policy{
+        sizeof(policy),1,Configure,ConfigureGlobal,ConfigureWarhead,ConfigureCrates,ConfigureWeapon,ConfigureTimers};
     return &policy;
 }
 
