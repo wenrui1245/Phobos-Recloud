@@ -2,13 +2,16 @@
 static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
 {
     Verify(api.struct_size == sizeof(api) && api.semantics == 1 && api.configure_type && api.configure_global &&
-        api.configure_warhead && api.configure_crates && api.configure_weapon && api.configure_timers,
+        api.configure_warhead && api.configure_crates && api.configure_weapon && api.configure_timers &&
+        api.configure_crate_reroll && api.configure_wall_damage && api.configure_engineer_repair,
         "techno policy ABI");
     struct Config {
         const char* overrideMove;
         bool wrongSource;
         const char* allowRules;
         const char* allowMap;
+        const char* waypointsRules;
+        const char* waypointsMap;
         const char* canRules;
         const char* canMap;
         const char* attackRules;
@@ -35,10 +38,20 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
         const char* thresholdMap;
         const char* delayRules;
         const char* delayMap;
+        const char* chanceRules;
+        const char* chanceMap;
         const char* timerGeneralRules[4]{};
         const char* timerGeneralMap[4]{};
         const char* timerRules[4]{};
         const char* timerMap[4]{};
+        const char* wallRules;
+        const char* wallMap;
+        const char* engineerInfRules;
+        const char* engineerInfMap;
+        const char* engineerBldRules;
+        const char* engineerBldMap;
+        const char* soundRules;
+        const char* soundMap;
     } data{};
     data.overrideMove = "no";
     data.allowRules = "yes";
@@ -60,6 +73,10 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
             if (!strcmp(section,"General") && !strcmp(key,"AllowDeployControlledMCV")) {
                 if (source == YR_INI_RULES) option = config.allowRules;
                 if (source == YR_INI_MAP) option = config.allowMap;
+            }
+            if (!strcmp(section,"General") && !strcmp(key,"BuildingWaypoints")) {
+                if (source == YR_INI_RULES) option = config.waypointsRules;
+                if (source == YR_INI_MAP) option = config.waypointsMap;
             }
             if (!strcmp(section,"General") && !strcmp(key,"AttackMove.IgnoreWeaponCheck")) {
                 if (source == YR_INI_RULES) option = config.attackRules;
@@ -88,6 +105,10 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
                 if (source == YR_INI_RULES) option = config.delayRules;
                 if (source == YR_INI_MAP) option = config.delayMap;
             }
+            if (!strcmp(section,"UNIT") && !strcmp(key,"CrateGoodie.RerollChance")) {
+                if (source == YR_INI_RULES) option = config.chanceRules;
+                if (source == YR_INI_MAP) option = config.chanceMap;
+            }
             if (!strcmp(section,"General") || !strcmp(section,"TIMERS")) {
                 static const char* keys[] = {
                     "NoRearm.UnderEMP","NoRearm.Temporal","NoReload.UnderEMP","NoReload.Temporal"};
@@ -103,6 +124,23 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
             if (!strcmp(section,"CombatDamage") && !strcmp(key,"BerzerkTargeting")) {
                 if (source == YR_INI_RULES) option = config.berzerkRules;
                 if (source == YR_INI_MAP) option = config.berzerkMap;
+            }
+            if (!strcmp(section,"CombatDamage") && !strcmp(key,"AdjacentWallDamage")) {
+                if (source == YR_INI_RULES) option = config.wallRules;
+                if (source == YR_INI_MAP) option = config.wallMap;
+            }
+            if (!strcmp(section,"ENGINF") || !strcmp(section,"ENGBLD")) {
+                const bool infantry = !strcmp(section,"ENGINF");
+                if (!strcmp(key,"EngineerRepairAmount")) {
+                    if (source == YR_INI_RULES)
+                        option = infantry ? config.engineerInfRules : config.engineerBldRules;
+                    if (source == YR_INI_MAP)
+                        option = infantry ? config.engineerInfMap : config.engineerBldMap;
+                }
+                if (!infantry && !strcmp(key,"BuildingRepairedSound")) {
+                    if (source == YR_INI_RULES) option = config.soundRules;
+                    if (source == YR_INI_MAP) option = config.soundMap;
+                }
             }
             if (!strcmp(section,"CrateRules") && !strcmp(key,"CrateOnlyOnLand")) {
                 if (source == YR_INI_RULES) option = config.crateRules;
@@ -157,6 +195,21 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
     data.allowRules = "no";
     Verify(!api.configure_global(&cfg) && !api.configure_global(nullptr),
         "global rule defaults off and requires a reader");
+    Verify(!api.configure_global(&cfg), "BuildingWaypoints defaults off");
+    data.waypointsRules = "yes";
+    Verify(api.configure_global(&cfg) == PH_BUILDING_WAYPOINTS,
+        "BuildingWaypoints enables building waypoint planning");
+    data.waypointsMap = "no";
+    Verify(!api.configure_global(&cfg), "explicit map BuildingWaypoints false overrides rules");
+    data.waypointsMap = "bad";
+    Verify(api.configure_global(&cfg) == PH_BUILDING_WAYPOINTS,
+        "unparseable BuildingWaypoints overlay retains rules");
+    data.waypointsRules = "no";
+    data.waypointsMap = "TRUE";
+    Verify(api.configure_global(&cfg) == PH_BUILDING_WAYPOINTS,
+        "map BuildingWaypoints true enables planning independently");
+    data.waypointsRules = data.waypointsMap = nullptr;
+    Verify(!api.configure_global(&cfg), "BuildingWaypoints resets with the global rules");
     constexpr uint32_t stop = PH_APPROACH_STOP_IN_RANGE_SET | PH_APPROACH_STOP_IN_RANGE;
     Verify(!api.configure_type(&cfg,YR_TECHNO_BUILDING,"STOP") && !api.configure_global(&cfg),
         "approach targeting stop rules default to off");
@@ -426,5 +479,148 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
         "all four type timer overrides combine");
     Verify(api.configure_timers(&cfg,4,"TIMERS") == 0 && api.configure_timers(&cfg,0,nullptr) == 0 &&
         api.configure_timers(&cfg,0,"") == 0, "timer policy validates category and section");
+    const auto bitsOf = [](float value) {
+        uint32_t bits = 0;
+        std::memcpy(&bits,&value,sizeof(bits));
+        return bits;
+    };
+    PhobosCrateRerollV1 chance{};
+    Verify(api.configure_crate_reroll(&cfg,"UNIT",&chance) == 0 && !chance.chanceBits,
+        "CrateGoodie.RerollChance defaults to off");
+    data.chanceRules = "0.25";
+    Verify(api.configure_crate_reroll(&cfg,"UNIT",&chance) == PH_CRATE_REROLL &&
+        chance.chanceBits == bitsOf(0.25f), "CrateGoodie.RerollChance reads a rules value");
+    data.chanceMap = "0";
+    Verify(api.configure_crate_reroll(&cfg,"UNIT",&chance) == 0 && !chance.chanceBits,
+        "a zero CrateGoodie.RerollChance override disables rerolling");
+    data.chanceMap = "bad";
+    Verify(api.configure_crate_reroll(&cfg,"UNIT",&chance) == PH_CRATE_REROLL &&
+        chance.chanceBits == bitsOf(0.25f), "unparseable CrateGoodie.RerollChance retains rules");
+    data.chanceRules = "0.5";
+    data.chanceMap = "25%";
+    Verify(api.configure_crate_reroll(&cfg,"UNIT",&chance) == PH_CRATE_REROLL &&
+        chance.chanceBits == bitsOf(0.25f), "percent CrateGoodie.RerollChance multiplies by binary32 0.01f");
+    data.chanceMap = "2";
+    Verify(api.configure_crate_reroll(&cfg,"UNIT",&chance) == PH_CRATE_REROLL &&
+        chance.chanceBits == bitsOf(1.0f), "CrateGoodie.RerollChance clamps values above one");
+    const char* disabled[] = {"0","-0.5","nan"};
+    for (const char* value : disabled) {
+        data.chanceRules = value;
+        data.chanceMap = "";
+        Verify(api.configure_crate_reroll(&cfg,"UNIT",&chance) == 0 && !chance.chanceBits,
+            "non-positive or NaN CrateGoodie.RerollChance disables rerolling");
+    }
+    Verify(api.configure_crate_reroll(nullptr,"UNIT",&chance) == 0 &&
+        api.configure_crate_reroll(&cfg,nullptr,&chance) == 0 &&
+        api.configure_crate_reroll(&cfg,"",&chance) == 0 &&
+        api.configure_crate_reroll(&cfg,"UNIT",nullptr) == 0,
+        "CrateGoodie.RerollChance validates its inputs");
+    PhobosWallDamageV1 wall{};
+    Verify(api.configure_wall_damage(&cfg,&wall) == PH_ADJACENT_WALL_DAMAGE &&
+        wall.adjacentWallDamage == 200, "AdjacentWallDamage defaults to 200");
+    data.wallRules = "300";
+    Verify(api.configure_wall_damage(&cfg,&wall) == PH_ADJACENT_WALL_DAMAGE &&
+        wall.adjacentWallDamage == 300, "AdjacentWallDamage reads a rules value");
+    data.wallMap = "0";
+    Verify(api.configure_wall_damage(&cfg,&wall) == PH_ADJACENT_WALL_DAMAGE &&
+        wall.adjacentWallDamage == 0, "map AdjacentWallDamage overrides rules");
+    data.wallMap = "bad";
+    Verify(api.configure_wall_damage(&cfg,&wall) == PH_ADJACENT_WALL_DAMAGE &&
+        wall.adjacentWallDamage == 300, "unparseable AdjacentWallDamage retains rules");
+    data.wallMap = "";
+    data.wallRules = "-1";
+    Verify(api.configure_wall_damage(&cfg,&wall) == PH_ADJACENT_WALL_DAMAGE &&
+        wall.adjacentWallDamage == -1, "AdjacentWallDamage accepts negative values");
+    data.wallRules = "1F4h";
+    Verify(api.configure_wall_damage(&cfg,&wall) == PH_ADJACENT_WALL_DAMAGE &&
+        wall.adjacentWallDamage == 500, "AdjacentWallDamage accepts hexadecimal values");
+    data.wallRules = "$200";
+    Verify(api.configure_wall_damage(&cfg,&wall) == PH_ADJACENT_WALL_DAMAGE &&
+        wall.adjacentWallDamage == 200, "AdjacentWallDamage accepts dollar-prefixed decimal values");
+    data.wallRules = "99999999999";
+    Verify(api.configure_wall_damage(&cfg,&wall) == PH_ADJACENT_WALL_DAMAGE &&
+        wall.adjacentWallDamage == 200, "out-of-range AdjacentWallDamage retains the default");
+    Verify(api.configure_wall_damage(nullptr,&wall) == 0 &&
+        api.configure_wall_damage(&cfg,nullptr) == 0,
+        "AdjacentWallDamage validates its inputs");
+    const auto findSound = [](const char* name) -> int32_t {
+        if (!strcmp(name,"RepairA")) return 17;
+        if (!strcmp(name,"RepairB")) return 23;
+        return -1;
+    };
+    PhobosEngineerRepairV1 repair{};
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_INFANTRY,"ENGINF",findSound,&repair) == 0 &&
+        repair.amount == 0 && repair.repairedSound == -2 && repair.flags == 0,
+        "EngineerRepairAmount and building sound default to the original behavior");
+    data.engineerInfRules = "-25";
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_INFANTRY,"ENGINF",findSound,&repair) ==
+        PH_ENGINEER_REPAIR && repair.amount == -25 && repair.repairedSound == -2 && repair.flags == 0,
+        "negative EngineerRepairAmount limits repair to a percentage of maximum health");
+    data.engineerInfMap = "bad";
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_INFANTRY,"ENGINF",findSound,&repair) ==
+        PH_ENGINEER_REPAIR && repair.amount == -25, "invalid EngineerRepairAmount map overlay retains rules");
+    data.engineerInfMap = "120";
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_INFANTRY,"ENGINF",findSound,&repair) ==
+        PH_ENGINEER_REPAIR && repair.amount == 120, "map EngineerRepairAmount overrides rules");
+    data.engineerInfMap = "0";
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_INFANTRY,"ENGINF",findSound,&repair) == 0 &&
+        repair.amount == 0, "zero EngineerRepairAmount disables a lower-layer limit");
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_INFANTRY,"ENGINF",findSound,&repair) == 0 &&
+        repair.amount == 0, "zero EngineerRepairAmount uses full repair");
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_UNIT,"ENGINF",findSound,&repair) == 0 &&
+        api.configure_engineer_repair(&cfg,YR_TECHNO_BUILDING,"ENGBLD",findSound,&repair) == 0 &&
+        api.configure_engineer_repair(nullptr,YR_TECHNO_INFANTRY,"ENGINF",findSound,&repair) == 0 &&
+        api.configure_engineer_repair(&cfg,YR_TECHNO_INFANTRY,nullptr,findSound,&repair) == 0 &&
+        api.configure_engineer_repair(&cfg,YR_TECHNO_INFANTRY,"",findSound,&repair) == 0 &&
+        api.configure_engineer_repair(&cfg,YR_TECHNO_INFANTRY,"ENGINF",findSound,nullptr) == 0 &&
+        !data.wrongSource, "EngineerRepairAmount validates its inputs and category");
+    data.engineerBldRules = "100";
+    data.engineerBldMap = "";
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_BUILDING,"ENGBLD",findSound,&repair) ==
+        PH_ENGINEER_REPAIR && repair.amount == 100 && repair.repairedSound == -2,
+        "building EngineerRepairAmount is independent of the infantry value");
+    data.soundRules = "RepairA";
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_BUILDING,"ENGBLD",findSound,&repair) ==
+        (PH_ENGINEER_REPAIR | PH_REPAIRED_SOUND_SET) && repair.amount == 100 &&
+        repair.repairedSound == 17 && repair.flags == PH_REPAIRED_SOUND_SET,
+        "building BuildingRepairedSound selects an override sound");
+    data.soundMap = "Bogus";
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_BUILDING,"ENGBLD",findSound,&repair) ==
+        (PH_ENGINEER_REPAIR | PH_REPAIRED_SOUND_SET) && repair.repairedSound == 17,
+        "unknown map BuildingRepairedSound retains the rules sound");
+    data.soundMap = "";
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_BUILDING,"ENGBLD",findSound,&repair) ==
+        (PH_ENGINEER_REPAIR | PH_REPAIRED_SOUND_SET) && repair.repairedSound == 17,
+        "empty map BuildingRepairedSound retains the rules sound");
+    data.soundMap = "RepairB";
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_BUILDING,"ENGBLD",findSound,&repair) ==
+        (PH_ENGINEER_REPAIR | PH_REPAIRED_SOUND_SET) && repair.repairedSound == 23,
+        "map BuildingRepairedSound overrides the rules sound");
+    data.soundMap = "none";
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_BUILDING,"ENGBLD",findSound,&repair) ==
+        (PH_ENGINEER_REPAIR | PH_REPAIRED_SOUND_SET) && repair.repairedSound == -1,
+        "explicit none silences a building repair sound");
+    data.soundMap = "<NONE>";
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_BUILDING,"ENGBLD",findSound,&repair) ==
+        (PH_ENGINEER_REPAIR | PH_REPAIRED_SOUND_SET) && repair.repairedSound == -1,
+        "explicit <none> silences a building repair sound case-insensitively");
+    data.soundMap = "  RepairB\t";
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_BUILDING,"ENGBLD",findSound,&repair) ==
+        (PH_ENGINEER_REPAIR | PH_REPAIRED_SOUND_SET) && repair.repairedSound == 23,
+        "BuildingRepairedSound ignores surrounding whitespace");
+    data.soundMap = "RepairB";
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_BUILDING,"ENGBLD",nullptr,&repair) ==
+        PH_ENGINEER_REPAIR && repair.amount == 100 && repair.repairedSound == -2 && repair.flags == 0,
+        "a host without a sound resolver keeps EngineerRepairAmount only");
+    data.engineerBldRules = "0";
+    data.soundRules = "none";
+    data.soundMap = "";
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_BUILDING,"ENGBLD",findSound,&repair) ==
+        PH_REPAIRED_SOUND_SET && repair.amount == 0 && repair.repairedSound == -1,
+        "BuildingRepairedSound can be configured without an EngineerRepairAmount");
+    data.engineerBldMap = "-99999999999";
+    Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_BUILDING,"ENGBLD",findSound,&repair) ==
+        PH_REPAIRED_SOUND_SET && repair.amount == 0,
+        "out-of-range EngineerRepairAmount retains the lower layer");
     Verify(!data.wrongSource, "global parsing uses only simulation configuration layers");
 }

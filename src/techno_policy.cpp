@@ -143,6 +143,37 @@ int TimerSetting(const YR_SidebarConfigV2& config, const char* section, const ch
     return -1;
 }
 
+bool ChanceValue(const YR_SidebarConfigV2& config, uint32_t layer, const char* section,
+    const char* key, uint32_t& bits)
+{
+    char value[128]{};
+    const int length = config.read(config.context,layer,section,key,value,sizeof(value));
+    if (length <= 0 || length >= int(sizeof(value))) return false;
+    char* end = nullptr;
+    errno = 0;
+    const double parsed = strtod(value,&end);
+    if (end == value || errno == ERANGE) return false;
+    float chance = float(parsed);
+    if (strchr(value,'%')) chance *= 0.01f;
+    if (!(chance > 0.0f)) {
+        bits = 0;
+        return true;
+    }
+    if (chance >= 1.0f) {
+        bits = 0x3f800000u;
+        return true;
+    }
+    memcpy(&bits,&chance,sizeof(bits));
+    return true;
+}
+
+uint32_t ChanceSetting(const YR_SidebarConfigV2& config, const char* section)
+{
+    uint32_t bits = 0;
+    if (ChanceValue(config,YR_INI_MAP,section,"CrateGoodie.RerollChance",bits)) return bits;
+    return ChanceValue(config,YR_INI_RULES,section,"CrateGoodie.RerollChance",bits) ? bits : 0;
+}
+
 uint32_t __cdecl Configure(const YR_SidebarConfigV2* config, int32_t kind, const char* id)
 {
     if (!config || !config->read || !id || !*id || kind < 0 || kind > YR_TECHNO_BUILDING) return 0;
@@ -172,6 +203,7 @@ uint32_t __cdecl ConfigureGlobal(const YR_SidebarConfigV2* config)
         result |= PH_BERZERK_TARGETING | (uint32_t(berzerk) << PH_BERZERK_TARGETING_SHIFT);
     if (Enabled(*config,"CrateRules","CrateOnlyOnLand")) result |= PH_CRATE_ONLY_ON_LAND;
     if (Setting(*config,"CrateRules","HealBaseNoScatter") != 0) result |= PH_HEAL_BASE_NO_SCATTER;
+    if (Enabled(*config,"General","BuildingWaypoints")) result |= PH_BUILDING_WAYPOINTS;
     return result;
 }
 
@@ -218,12 +250,75 @@ uint32_t __cdecl ConfigureTimers(const YR_SidebarConfigV2* config, int32_t kind,
     add("NoReload.Temporal",PH_NO_RELOAD_TEMPORAL_SET,PH_NO_RELOAD_TEMPORAL);
     return result;
 }
+
+uint32_t __cdecl ConfigureCrateReroll(const YR_SidebarConfigV2* config, const char* id,
+    PhobosCrateRerollV1* chance)
+{
+    if (!config || !config->read || !id || !*id || !chance) return 0;
+    chance->chanceBits = ChanceSetting(*config,id);
+    return chance->chanceBits ? PH_CRATE_REROLL : 0;
+}
+
+uint32_t __cdecl ConfigureWallDamage(const YR_SidebarConfigV2* config, PhobosWallDamageV1* value)
+{
+    if (!config || !config->read || !value) return 0;
+    value->adjacentWallDamage = IntegerSetting(*config,"CombatDamage","AdjacentWallDamage",200);
+    return PH_ADJACENT_WALL_DAMAGE;
+}
+bool BuildingRepairedSound(const YR_SidebarConfigV2& config, const char* section,
+    int32_t (__cdecl *findSound)(const char*), int32_t& sound)
+{
+    if (!findSound) return false;
+    bool found = false;
+    for (const auto layer : {YR_INI_RULES,YR_INI_MAP}) {
+        char value[128]{};
+        int length = config.read(config.context,layer,section,"BuildingRepairedSound",value,sizeof(value));
+        if (length <= 0) continue;
+        while (length && (value[length-1] == ' ' || value[length-1] == '\t' ||
+            value[length-1] == '\r' || value[length-1] == '\n')) value[--length] = 0;
+        const char* first = value;
+        while (*first == ' ' || *first == '\t' || *first == '\r' || *first == '\n') ++first;
+        if (!_stricmp(first,"none") || !_stricmp(first,"<none>")) {
+            sound = -1;
+            found = true;
+            continue;
+        }
+        const int index = findSound(first);
+        if (index >= 0) {
+            sound = index;
+            found = true;
+        }
+    }
+    return found;
+}
+uint32_t __cdecl ConfigureEngineerRepair(const YR_SidebarConfigV2* config, int32_t kind, const char* id,
+    int32_t (__cdecl *findSound)(const char*), PhobosEngineerRepairV1* value)
+{
+    if (!config || !config->read || !id || !*id || !value || kind < 0 || kind > YR_TECHNO_BUILDING) return 0;
+    value->amount = 0;
+    value->repairedSound = -2;
+    value->flags = 0;
+    uint32_t result = 0;
+    if (kind == YR_TECHNO_INFANTRY || kind == YR_TECHNO_BUILDING) {
+        const int amount = IntegerSetting(*config,id,"EngineerRepairAmount",0);
+        if (amount != 0) {
+            value->amount = amount;
+            result |= PH_ENGINEER_REPAIR;
+        }
+    }
+    if (kind == YR_TECHNO_BUILDING && BuildingRepairedSound(*config,id,findSound,value->repairedSound)) {
+        value->flags = PH_REPAIRED_SOUND_SET;
+        result |= PH_REPAIRED_SOUND_SET;
+    }
+    return result;
+}
 }
 
 extern "C" const PhobosTechnoPolicyV1* PhobosTechnoPolicyAPI()
 {
     static const PhobosTechnoPolicyV1 policy{
-        sizeof(policy),1,Configure,ConfigureGlobal,ConfigureWarhead,ConfigureCrates,ConfigureWeapon,ConfigureTimers};
+        sizeof(policy),1,Configure,ConfigureGlobal,ConfigureWarhead,ConfigureCrates,ConfigureWeapon,ConfigureTimers,
+        ConfigureCrateReroll,ConfigureWallDamage,ConfigureEngineerRepair};
     return &policy;
 }
 
