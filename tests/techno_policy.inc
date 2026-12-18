@@ -3,7 +3,9 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
 {
     Verify(api.struct_size == sizeof(api) && api.semantics == 1 && api.configure_type && api.configure_global &&
         api.configure_warhead && api.configure_crates && api.configure_weapon && api.configure_timers &&
-        api.configure_crate_reroll && api.configure_wall_damage && api.configure_engineer_repair,
+        api.configure_crate_reroll && api.configure_wall_damage && api.configure_engineer_repair &&
+        api.capabilities == (PH_TECHNO_CAP_ENGINEER_REPAIR | PH_TECHNO_CAP_NO_KICK_OUT_PASSENGERS |
+            PH_TECHNO_CAP_ALLOW_DAMAGE_ON_SELF | PH_TECHNO_CAP_IGNORE_FOR_BASE_CENTER),
         "techno policy ABI");
     struct Config {
         const char* overrideMove;
@@ -52,6 +54,14 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
         const char* engineerBldMap;
         const char* soundRules;
         const char* soundMap;
+        const char* selfRules;
+        const char* selfMap;
+        const char* kickRules;
+        const char* kickMap;
+        const char* kickGlobalRules;
+        const char* kickGlobalMap;
+        const char* ignoreRules;
+        const char* ignoreMap;
     } data{};
     data.overrideMove = "no";
     data.allowRules = "yes";
@@ -104,6 +114,23 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
             if (!strcmp(section,"WEAPON") && !strcmp(key,"Burst.NoDelay")) {
                 if (source == YR_INI_RULES) option = config.delayRules;
                 if (source == YR_INI_MAP) option = config.delayMap;
+            }
+            if (!strcmp(section,"WH") && !strcmp(key,"AllowDamageOnSelf")) {
+                if (source == YR_INI_RULES) option = config.selfRules;
+                if (source == YR_INI_MAP) option = config.selfMap;
+            }
+            if (!strcmp(section,"WEAPON") &&
+                (!strcmp(key,"KickOutPassengers") || !strcmp(key,"AircraftWeapon.KickOutPassengers"))) {
+                if (source == YR_INI_RULES) option = config.kickRules;
+                if (source == YR_INI_MAP) option = config.kickMap;
+            }
+            if (!strcmp(section,"General") && !strcmp(key,"AircraftWeapon.KickOutPassengers")) {
+                if (source == YR_INI_RULES) option = config.kickGlobalRules;
+                if (source == YR_INI_MAP) option = config.kickGlobalMap;
+            }
+            if (!strcmp(key,"IgnoreForBaseCenter")) {
+                if (source == YR_INI_RULES) option = config.ignoreRules;
+                if (source == YR_INI_MAP) option = config.ignoreMap;
             }
             if (!strcmp(section,"UNIT") && !strcmp(key,"CrateGoodie.RerollChance")) {
                 if (source == YR_INI_RULES) option = config.chanceRules;
@@ -622,5 +649,70 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
     Verify(api.configure_engineer_repair(&cfg,YR_TECHNO_BUILDING,"ENGBLD",findSound,&repair) ==
         PH_REPAIRED_SOUND_SET && repair.amount == 0,
         "out-of-range EngineerRepairAmount retains the lower layer");
+    data.delayRules = "no";
+    data.delayMap = "";
+    data.canRules = "yes";
+    data.canMap = "";
+    Verify(api.configure_warhead(&cfg,"WH") == 0, "AllowDamageOnSelf defaults to false");
+    data.selfRules = "yes";
+    Verify(api.configure_warhead(&cfg,"WH") == PH_ALLOW_DAMAGE_ON_SELF,
+        "AllowDamageOnSelf accepts a rules value");
+    data.selfMap = "false";
+    Verify(api.configure_warhead(&cfg,"WH") == 0, "map AllowDamageOnSelf overrides rules");
+    data.selfMap = "bad";
+    Verify(api.configure_warhead(&cfg,"WH") == PH_ALLOW_DAMAGE_ON_SELF,
+        "unparseable AllowDamageOnSelf overlay retains rules");
+    data.selfMap = "<default>";
+    Verify(api.configure_warhead(&cfg,"WH") == 0,
+        "default AllowDamageOnSelf overlay falls back to the General setting");
+    data.selfRules = "no";
+    data.selfMap = "1";
+    Verify(api.configure_warhead(&cfg,"WH") == PH_ALLOW_DAMAGE_ON_SELF,
+        "map AllowDamageOnSelf enables a disabled rules value");
+    data.selfRules = "";
+    data.selfMap = "";
+    Verify(api.configure_weapon(&cfg,"WEAPON") == 0, "KickOutPassengers defaults to true");
+    data.kickRules = "no";
+    Verify(api.configure_weapon(&cfg,"WEAPON") == PH_NO_KICK_OUT_PASSENGERS,
+        "KickOutPassengers false suppresses passenger ejection");
+    data.kickMap = "yes";
+    Verify(api.configure_weapon(&cfg,"WEAPON") == 0, "map KickOutPassengers overrides rules");
+    data.kickMap = "<default>";
+    Verify(api.configure_weapon(&cfg,"WEAPON") == 0,
+        "default KickOutPassengers overlay falls back to the inherited General default");
+    data.kickMap = "bad";
+    Verify(api.configure_weapon(&cfg,"WEAPON") == PH_NO_KICK_OUT_PASSENGERS,
+        "unparseable KickOutPassengers overlay retains rules");
+    data.kickRules = "";
+    data.kickMap = "";
+    data.kickGlobalRules = "no";
+    Verify(api.configure_weapon(&cfg,"WEAPON") == PH_NO_KICK_OUT_PASSENGERS,
+        "KickOutPassengers inherits the General setting");
+    data.kickRules = "yes";
+    data.kickGlobalMap = "no";
+    Verify(api.configure_weapon(&cfg,"WEAPON") == 0,
+        "an explicit type setting overrides the General setting");
+    data.kickMap = "false";
+    data.kickRules = "";
+    Verify(api.configure_weapon(&cfg,"WEAPON") == PH_NO_KICK_OUT_PASSENGERS,
+        "an explicit map setting overrides the General setting");
+    data.kickMap = "<default>";
+    Verify(api.configure_weapon(&cfg,"WEAPON") == PH_NO_KICK_OUT_PASSENGERS,
+        "default KickOutPassengers overlay falls back to the General setting");
+    data.kickMap = "";
+    data.kickGlobalRules = "";
+    data.kickGlobalMap = "";
+    data.ignoreRules = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_INFANTRY,"BASE") == PH_IGNORE_FOR_BASE_CENTER &&
+        api.configure_type(&cfg,YR_TECHNO_UNIT,"BASE") == PH_IGNORE_FOR_BASE_CENTER &&
+        api.configure_type(&cfg,YR_TECHNO_BUILDING,"BASE") == PH_IGNORE_FOR_BASE_CENTER,
+        "IgnoreForBaseCenter applies to every techno category");
+    data.ignoreMap = "no";
+    Verify(api.configure_type(&cfg,YR_TECHNO_INFANTRY,"BASE") == 0,
+        "map IgnoreForBaseCenter overrides rules");
+    data.ignoreRules = "no";
+    data.ignoreMap = "true";
+    Verify(api.configure_type(&cfg,YR_TECHNO_BUILDING,"BASE") == PH_IGNORE_FOR_BASE_CENTER,
+        "map IgnoreForBaseCenter enables a disabled rules value");
     Verify(!data.wrongSource, "global parsing uses only simulation configuration layers");
 }
