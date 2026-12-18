@@ -6,7 +6,7 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
         api.configure_crate_reroll && api.configure_wall_damage && api.configure_engineer_repair &&
         api.capabilities == (PH_TECHNO_CAP_ENGINEER_REPAIR | PH_TECHNO_CAP_NO_KICK_OUT_PASSENGERS |
             PH_TECHNO_CAP_ALLOW_DAMAGE_ON_SELF | PH_TECHNO_CAP_IGNORE_FOR_BASE_CENTER |
-            PH_TECHNO_CAP_TARGETING_OPTIONS),
+            PH_TECHNO_CAP_TARGETING_OPTIONS | PH_TECHNO_CAP_COMBAT_TARGETING),
         "techno policy ABI");
     struct Config {
         const char* overrideMove;
@@ -67,6 +67,16 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
         const char* disableOptimizationMap;
         const char* aircraftLoanerRules;
         const char* aircraftLoanerMap;
+        const char* autoTargetRules;
+        const char* autoTargetMap;
+        const char* autoTargetSelfRules;
+        const char* autoTargetSelfMap;
+        const char* autoFireAliasRules;
+        const char* autoFireAliasMap;
+        const char* autoFireSelfAliasRules;
+        const char* autoFireSelfAliasMap;
+        const char* rateDownResetRules;
+        const char* rateDownResetMap;
     } data{};
     data.overrideMove = "no";
     data.allowRules = "yes";
@@ -144,6 +154,21 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
             if (!strcmp(section,"AIR") && !strcmp(key,"IsALoaner")) {
                 if (source == YR_INI_RULES) option = config.aircraftLoanerRules;
                 if (source == YR_INI_MAP) option = config.aircraftLoanerMap;
+            }
+            if (!strcmp(section,"AIR")) {
+                const auto pick = [&](const char* rules, const char* map) {
+                    return source == YR_INI_RULES ? rules : map;
+                };
+                if (!strcmp(key,"AutoTargetOwnPosition"))
+                    option = pick(config.autoTargetRules,config.autoTargetMap);
+                if (!strcmp(key,"AutoTargetOwnPosition.Self"))
+                    option = pick(config.autoTargetSelfRules,config.autoTargetSelfMap);
+                if (!strcmp(key,"AutoFire"))
+                    option = pick(config.autoFireAliasRules,config.autoFireAliasMap);
+                if (!strcmp(key,"AutoFire.TargetSelf"))
+                    option = pick(config.autoFireSelfAliasRules,config.autoFireSelfAliasMap);
+                if (!strcmp(key,"RateDown.Reset"))
+                    option = pick(config.rateDownResetRules,config.rateDownResetMap);
             }
             if (!strcmp(section,"UNIT") && !strcmp(key,"CrateGoodie.RerollChance")) {
                 if (source == YR_INI_RULES) option = config.chanceRules;
@@ -740,6 +765,86 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
     data.disableOptimizationMap = "bad";
     Verify(api.configure_global(&cfg) & PH_DISABLE_OVEROPTIMIZATION,
         "unparseable DisableOveroptimizationInTargeting retains rules");
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == 0,
+        "AutoTargetOwnPosition and RateDown.Reset default to off");
+    data.autoTargetRules = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == PH_AUTO_TARGET_OWN_POSITION,
+        "AutoTargetOwnPosition enables targeting from the base cell");
+    data.autoTargetMap = "no";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == 0,
+        "map AutoTargetOwnPosition overrides rules");
+    data.autoTargetMap = "bad";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == PH_AUTO_TARGET_OWN_POSITION,
+        "unparseable AutoTargetOwnPosition overlay retains rules");
+    data.autoTargetRules = "no";
+    data.autoTargetMap = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == PH_AUTO_TARGET_OWN_POSITION,
+        "map AutoTargetOwnPosition overrides a false rules value");
+    data.autoTargetSelfRules = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") ==
+        (PH_AUTO_TARGET_OWN_POSITION | PH_AUTO_TARGET_OWN_POSITION_SELF),
+        "AutoTargetOwnPosition.Self selects the object itself");
+    data.autoTargetSelfMap = "no";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == PH_AUTO_TARGET_OWN_POSITION,
+        "map AutoTargetOwnPosition.Self overrides rules");
+    data.autoTargetSelfMap = "bad";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") ==
+        (PH_AUTO_TARGET_OWN_POSITION | PH_AUTO_TARGET_OWN_POSITION_SELF),
+        "unparseable AutoTargetOwnPosition.Self overlay retains rules");
+    data.autoTargetMap = "no";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == 0,
+        "AutoTargetOwnPosition.Self does not enable targeting by itself");
+    data.autoTargetRules = "";
+    data.autoTargetMap = "";
+    data.autoTargetSelfRules = "";
+    data.autoTargetSelfMap = "";
+    data.autoFireAliasRules = "yes";
+    data.autoFireSelfAliasRules = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") ==
+        (PH_AUTO_TARGET_OWN_POSITION | PH_AUTO_TARGET_OWN_POSITION_SELF),
+        "AutoFire aliases remain supported");
+    data.autoTargetRules = "no";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == 0,
+        "AutoTargetOwnPosition overrides AutoFire");
+    data.autoFireAliasRules = "no";
+    data.autoTargetRules = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") ==
+        (PH_AUTO_TARGET_OWN_POSITION | PH_AUTO_TARGET_OWN_POSITION_SELF),
+        "a false AutoFire alias does not clear AutoTargetOwnPosition");
+    data.autoTargetSelfRules = "no";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == PH_AUTO_TARGET_OWN_POSITION,
+        "AutoTargetOwnPosition.Self overrides AutoFire.TargetSelf");
+    data.autoFireSelfAliasRules = "yes";
+    data.autoTargetSelfMap = "yes";
+    data.autoTargetMap = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") ==
+        (PH_AUTO_TARGET_OWN_POSITION | PH_AUTO_TARGET_OWN_POSITION_SELF),
+        "map AutoTargetOwnPosition.Self overrides the legacy alias");
+    data.autoFireAliasRules = "";
+    data.autoFireAliasMap = "";
+    data.autoFireSelfAliasRules = "";
+    data.autoFireSelfAliasMap = "";
+    data.autoTargetRules = "";
+    data.autoTargetMap = "";
+    data.autoTargetSelfRules = "";
+    data.autoTargetSelfMap = "";
+    data.rateDownResetRules = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == PH_RATE_DOWN_RESET &&
+        api.configure_type(&cfg,YR_TECHNO_UNIT,"AIR") == PH_RATE_DOWN_RESET &&
+        api.configure_type(&cfg,YR_TECHNO_BUILDING,"AIR") == PH_RATE_DOWN_RESET,
+        "RateDown.Reset applies to every techno category");
+    data.rateDownResetMap = "no";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == 0,
+        "map RateDown.Reset overrides rules");
+    data.rateDownResetMap = "bad";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == PH_RATE_DOWN_RESET,
+        "unparseable RateDown.Reset overlay retains rules");
+    data.rateDownResetRules = "no";
+    data.rateDownResetMap = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == PH_RATE_DOWN_RESET,
+        "map RateDown.Reset overrides a false rules value");
+    data.rateDownResetRules = "";
+    data.rateDownResetMap = "";
     Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == 0,
         "IsALoaner leaves the original aircraft rule unchanged by default");
     data.aircraftLoanerRules = "yes";

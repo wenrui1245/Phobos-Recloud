@@ -206,6 +206,17 @@ uint32_t __cdecl Configure(const YR_SidebarConfigV2* config, int32_t kind, const
         const int loaner = Setting(*config,id,"IsALoaner");
         if (loaner >= 0) result |= PH_AIRCRAFT_IS_A_LOANER_SET | (loaner ? PH_AIRCRAFT_IS_A_LOANER : 0);
     }
+    int ownPosition = Setting(*config,id,"AutoFire");
+    const int ownPositionOverride = Setting(*config,id,"AutoTargetOwnPosition");
+    if (ownPositionOverride >= 0) ownPosition = ownPositionOverride;
+    if (ownPosition == 1) {
+        result |= PH_AUTO_TARGET_OWN_POSITION;
+        int self = Setting(*config,id,"AutoFire.TargetSelf");
+        const int selfOverride = Setting(*config,id,"AutoTargetOwnPosition.Self");
+        if (selfOverride >= 0) self = selfOverride;
+        if (self == 1) result |= PH_AUTO_TARGET_OWN_POSITION_SELF;
+    }
+    if (Setting(*config,id,"RateDown.Reset") == 1) result |= PH_RATE_DOWN_RESET;
     return result;
 }
 
@@ -347,7 +358,7 @@ extern "C" const PhobosTechnoPolicyV1* PhobosTechnoPolicyAPI()
         ConfigureCrateReroll,ConfigureWallDamage,ConfigureEngineerRepair,
         PH_TECHNO_CAP_ENGINEER_REPAIR | PH_TECHNO_CAP_NO_KICK_OUT_PASSENGERS |
             PH_TECHNO_CAP_ALLOW_DAMAGE_ON_SELF | PH_TECHNO_CAP_IGNORE_FOR_BASE_CENTER |
-            PH_TECHNO_CAP_TARGETING_OPTIONS};
+            PH_TECHNO_CAP_TARGETING_OPTIONS | PH_TECHNO_CAP_COMBAT_TARGETING};
     return &policy;
 }
 
