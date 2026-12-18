@@ -4,6 +4,9 @@
 #include "../sdk/factory_bars.h"
 #include <string_view>
 #include <algorithm>
+#include <cerrno>
+#include <cctype>
+#include <climits>
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
@@ -34,6 +37,42 @@ int Number(const char* value, int fallback)
     long parsed = strtol(value, &end, 10);
     return end != value && !*end ? int(parsed) : fallback;
 }
+int FactoryNumber(const char* value, int fallback)
+{
+    char* end{};
+    errno = 0;
+    const size_t length = strlen(value);
+    const bool hex = *value != '$' && length && (value[length - 1] == 'h' || value[length - 1] == 'H');
+    const char* digits = *value == '$' ? value + 1 : value;
+    const long parsed = strtol(digits, &end, hex ? 16 : 10);
+    return end != digits && errno != ERANGE && parsed >= INT_MIN && parsed <= INT_MAX ?
+        int(parsed) : fallback;
+}
+int FactoryBool(const char* value)
+{
+    switch (std::toupper(static_cast<unsigned char>(*value))) {
+        case '1': case 'T': case 'Y': return 1;
+        case '0': case 'F': case 'N': return 0;
+        default: return -1;
+    }
+}
+bool FactoryPoint(const char* value, int& x, int& y)
+{
+    char* end{};
+    errno = 0;
+    const long first = strtol(value,&end,10);
+    if (end == value || errno == ERANGE || first < INT_MIN || first > INT_MAX) return false;
+    while (*end == ' ' || *end == '\t') ++end;
+    if (*end != ',') return false;
+    char* second = end + 1;
+    end = second;
+    errno = 0;
+    const long tail = strtol(second,&end,10);
+    if (end == second || errno == ERANGE || tail < INT_MIN || tail > INT_MAX) return false;
+    x = int(first);
+    y = int(tail);
+    return true;
+}
 
 // Phobos-Mix Rules/Body.cpp. Observers bypass the mask at draw time.
 int FactoryVisibility(std::string_view s, int fallback) noexcept
@@ -62,7 +101,10 @@ int FactoryVisibility(std::string_view s, int fallback) noexcept
 void __cdecl FactoryStyle(const YR_SidebarConfigV2* cfg, YR_FactoryStyleV1* out) noexcept
 {
     if (!out) return;
-    *out = {0,7,0,0,3,{}};
+    *out = {};
+    out->visibility = 7; // v1 exposes owner, ally and enemy. Observers bypass this mask.
+    out->frame = 3;
+    strcpy_s(out->shape, "pips.shp");
     if (!cfg || !cfg->read) return;
     for (const auto layer : {YR_INI_RULES,YR_INI_MAP}) {
         char buf[512]{};
@@ -73,18 +115,27 @@ void __cdecl FactoryStyle(const YR_SidebarConfigV2* cfg, YR_FactoryStyleV1* out)
             return *buf != 0;
         };
         if (get("FactoryProgressDisplay")) {
-            if (Yes(buf)) out->enabled = 1;
-            else if (!_stricmp(buf,"no") || !_stricmp(buf,"false") || !strcmp(buf,"0")) out->enabled = 0;
+            const int enabled = FactoryBool(buf);
+            if (enabled >= 0) out->enabled = enabled;
         }
         if (get("FactoryProgressDisplay.VisibleToHouses")) out->visibility = FactoryVisibility(buf,out->visibility);
-        if (get("FactoryProgressDisplay.Pips")) out->frame = Number(buf,out->frame);
+        if (get("FactoryProgressDisplay.Pips")) out->frame = FactoryNumber(buf,out->frame);
         int x{},y{};
-        if (get("FactoryProgressDisplay.Offset") && sscanf_s(buf,"%d , %d",&x,&y)==2) {
+        if (get("FactoryProgressDisplay.Offset") && FactoryPoint(buf,x,y)) {
             out->x = x;
             out->y = y;
         }
-        if (get("ProgressDisplay.Buildings.PipsShape") && strlen(buf)<sizeof out->shape)
-            strcpy_s(out->shape,buf);
+        if (get("ProgressDisplay.Buildings.PipsShape")) {
+            const bool native = !*buf || !_stricmp(buf,"none") || !_stricmp(buf,"<none>");
+            const size_t length = strlen(buf);
+            const bool suffix = length >= 4 && !_stricmp(buf+length-4,".shp");
+            const size_t needed = length + (suffix ? 0 : 4);
+            if (native) strcpy_s(out->shape, "pips.shp");
+            else if (needed < sizeof out->shape) {
+                strcpy_s(out->shape, buf);
+                if (!suffix) strcat_s(out->shape, ".shp");
+            }
+        }
     }
 }
 

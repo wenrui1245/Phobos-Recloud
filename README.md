@@ -595,6 +595,26 @@ Hide=1,802,0,33,0,0,0,0,A
 
 需要 [Phobos.Banner v1](sdk/banner_api.h) 和配套引擎。地图规则版本为 22，同时启用万花镜特殊登机服务时为 23。存档版本 20，旧存档需要开新局。横幅会保存类型配置、变量引用和播放进度，读档时重新加载本机素材。
 
+## P06 建筑生产进度
+
+单独加载即可在已造好的建筑上方显示其生产进度。以下标签写在规则或地图的 `[AudioVisual]` 节，地图同名键优先。
+
+```ini
+[AudioVisual]
+FactoryProgressDisplay=yes
+FactoryProgressDisplay.VisibleToHouses=all
+FactoryProgressDisplay.Offset=0,0
+FactoryProgressDisplay.Pips=3
+ProgressDisplay.Buildings.PipsShape=pips.shp
+```
+
+- `FactoryProgressDisplay` 默认关闭。`VisibleToHouses` 支持以逗号分隔的 `all`、`team`/`allies`、`owner`/`self`、`enemies`/`enemy`、`observers`/`observer`、`none`，默认 `all`；观察者始终能看见。无效数值或包含未知归属名称的列表保留已有值。
+- `Offset` 是相对建筑选择标记位置的像素偏移。`Pips` 指定填充格使用的素材帧，默认 3；设为负数时只保留背景槽。`ProgressDisplay.Buildings.PipsShape` 指定填充素材，省略或无法加载时使用原生 `pips.shp`。
+- 建筑生产显示当前建筑和防御两行，第二行只在主行有进度时向右下偏移。防御沿用对应主要工厂。AI 沿用自身主工厂及防御工厂。独立工厂需要宿主和万花镜的 `yr.production.progress` 服务；万花镜 x64 已提供该服务，缺少时该建筑不借用主工厂的队列进度。
+- 进度为 0 但工厂内有产品时仍绘制空槽；暂停保留当前填充，取消或交付后清除。填充按基础高度计算，最长为高度乘 15 再除以 2，进度上限 54。没有素材时保留可用的一行。关闭、卸载或清场后恢复原版绘制。
+
+需要 [yr.display.factory_bars v1](sdk/factory_bars.h)。本批不改变存档布局或联机协议。自动化测试已覆盖双插件两种加载顺序和独立工厂进度查询，实际绘制仍待实机验证。
+
 ## P06 建造限制组
 
 以下配置让 LRFSV 与三种变体共享 9 个名额。限制只控制写有该配置的产品。要对四种形态同时生效，在另外三个已有的类型节里也写入这几行。

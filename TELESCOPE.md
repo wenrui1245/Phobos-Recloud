@@ -4,7 +4,7 @@
 
 **P06 建筑生产进度**
 
-通过 [yr.display.factory_bars v1](sdk/factory_bars.h) 为宿主提供 AudioVisual 下的 FactoryProgressDisplay、Offset、Pips、VisibleToHouses 与 ProgressDisplay.Buildings.PipsShape。规则先于地图，观察者绕过归属名单。普通主工厂取所属方生产槽，建筑与防御分开。独立工厂由万花镜 yr.production.progress v1 按配置顺序提供两条进度，空闲不借用公共队列。宿主沿用建筑后绘制及当前可见性判断。未接入核心建造阶段。配置和测试见同级 Telescope-x64 的 README 与 PORTING。
+通过 [yr.display.factory_bars v1](sdk/factory_bars.h) 为宿主提供 AudioVisual 下的 FactoryProgressDisplay、Offset、Pips、VisibleToHouses 与 ProgressDisplay.Buildings.PipsShape。规则先于地图，观察者绕过归属名单。普通主工厂取所属方生产槽，建筑与防御分开。宿主调用可选的 yr.production.progress v1；空闲不借用公共队列。万花镜已提供该服务。两种加载顺序、空闲槽位和卸载已通过联调。宿主沿用建筑后绘制及当前可见性判断。未接入核心建造阶段。配置和宿主、插件测试见 Phobos-x64 的 README 与引擎移植计划。
 
 **P05 变量与编号**
 

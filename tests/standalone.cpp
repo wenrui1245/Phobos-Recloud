@@ -2,6 +2,7 @@
 #include <windows.h>
 #include "extension.h"
 #include "selected_display.h"
+#include "factory_bars.h"
 #include "sw_sidebar.h"
 #include "companion_ui.h"
 #include "tooltip_api.h"
@@ -9,6 +10,7 @@
 #include "techno_policy_api.h"
 #include <cstdio>
 #include <cwchar>
+#include <climits>
 #include <cstring>
 #include <cstdlib>
 
@@ -67,6 +69,7 @@ const wchar_t* __cdecl Localize(void*, const char* key) { return !strcmp(key, "T
 #include "team_raid.inc"
 #include "tooltip_check.inc"
 #include "selected_extra.inc"
+#include "factory_bars.inc"
 
 int wmain(int argc, wchar_t** argv)
 {
@@ -104,6 +107,7 @@ int wmain(int argc, wchar_t** argv)
         const PhobosBannerV1* banners{};
         const PhobosDropCrateV1* drops{};
         const PhobosSelectedV1* selected{};
+        const YR_FactoryBarsV1* factory{};
         const PhobosSWBarV1* sw{};
         const PhobosHudV1* hud{};
         const PhobosTooltipV1* tips{};
@@ -154,6 +158,8 @@ int wmain(int argc, wchar_t** argv)
                 t.policy = static_cast<const PhobosTechnoPolicyV1*>(table);
             if (!strcmp(name,"Phobos.SelectedDisplay") && bytes == sizeof(*t.selected))
                 t.selected = static_cast<const PhobosSelectedV1*>(table);
+            if (!strcmp(name,YR_FACTORY_BARS_SERVICE) && bytes == sizeof(*t.factory))
+                t.factory = static_cast<const YR_FactoryBarsV1*>(table);
             if (!strcmp(name,"Phobos.SWSidebar") && bytes == sizeof(*t.sw))
                 t.sw = static_cast<const PhobosSWBarV1*>(table);
             if (!strcmp(name,"Phobos.Tooltips") && bytes == sizeof(*t.tips))
@@ -168,7 +174,8 @@ int wmain(int argc, wchar_t** argv)
             auto& peer = static_cast<Tables*>(ctx)->peer;
             return !strcmp(name,"Kaleidoscope.HUD") && version == 1 && bytes <= sizeof(peer) ? &peer : nullptr;
         }};
-    Verify(!hooks->publish(state,&registry) && tables.hud && tables.sw && tables.selected, "HUD tables");
+    Verify(!hooks->publish(state,&registry) && tables.hud && tables.sw && tables.selected && tables.factory,
+        "HUD tables");
     Verify(tables.order && tables.tips, "ordering and tooltip services");
     Verify(tables.policy != nullptr, "techno policy published");
     CheckTechnoPolicy(*tables.policy);
@@ -192,6 +199,7 @@ int wmain(int argc, wchar_t** argv)
     CheckCameoOrder(*tables.order);
     CheckTooltips(*tables.tips);
     CheckSelectedExtra(*tables.selected);
+    CheckFactoryBars(*tables.factory);
     tables.peer.struct_size = 1;
     Verify(!hooks->connect(state,&registry) && !tables.hud->companion, "short companion rejected");
     hooks->disconnect(state);
