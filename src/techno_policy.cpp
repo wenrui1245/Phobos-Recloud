@@ -202,6 +202,10 @@ uint32_t __cdecl Configure(const YR_SidebarConfigV2* config, int32_t kind, const
     if (const int approach = ApproachSetting(*config,id); approach >= 0)
         result |= PH_APPROACH_STOP_IN_RANGE_SET | (approach ? PH_APPROACH_STOP_IN_RANGE : 0);
     if (Enabled(*config,id,"IgnoreForBaseCenter")) result |= PH_IGNORE_FOR_BASE_CENTER;
+    if (kind == YR_TECHNO_AIRCRAFT) {
+        const int loaner = Setting(*config,id,"IsALoaner");
+        if (loaner >= 0) result |= PH_AIRCRAFT_IS_A_LOANER_SET | (loaner ? PH_AIRCRAFT_IS_A_LOANER : 0);
+    }
     return result;
 }
 
@@ -219,6 +223,7 @@ uint32_t __cdecl ConfigureGlobal(const YR_SidebarConfigV2* config)
     if (Enabled(*config,"CrateRules","CrateOnlyOnLand")) result |= PH_CRATE_ONLY_ON_LAND;
     if (Setting(*config,"CrateRules","HealBaseNoScatter") != 0) result |= PH_HEAL_BASE_NO_SCATTER;
     if (Enabled(*config,"General","BuildingWaypoints")) result |= PH_BUILDING_WAYPOINTS;
+    if (Enabled(*config,"General","DisableOveroptimizationInTargeting")) result |= PH_DISABLE_OVEROPTIMIZATION;
     return result;
 }
 
@@ -341,7 +346,8 @@ extern "C" const PhobosTechnoPolicyV1* PhobosTechnoPolicyAPI()
         sizeof(policy),1,Configure,ConfigureGlobal,ConfigureWarhead,ConfigureCrates,ConfigureWeapon,ConfigureTimers,
         ConfigureCrateReroll,ConfigureWallDamage,ConfigureEngineerRepair,
         PH_TECHNO_CAP_ENGINEER_REPAIR | PH_TECHNO_CAP_NO_KICK_OUT_PASSENGERS |
-            PH_TECHNO_CAP_ALLOW_DAMAGE_ON_SELF | PH_TECHNO_CAP_IGNORE_FOR_BASE_CENTER};
+            PH_TECHNO_CAP_ALLOW_DAMAGE_ON_SELF | PH_TECHNO_CAP_IGNORE_FOR_BASE_CENTER |
+            PH_TECHNO_CAP_TARGETING_OPTIONS};
     return &policy;
 }
 

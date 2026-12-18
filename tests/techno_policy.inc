@@ -5,7 +5,8 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
         api.configure_warhead && api.configure_crates && api.configure_weapon && api.configure_timers &&
         api.configure_crate_reroll && api.configure_wall_damage && api.configure_engineer_repair &&
         api.capabilities == (PH_TECHNO_CAP_ENGINEER_REPAIR | PH_TECHNO_CAP_NO_KICK_OUT_PASSENGERS |
-            PH_TECHNO_CAP_ALLOW_DAMAGE_ON_SELF | PH_TECHNO_CAP_IGNORE_FOR_BASE_CENTER),
+            PH_TECHNO_CAP_ALLOW_DAMAGE_ON_SELF | PH_TECHNO_CAP_IGNORE_FOR_BASE_CENTER |
+            PH_TECHNO_CAP_TARGETING_OPTIONS),
         "techno policy ABI");
     struct Config {
         const char* overrideMove;
@@ -62,6 +63,10 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
         const char* kickGlobalMap;
         const char* ignoreRules;
         const char* ignoreMap;
+        const char* disableOptimizationRules;
+        const char* disableOptimizationMap;
+        const char* aircraftLoanerRules;
+        const char* aircraftLoanerMap;
     } data{};
     data.overrideMove = "no";
     data.allowRules = "yes";
@@ -131,6 +136,14 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
             if (!strcmp(key,"IgnoreForBaseCenter")) {
                 if (source == YR_INI_RULES) option = config.ignoreRules;
                 if (source == YR_INI_MAP) option = config.ignoreMap;
+            }
+            if (!strcmp(section,"General") && !strcmp(key,"DisableOveroptimizationInTargeting")) {
+                if (source == YR_INI_RULES) option = config.disableOptimizationRules;
+                if (source == YR_INI_MAP) option = config.disableOptimizationMap;
+            }
+            if (!strcmp(section,"AIR") && !strcmp(key,"IsALoaner")) {
+                if (source == YR_INI_RULES) option = config.aircraftLoanerRules;
+                if (source == YR_INI_MAP) option = config.aircraftLoanerMap;
             }
             if (!strcmp(section,"UNIT") && !strcmp(key,"CrateGoodie.RerollChance")) {
                 if (source == YR_INI_RULES) option = config.chanceRules;
@@ -714,5 +727,39 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
     data.ignoreMap = "true";
     Verify(api.configure_type(&cfg,YR_TECHNO_BUILDING,"BASE") == PH_IGNORE_FOR_BASE_CENTER,
         "map IgnoreForBaseCenter enables a disabled rules value");
+    data.ignoreRules = "";
+    data.ignoreMap = "";
+    Verify(!(api.configure_global(&cfg) & PH_DISABLE_OVEROPTIMIZATION),
+        "DisableOveroptimizationInTargeting defaults to false");
+    data.disableOptimizationRules = "yes";
+    Verify(api.configure_global(&cfg) & PH_DISABLE_OVEROPTIMIZATION,
+        "DisableOveroptimizationInTargeting accepts a rules value");
+    data.disableOptimizationMap = "false";
+    Verify(!(api.configure_global(&cfg) & PH_DISABLE_OVEROPTIMIZATION),
+        "map DisableOveroptimizationInTargeting overrides rules");
+    data.disableOptimizationMap = "bad";
+    Verify(api.configure_global(&cfg) & PH_DISABLE_OVEROPTIMIZATION,
+        "unparseable DisableOveroptimizationInTargeting retains rules");
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == 0,
+        "IsALoaner leaves the original aircraft rule unchanged by default");
+    data.aircraftLoanerRules = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") ==
+        (PH_AIRCRAFT_IS_A_LOANER_SET | PH_AIRCRAFT_IS_A_LOANER),
+        "IsALoaner accepts an explicit true value");
+    data.aircraftLoanerMap = "false";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == PH_AIRCRAFT_IS_A_LOANER_SET,
+        "map IsALoaner overrides rules");
+    data.aircraftLoanerMap = "bad";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") ==
+        (PH_AIRCRAFT_IS_A_LOANER_SET | PH_AIRCRAFT_IS_A_LOANER),
+        "unparseable IsALoaner retains rules");
+    data.aircraftLoanerRules = "no";
+    data.aircraftLoanerMap = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") ==
+        (PH_AIRCRAFT_IS_A_LOANER_SET | PH_AIRCRAFT_IS_A_LOANER),
+        "map IsALoaner overrides a false rules value");
+    Verify(api.configure_type(&cfg,YR_TECHNO_UNIT,"AIR") == 0 &&
+        api.configure_type(&cfg,YR_TECHNO_BUILDING,"AIR") == 0,
+        "IsALoaner only applies to aircraft types");
     Verify(!data.wrongSource, "global parsing uses only simulation configuration layers");
 }
