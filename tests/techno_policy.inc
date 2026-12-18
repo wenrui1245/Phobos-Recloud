@@ -7,7 +7,7 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
         api.capabilities == (PH_TECHNO_CAP_ENGINEER_REPAIR | PH_TECHNO_CAP_NO_KICK_OUT_PASSENGERS |
             PH_TECHNO_CAP_ALLOW_DAMAGE_ON_SELF | PH_TECHNO_CAP_IGNORE_FOR_BASE_CENTER |
             PH_TECHNO_CAP_TARGETING_OPTIONS | PH_TECHNO_CAP_COMBAT_TARGETING |
-            PH_TECHNO_CAP_FACILITY_POWER),
+            PH_TECHNO_CAP_FACILITY_POWER | PH_TECHNO_CAP_CLONING_POWER),
         "techno policy ABI");
     struct Config {
         const char* overrideMove;
@@ -82,6 +82,8 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
         const char* factoryPowerMap;
         const char* purifierPowerRules;
         const char* purifierPowerMap;
+        const char* cloningPowerRules;
+        const char* cloningPowerMap;
     } data{};
     data.overrideMove = "no";
     data.allowRules = "yes";
@@ -184,6 +186,9 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
             }
             if (!strcmp(section,"REFINERY") && !strcmp(key,"OrePurifier.Powered")) {
                 option = source == YR_INI_RULES ? config.purifierPowerRules : config.purifierPowerMap;
+            }
+            if (!strcmp(section,"CLONE") && !strcmp(key,"Cloning.Powered")) {
+                option = source == YR_INI_RULES ? config.cloningPowerRules : config.cloningPowerMap;
             }
             if (!strcmp(section,"General") || !strcmp(section,"TIMERS")) {
                 static const char* keys[] = {
@@ -885,6 +890,25 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
     data.factoryPowerMap = "";
     data.purifierPowerRules = "";
     data.purifierPowerMap = "";
+    Verify(api.configure_type(&cfg,YR_TECHNO_BUILDING,"CLONE") == 0 &&
+        api.configure_type(&cfg,YR_TECHNO_UNIT,"CLONE") == 0,
+        "Cloning.Powered defaults to requiring power on building types");
+    data.cloningPowerRules = "no";
+    Verify(api.configure_type(&cfg,YR_TECHNO_BUILDING,"CLONE") == PH_CLONING_POWERED_OFF &&
+        api.configure_type(&cfg,YR_TECHNO_UNIT,"CLONE") == 0,
+        "Cloning.Powered=false applies only to building types");
+    data.cloningPowerRules = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_BUILDING,"CLONE") == 0,
+        "Cloning.Powered=true retains the power requirement");
+    data.cloningPowerRules = "no";
+    data.cloningPowerMap = "yes";
+    Verify(api.configure_type(&cfg,YR_TECHNO_BUILDING,"CLONE") == 0,
+        "map Cloning.Powered overrides rules");
+    data.cloningPowerMap = "bad";
+    Verify(api.configure_type(&cfg,YR_TECHNO_BUILDING,"CLONE") == PH_CLONING_POWERED_OFF,
+        "unparseable Cloning.Powered overlay retains rules");
+    data.cloningPowerRules = "";
+    data.cloningPowerMap = "";
     Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == 0,
         "IsALoaner leaves the original aircraft rule unchanged by default");
     data.aircraftLoanerRules = "yes";
