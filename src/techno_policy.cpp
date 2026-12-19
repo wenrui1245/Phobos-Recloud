@@ -8,6 +8,8 @@
 #include "range_extras.h"
 #include <charconv>
 #include <cerrno>
+#include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <cstdlib>
 
@@ -189,6 +191,34 @@ uint32_t ChanceSetting(const YR_SidebarConfigV2& config, const char* section)
     return ChanceValue(config,YR_INI_RULES,section,"CrateGoodie.RerollChance",bits) ? bits : 0;
 }
 
+bool PowerPlantDamageValue(const YR_SidebarConfigV2& config, uint32_t layer, const char* section,
+    uint32_t& bits)
+{
+    char value[128]{};
+    const int length = config.read(config.context,layer,section,"PowerPlant.DamageFactor",value,sizeof(value));
+    if (length <= 0 || length >= int(sizeof(value))) return false;
+    errno = 0;
+    char* end = nullptr;
+    const double parsed = strtod(value,&end);
+    if (end == value || errno == ERANGE) return false;
+    float factor = float(parsed);
+    if (strchr(value,'%')) factor *= 0.01f;
+    if (!std::isfinite(factor)) return false;
+    if (factor == 0.0f) factor = 0.0f;
+    if (factor == 1.0f) {
+        bits = 0x3f800000u;
+        return true;
+    }
+    memcpy(&bits,&factor,sizeof(bits));
+    return true;
+}
+
+bool PowerPlantDamageSetting(const YR_SidebarConfigV2& config, const char* section, uint32_t& bits)
+{
+    return PowerPlantDamageValue(config,YR_INI_MAP,section,bits) ||
+        PowerPlantDamageValue(config,YR_INI_RULES,section,bits);
+}
+
 uint32_t __cdecl Configure(const YR_SidebarConfigV2* config, int32_t kind, const char* id)
 {
     if (!config || !config->read || !id || !*id || kind < 0 || kind > YR_TECHNO_BUILDING) return 0;
@@ -222,6 +252,9 @@ uint32_t __cdecl Configure(const YR_SidebarConfigV2* config, int32_t kind, const
         if (Enabled(*config,id,"FactoryPlant.Powered")) result |= PH_FACTORY_PLANT_POWERED;
         if (Enabled(*config,id,"OrePurifier.Powered")) result |= PH_ORE_PURIFIER_POWERED;
         if (Setting(*config,id,"Cloning.Powered") == 0) result |= PH_CLONING_POWERED_OFF;
+        uint32_t factorBits = 0;
+        if (PowerPlantDamageSetting(*config,id,factorBits) && factorBits != 0x3f800000u)
+            result |= PH_POWER_PLANT_DAMAGE_FACTOR;
     }
     return result;
 }
@@ -355,6 +388,16 @@ uint32_t __cdecl ConfigureEngineerRepair(const YR_SidebarConfigV2* config, int32
     }
     return result;
 }
+uint32_t __cdecl ConfigurePowerPlantDamage(const YR_SidebarConfigV2* config, const char* id,
+    PhobosPowerPlantDamageV1* value)
+{
+    if (!config || !config->read || !id || !*id || !value) return 0;
+    value->factorBits = 0x3f800000u;
+    uint32_t bits = 0;
+    if (!PowerPlantDamageSetting(*config,id,bits) || bits == 0x3f800000u) return 0;
+    value->factorBits = bits;
+    return PH_POWER_PLANT_DAMAGE_FACTOR;
+}
 }
 
 extern "C" const PhobosTechnoPolicyV1* PhobosTechnoPolicyAPI()
@@ -365,7 +408,9 @@ extern "C" const PhobosTechnoPolicyV1* PhobosTechnoPolicyAPI()
         PH_TECHNO_CAP_ENGINEER_REPAIR | PH_TECHNO_CAP_NO_KICK_OUT_PASSENGERS |
             PH_TECHNO_CAP_ALLOW_DAMAGE_ON_SELF | PH_TECHNO_CAP_IGNORE_FOR_BASE_CENTER |
             PH_TECHNO_CAP_TARGETING_OPTIONS | PH_TECHNO_CAP_COMBAT_TARGETING |
-            PH_TECHNO_CAP_FACILITY_POWER | PH_TECHNO_CAP_CLONING_POWER},
+            PH_TECHNO_CAP_FACILITY_POWER | PH_TECHNO_CAP_CLONING_POWER |
+            PH_TECHNO_CAP_POWER_PLANT_DAMAGE,
+        ConfigurePowerPlantDamage},
         PhobosRules::combat_rules,
         PhobosRules::life_rules,
         PhobosRules::movement_rules,
