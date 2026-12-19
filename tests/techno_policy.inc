@@ -4,10 +4,12 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
     Verify(api.struct_size == sizeof(api) && api.semantics == 1 && api.configure_type && api.configure_global &&
         api.configure_warhead && api.configure_crates && api.configure_weapon && api.configure_timers &&
         api.configure_crate_reroll && api.configure_wall_damage && api.configure_engineer_repair &&
+        api.configure_power_plant_damage &&
         api.capabilities == (PH_TECHNO_CAP_ENGINEER_REPAIR | PH_TECHNO_CAP_NO_KICK_OUT_PASSENGERS |
             PH_TECHNO_CAP_ALLOW_DAMAGE_ON_SELF | PH_TECHNO_CAP_IGNORE_FOR_BASE_CENTER |
             PH_TECHNO_CAP_TARGETING_OPTIONS | PH_TECHNO_CAP_COMBAT_TARGETING |
-            PH_TECHNO_CAP_FACILITY_POWER | PH_TECHNO_CAP_CLONING_POWER),
+            PH_TECHNO_CAP_FACILITY_POWER | PH_TECHNO_CAP_CLONING_POWER |
+            PH_TECHNO_CAP_POWER_PLANT_DAMAGE),
         "techno policy ABI");
     struct Config {
         const char* overrideMove;
@@ -84,6 +86,8 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
         const char* purifierPowerMap;
         const char* cloningPowerRules;
         const char* cloningPowerMap;
+        const char* powerPlantRules;
+        const char* powerPlantMap;
     } data{};
     data.overrideMove = "no";
     data.allowRules = "yes";
@@ -189,6 +193,9 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
             }
             if (!strcmp(section,"CLONE") && !strcmp(key,"Cloning.Powered")) {
                 option = source == YR_INI_RULES ? config.cloningPowerRules : config.cloningPowerMap;
+            }
+            if (!strcmp(section,"POWER") && !strcmp(key,"PowerPlant.DamageFactor")) {
+                option = source == YR_INI_RULES ? config.powerPlantRules : config.powerPlantMap;
             }
             if (!strcmp(section,"General") || !strcmp(section,"TIMERS")) {
                 static const char* keys[] = {
@@ -909,6 +916,58 @@ static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
         "unparseable Cloning.Powered overlay retains rules");
     data.cloningPowerRules = "";
     data.cloningPowerMap = "";
+    PhobosPowerPlantDamageV1 powerPlant{};
+    Verify(api.configure_power_plant_damage(&cfg,"POWER",&powerPlant) == 0 &&
+        powerPlant.factorBits == bitsOf(1.0f),
+        "PowerPlant.DamageFactor defaults to full power output");
+    data.powerPlantRules = "0.25";
+    Verify(api.configure_power_plant_damage(&cfg,"POWER",&powerPlant) == PH_POWER_PLANT_DAMAGE_FACTOR &&
+        powerPlant.factorBits == bitsOf(0.25f),
+        "PowerPlant.DamageFactor reads a rules value");
+    data.powerPlantMap = "0";
+    Verify(api.configure_power_plant_damage(&cfg,"POWER",&powerPlant) == PH_POWER_PLANT_DAMAGE_FACTOR &&
+        powerPlant.factorBits == 0,
+        "a zero PowerPlant.DamageFactor override is stored as positive zero");
+    data.powerPlantMap = "1";
+    Verify(api.configure_power_plant_damage(&cfg,"POWER",&powerPlant) == 0 &&
+        powerPlant.factorBits == bitsOf(1.0f),
+        "a map value of one overrides and disables rules PowerPlant.DamageFactor");
+    data.powerPlantMap = "bad";
+    Verify(api.configure_power_plant_damage(&cfg,"POWER",&powerPlant) == PH_POWER_PLANT_DAMAGE_FACTOR &&
+        powerPlant.factorBits == bitsOf(0.25f),
+        "unparseable PowerPlant.DamageFactor overlay retains rules");
+    data.powerPlantMap = "25%";
+    Verify(api.configure_power_plant_damage(&cfg,"POWER",&powerPlant) == PH_POWER_PLANT_DAMAGE_FACTOR &&
+        powerPlant.factorBits == bitsOf(0.25f),
+        "percent PowerPlant.DamageFactor multiplies by binary32 0.01f");
+    data.powerPlantMap = "-0";
+    Verify(api.configure_power_plant_damage(&cfg,"POWER",&powerPlant) == PH_POWER_PLANT_DAMAGE_FACTOR &&
+        powerPlant.factorBits == 0,
+        "negative zero PowerPlant.DamageFactor is normalized");
+    data.powerPlantMap = "-1.5";
+    Verify(api.configure_power_plant_damage(&cfg,"POWER",&powerPlant) == PH_POWER_PLANT_DAMAGE_FACTOR &&
+        powerPlant.factorBits == bitsOf(-1.5f),
+        "PowerPlant.DamageFactor accepts negative values");
+    const char* invalidPowerPlant[] = {"nan","inf","-inf","1e999","maybe",""};
+    for (const char* value : invalidPowerPlant) {
+        data.powerPlantRules = "0.5";
+        data.powerPlantMap = value;
+        Verify(api.configure_power_plant_damage(&cfg,"POWER",&powerPlant) ==
+            PH_POWER_PLANT_DAMAGE_FACTOR && powerPlant.factorBits == bitsOf(0.5f),
+            "invalid or non-finite PowerPlant.DamageFactor retains rules");
+    }
+    data.powerPlantRules = "100%";
+    data.powerPlantMap = "";
+    Verify(api.configure_power_plant_damage(&cfg,"POWER",&powerPlant) == 0 &&
+        powerPlant.factorBits == bitsOf(1.0f),
+        "an explicit full PowerPlant.DamageFactor is normalized to default");
+    Verify(api.configure_power_plant_damage(nullptr,"POWER",&powerPlant) == 0 &&
+        api.configure_power_plant_damage(&cfg,nullptr,&powerPlant) == 0 &&
+        api.configure_power_plant_damage(&cfg,"",&powerPlant) == 0 &&
+        api.configure_power_plant_damage(&cfg,"POWER",nullptr) == 0,
+        "PowerPlant.DamageFactor validates its inputs");
+    data.powerPlantRules = "";
+    data.powerPlantMap = "";
     Verify(api.configure_type(&cfg,YR_TECHNO_AIRCRAFT,"AIR") == 0,
         "IsALoaner leaves the original aircraft rule unchanged by default");
     data.aircraftLoanerRules = "yes";
