@@ -6,7 +6,9 @@
 
 本分支按模块适配 Phobos-Mix 的新增功能。原版和 Ares 修复由引擎维护。万花镜 Telescope 通过可选接口与本扩展协作。
 
-当前 x64 宿主使用存档版本 41、布局 `0x64000048`、策略块 28、联机与录像协议 `0x6405002a`、录像规则摘要 20。旧存档、旧协议和旧录像不可混用。下文早期批次的版本号仅记录当时的验证环境。
+[逐项移植清单](PORTING-CHECKLIST.md) · [服务和脚本编号核对表](PORTING-IDS.md) · [万花镜联动](TELESCOPE.md)
+
+配套引擎合并万花镜生产订单与 Phobos 供电策略后使用存档版本 41、布局 `0x64000049`、策略块 28、联机与录像协议 `0x6405002a`、录像规则摘要 20。旧存档、旧协议和旧录像不可混用。下文早期批次的版本号仅记录当时的验证环境。
 
 ## 构建和运行
 
@@ -47,6 +49,8 @@ DLL 输出到 `build/v145-x64/Release/Phobos-x64.dll`。独立编译使用 [SDK 
 - [插件源代码](src/sidebar.cpp)、[独立回归](tests/standalone.cpp) 和 [宿主回归](tests/check.cpp)。
 
 ## P03 配置和验证
+
+- 规则 [General] 的 `SetTabBySelectingFactory=yes` 启用选中己方工厂切页，默认关闭。各建筑节可用 `SetTabBySelecting=0` 至 `5` 指定目标，地图覆盖规则，负数恢复自动判断。在原生四分类下，船厂和机场自动选载具页，显式指定 4 或 5 则不切换。万花镜六分类可用时分别选舰船和飞机页，建造场换肤优先。宿主在载入规则时复用建筑类型遍历，只保留显式指定的页码。选择时只按类型编号查询，不扫描对象或重读 INI。旧版宿主继续使用 Phobos.HUD v1 原前缀。
 
 - RA2MD.INI 的 [Phobos] 支持 SelectedDisplay.Enable、SelectedDisplay.Expand、SelectedDisplay.MaxCameo 和 SuperWeaponSidebar.RequiredSignificance。单选支持生命、弹药、载员和储矿。多选支持分组、滚动和筛选。
 - UIMD.INI 的 [Sidebar] 支持 SuperWeaponSidebar 及其 Pyramid、Interval、LeftOffset、CameoHeight、Max、MaxColumns 子项。各阵营的 SelectedInfo.* 和 SuperWeaponSidebar.*PCX 从规则读取。协议按钮素材由 [Sidebar] 的 SelectedDisplay.ProtocolButton 和 SelectedDisplay.ProtocolButtonPalette 提供，按钮还依赖万花镜的协议服务。
@@ -95,6 +99,14 @@ NoManualMove=yes
 [SHAD_Hover]
 Deploy.SkipPassengerUnload=true
 ```
+
+### N001 附加效果
+
+未录像离线对局通过 `phobos.attach_effect` 读取 `[AttachEffectTypes]`。宿主保存每个对象实际持有的效果、来源和计时器。Phobos 可单独使用，万花镜的 `LowHP.*` 可经同一个宿主接口挂接、摘除效果。缺少兼容服务时关闭这条联动。
+
+目前已接单位自带、乘客赋予、弹头增删、武器要求和排斥列表，支持按组展开、持续时间、延迟、叠加上限和刷新、供电、部分丢弃条件、隐形、禁用武器及速度、火力、装甲、射速和经验倍率。动画、着色、到期武器、反伤、暴击、射程及完整条件筛选仍待移植。
+
+加载规则时分别枚举规则和地图中的注册键一次，建立效果及分组索引。成员批量转移时只核对变动载具的乘客，防止漏掉同一批中的来源更换。属性读取使用对象本身的合计值，静态效果在挂摘、到期或读档后重算。供电或动态丢弃条件依赖当前帧状态，只核对有这些条件的对象自身的效果，不扫描地图。未持有效果且没有低血规则的对象无需分配效果表。
 
 ## P05 地图与小队脚本共用变量
 
@@ -450,7 +462,7 @@ ListEntered=1,605,2,-1,0
 
 - 601 和 602 分别要求指定所属方持有或没有该类型。支持国家索引和 4475–4482 多人席位。非建筑读取持有数，建筑读取在场数，未放置的建筑不满足 601。无效类型和空席位两项都返回假。
 - 604 按进入单位的类型 ID 判断，605 按 `[AITargetTypes]` 中从 0 开始的列表序号判断。使用单元格标签。所属方填 -1 允许所有人，-2 只允许触发器所属方，也可指定国家或多人席位。未解析的所属方不会放宽为任意所属方。列表序号必须为十进制非负整数，空组、越界和非法字符均不触发。
-- 本批使用 [Phobos.MapEvents v1](sdk/map_events_api.h)。地图规则版本为 12，配合万花镜登机服务时为 13。读取存档时须匹配同一版本。旧的假飞机映射不适用于原生 Jumpjet 生产，请直接使用真实单位 ID。600、606 尚待护盾和附加效果模块。
+- 本批使用 [Phobos.MapEvents v1](sdk/map_events_api.h)。地图规则版本为 12，配合万花镜登机服务时为 13。读取存档时须匹配同一版本。旧的假飞机映射不适用于原生 Jumpjet 生产，请直接使用真实单位 ID。事件 600 在原生护盾归零时触发，事件 606 尚待附加效果模块。
 
 ## P05 地图发射超武
 
@@ -1035,6 +1047,20 @@ Cloning.Powered=false ; boolean，默认 true
 - 原版克隆出车要求设施在线供电；`Cloning.Powered=false` 取消这一供电门槛，其它原版条件保持。`Cloning.Powered=true` 或省略时仍要求供电。该键只控制现有克隆设施，不自行赋予建筑克隆能力，也不改变克隆单位的生产或出厂流程。
 - 规则与地图值只在配置阶段读取一次，有效地图值覆盖规则值，无法解析的地图值沿用规则值。已有 `configure_type` 对建筑返回类型标志 `PH_CLONING_POWERED_OFF = 1u << 23`，仅在显式关闭时设置；其数值与部分全局策略标志重合，但只能用于建筑类型。宿主与保存校验分别检查标志、类别与接口能力。能力位 `PH_TECHNO_CAP_CLONING_POWER = 1u << 14`（位值 `16384`），旧插件缺少该位时保持原版。
 - 标志进入规则摘要、联机握手、策略块和原生录像校验，不写入 `summary.features`。运行时只在既有克隆候选处读取已保存的类型标志，不重读 INI、不新增对象遍历或缓存；没有活动策略时继续原版判断。Release 引擎、Phobos 独立检查及联合原生夹具通过，真实对局中的克隆出车、双端联机与实机表现尚未验证。
+
+## 方向装甲
+
+N126 和 X004 使用 `yr.directional.armor` v1。单人未录制对局中，`[CombatDamage]` 提供 `DirectionalArmor`、`DirectionalArmor.FrontMultiplier`、`SideMultiplier`、`BackMultiplier`、`FrontField` 和 `BackField` 的默认值，后四个键同样带 `DirectionalArmor.` 前缀。载具节逐键覆盖。弹头需开启 `Directional`，`Directional.Multiplier` 与对应扇区倍率相乘。正面与背面半角分别为各自 Field 乘 90 度，限制在 0 至 90 度，按车体朝向左右对称。正面含边界，背面不含边界，剩余为侧面。非零伤害缩放后截断为零时保留原符号的 1 点。
+
+宿主在弹体爆炸时读取飞行方向，瞬发弹按发射点和目标点计算。实际应用限载具和舰船、距爆心至多 64 lepton、未强制忽略防御的有效命中。入向在发射者离场后仍可用于装甲判定。万花镜 10.15 可以独立选择记录扇区，记录使用实际来袭武器以及方向倍率前的伤害。没有万花镜时方向装甲照常工作。反射弹仍受装甲影响，不重复记录。
+
+配置随原有类型和弹头注册一次，不重复遍历类型表。命中时查询配置索引，调用栈只传递当次弹体和具体目标的借用数据，退出后清除，嵌套爆炸不沿用外层来向。护盾、自定义轨迹和非弹体伤害暂未接入。
+
+## 电厂增幅器
+
+N020 已接入单人非录制模式的建筑发电与已安装插件。建筑节可用 `PowerPlantEnhancer.AffectTypes` 指定目标建筑类型，兼容旧键 `PowerPlantEnhancer.PowerPlants`。`PowerPlantEnhancer.Range` 按格读取，非正值不限距离。`PowerPlantEnhancer.MaxCount` 为同类型正数上限。`PowerPlantEnhancer.Factor` 默认 1，`PowerPlantEnhancer.Amount` 默认 0。各类有效来源的倍率相乘，每个发电组件独立四舍五入，合计后按建筑血量折算一次，再加固定值。BioReactor.Power 由宿主在倍率前并入。缺少万花镜时保留原版乘员贡献。移动单位、范围提示和联机同步尚未接入。
+
+通过 `yr.power.enhancer` v1 向宿主提供配置与结算，DLL 不持有建筑指针。注册只反查当前规则明确列出的类型。宿主随建筑出现、消失、转属与通电变化维护所属方及类型索引，读档复用建筑索引重建。无限范围读取组大小。有限范围在电力查询时仅核对匹配类型的活动来源，距离由每座目标建筑的实际位置决定，为所有目标缓存配对会增加建造、转属和停电时的级联更新。独立构建与两项 CTest 已通过。
 
 ## 来源
 

@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "rule_views.h"
 // Native implementation of Phobos-Mix sidebar options (Phobos.INI.cpp,
 // Ext/Side/Body.cpp and Misc/Hooks.UI.cpp). No engine C++ objects cross the ABI.
 #include "extension.h"
+#include "phase3_rules_api.h"
+#include "power_enhancer.h"
+#include "directional_armor.h"
+#include "shield_policy.h"
+extern "C" const YR_ShieldPolicyV1* PhobosShieldAPI();
+extern "C" const YR_DirectionalArmorV1* PhobosArmorAPI();
+#include "attach_effect.h"
+#include "interceptor_policy.h"
+extern "C" const YR_InterceptorV1* PhobosInterceptorAPI();
+extern "C" const YR_AttachEffectV1* PhobosAttachAPI();
+extern "C" const YR_PowerEnhancerV1* PhobosEnhancerAPI();
 #include "factory_bars.h"
 #include "cinema.h"
 #include "../sdk/companion_ui.h"
@@ -71,8 +83,24 @@ extern "C" uint32_t PhobosSWBarAPISize();
 #include <new>
 
 namespace {
+// Ext/Sidebar/SelectedButton/SelectedInfoClass.cpp, SelectFactoryProductionTab.
+// Explicit pages 4 and 5 do not select the mixed tab on a four-page HUD.
+int32_t __cdecl FactoryPage(int32_t kind, int32_t configured, int32_t active, int32_t six) noexcept
+{
+    if (configured >= 0) return configured < (six ? 6 : 4) ? configured : -1;
+    switch (kind) {
+        case PH_TAB_BUILDING: return active == 0 ? 1 : 0;
+        case PH_TAB_INFANTRY: return 2;
+        case PH_TAB_UNIT: return 3;
+        case PH_TAB_NAVAL: return six ? 4 : 3;
+        case PH_TAB_AIRCRAFT: return six ? 5 : 3;
+        default: return -1;
+    }
+}
+
 struct Sidebar {
-    PhobosHudV1 hud{sizeof(PhobosHudV1), nullptr};
+    PhobosHudRulesV1 hud{{{sizeof(PhobosHudRulesV1), nullptr}, FactoryPage},
+        PhobosRules::display_options, PhobosRules::input_options};
     PhobosCinema::Bridge cinema{};
     bool hideTotal = false, onlyTotal = false, percentage = false;
     double harvestYellow = 0.99, harvestRed = 0.50;
@@ -327,7 +355,9 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
             if (!state || PhobosCinema::Publish(static_cast<Sidebar*>(state)->cinema, registry)) return 1;
             auto& hud = static_cast<Sidebar*>(state)->hud;
             auto publish = registry->publish;
-            return publish(registry->context, PH_AIRPORT_EXIT_SERVICE, 1, &AirportExitAPI, sizeof(AirportExitAPI))
+            return publish(registry->context, YR_ATTACH_EFFECT_SERVICE, 1, PhobosAttachAPI(), sizeof(YR_AttachEffectV1))
+                || publish(registry->context,YR_INTERCEPTOR_SERVICE,1,PhobosInterceptorAPI(),sizeof(YR_InterceptorV1))
+                || publish(registry->context, PH_AIRPORT_EXIT_SERVICE, 1, &AirportExitAPI, sizeof(AirportExitAPI))
                 || publish(registry->context, "Phobos.SelectedDisplay", 1, PhobosSelectedAPI(), PhobosSelectedAPISize())
                 || publish(registry->context, YR_FACTORY_BARS_SERVICE, 1, PhobosFactoryBarsAPI(), sizeof(YR_FactoryBarsV1))
                 || publish(registry->context, "Phobos.SWSidebar", 1, PhobosSWBarAPI(), PhobosSWBarAPISize())
@@ -337,7 +367,7 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
                 || publish(registry->context, PH_TEAM_LOAD_SERVICE, 1, PhobosTeamLoadAPI(), sizeof(PhobosTeamLoadV1))
                 || publish(registry->context, PH_TEAM_CHRONO_SERVICE, 1, PhobosTeamChronoAPI(), sizeof(PhobosTeamChronoV1))
                 || publish(registry->context, PH_TEAM_REPAIR_SERVICE, 1, PhobosTeamRepairAPI(), sizeof(PhobosTeamRepairV1))
-                || publish(registry->context, PH_AI_CONDITIONS_SERVICE, 1, PhobosAIConditionsAPI(), sizeof(PhobosAIConditionsV1))
+                || publish(registry->context, PH_AI_CONDITIONS_SERVICE, 1, PhobosAIConditionsAPI(), sizeof(PhobosTriggerRulesV1))
                 || publish(registry->context, PH_TEAM_RAID_SERVICE, 1, PhobosTeamRaidAPI(), sizeof(PhobosTeamRaidV1))
                 || publish(registry->context, PH_TEAM_COMBAT_SERVICE, 1, PhobosTeamCombatAPI(), sizeof(PhobosTeamCombatV1))
                 || publish(registry->context, PH_TEAM_FLOW_SERVICE, 1, PhobosTeamFlowAPI(), sizeof(PhobosTeamFlowV1))
@@ -350,12 +380,20 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
                 || publish(registry->context, PH_STRIKE_SERVICE, 1, PhobosMapStrikeAPI(), sizeof(PhobosMapStrikeV1))
                 || publish(registry->context, PH_MAP_EVENTS_SERVICE, 1, PhobosMapEventsAPI(), sizeof(PhobosMapEventsV1))
                 || publish(registry->context, PH_MAP_ACTIONS_SERVICE, 1, PhobosMapActionsAPI(), sizeof(PhobosMapActionsV1))
-                || publish(registry->context, PH_TECHNO_POLICY_SERVICE, 1, PhobosTechnoPolicyAPI(), sizeof(PhobosTechnoPolicyV1))
+                || publish(registry->context,YR_SHIELD_POLICY_SERVICE,1,PhobosShieldAPI(),sizeof(PhobosShieldRulesV1))
+                || publish(registry->context,YR_DIRECTIONAL_ARMOR_SERVICE,1,PhobosArmorAPI(),sizeof(YR_DirectionalArmorV1))
+                || publish(registry->context,YR_POWER_ENHANCER_SERVICE,1,PhobosEnhancerAPI(),sizeof(YR_PowerEnhancerV1))
+                || publish(registry->context, PH_TECHNO_POLICY_SERVICE, 1, PhobosTechnoPolicyAPI(), sizeof(PhobosTypeRulesV1))
                 || publish(registry->context, YR_QUEUE_POLICY_SERVICE, 1, PhobosQueuePolicyAPI(), sizeof(YR_QueuePolicyV1))
-                || publish(registry->context, PH_PLACING_SERVICE, 1, PhobosPlacingAPI(), sizeof(PhobosPlacingAutoV1))
+                || publish(registry->context, PH_PLACING_SERVICE, 1, PhobosPlacingAPI(), sizeof(PhobosSiteRulesV1))
                 || publish(registry->context, PH_ADJACENCY_SERVICE, 1, PhobosAdjacencyAPI(), sizeof(PhobosAdjacencyV1))
                 || publish(registry->context, YR_RANGE_FILTER_SERVICE, 1, PhobosProvidersAPI(), sizeof(YR_RangeFilterV1))
                 || publish(registry->context, YR_RANGE_EXTRAS_SERVICE, 1, PhobosRangeExtrasAPI(), sizeof(YR_RangeExtrasV1))
+                || publish(registry->context,YR_PROJECTILE_RULES_SERVICE,1,PhobosProjectileRulesAPI(),sizeof(*PhobosProjectileRulesAPI()))
+                || publish(registry->context,YR_SUPER_RULES_SERVICE,1,PhobosSuperRulesAPI(),sizeof(*PhobosSuperRulesAPI()))
+                || publish(registry->context,YR_WORLD_RULES_SERVICE,1,PhobosWorldRulesAPI(),sizeof(*PhobosWorldRulesAPI()))
+                || publish(registry->context,YR_AI_PLANNING_SERVICE,1,PhobosAIPlanningAPI(),sizeof(*PhobosAIPlanningAPI()))
+                || publish(registry->context,YR_ART_RULES_SERVICE,1,PhobosArtRulesAPI(),sizeof(*PhobosArtRulesAPI()))
                 || publish(registry->context, "Phobos.HUD", 1, &hud, sizeof(hud));
         },
         [](void* state, const YR_ServicesV1* registry) -> int32_t {
@@ -363,7 +401,7 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
                 registry->abi_version != YR_SERVICES_ABI_V1) return 1;
             if (!state) return 1;
             PhobosCinema::Connect(static_cast<Sidebar*>(state)->cinema, registry);
-            auto& peer = static_cast<Sidebar*>(state)->hud.companion;
+            auto& peer = static_cast<Sidebar*>(state)->hud.base.base.companion;
             peer = static_cast<const KaleidoscopeHudV1*>(registry->find(
                 registry->context, "Kaleidoscope.HUD", 1, sizeof(KaleidoscopeHudV1)));
             if (peer && peer->struct_size < sizeof(*peer)) peer = nullptr;
@@ -371,8 +409,13 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
         },
         [](void* state) {
             if (!state) return;
-            static_cast<Sidebar*>(state)->hud.companion = nullptr;
+            static_cast<Sidebar*>(state)->hud.base.base.companion = nullptr;
             static_cast<Sidebar*>(state)->cinema.peer = nullptr;
+            PhobosEnhancerAPI()->reset();
+            PhobosArmorAPI()->begin(nullptr);
+            PhobosShieldAPI()->begin(nullptr,nullptr);
+            PhobosAttachAPI()->reset();
+            PhobosInterceptorAPI()->reset();
         }
     };
     return version == YR_SERVICES_ABI_V1 ? &hooks : nullptr;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "rule_views.h"
 #include "placing_api.h"
 
 #include <algorithm>
@@ -197,13 +198,13 @@ uint32_t __cdecl DecideImpl(uint32_t kind, uint32_t state, uint32_t elapsed,
     return PH_AUTO_WAIT;
 }
 
-const PhobosPlacingAutoV1 kPhobosPlacingApi = {
-    { sizeof(PhobosPlacingAutoV1), &ScheduleImpl, &AssignImpl },
+const PhobosSiteRulesV1 kPhobosPlacingApi = {{
+    { sizeof(PhobosSiteRulesV1), &ScheduleImpl, &AssignImpl },
     &DecideImpl
-};
+}, PhobosRules::placement_rules};
 
 } // namespace
 
 extern "C" const PhobosPlacingV1* __cdecl PhobosPlacingAPI() {
-    return &kPhobosPlacingApi.base;
+    return &kPhobosPlacingApi.base.base;
 }

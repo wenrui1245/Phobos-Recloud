@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "rule_views.h"
 #include "ai_conditions_api.h"
 #include <cmath>
 namespace {
@@ -96,6 +97,6 @@ int32_t __cdecl Evaluate(const PH_AIConditionGraphV1* g, uint32_t root, PH_AICon
 }
 } // namespace
 extern "C" const PhobosAIConditionsV1* PhobosAIConditionsAPI() {
-    static constexpr PhobosAIConditionsV1 api{sizeof(PhobosAIConditionsV1), 1, Validate, Evaluate};
-    return &api;
+    static constexpr PhobosTriggerRulesV1 api{{sizeof(PhobosTriggerRulesV1), 1, Validate, Evaluate}, PhobosRules::trigger_rules};
+    return &api.base;
 }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "airport_exit.h"
+#include <charconv>
+#include <cmath>
 namespace {
 int32_t __cdecl AirportOffset(const YR_SidebarConfigV2* cfg,YR_EntryExistsV1 has,
     const char* id,int32_t building,int32_t* xyz) {
@@ -17,5 +19,20 @@ int32_t __cdecl AirportOffset(const YR_SidebarConfigV2* cfg,YR_EntryExistsV1 has
     };
     return (building && read("JumpjetExitCoord")) || read("ExitCoord");
 }
-const PhobosAirportExitV1 AirportExitAPI{sizeof(AirportExitAPI),1,AirportOffset};
+int32_t __cdecl AircraftDistance(const YR_SidebarConfigV2* cfg,YR_EntryExistsV1 has,
+    const char* id,int32_t* out) {
+    if (!cfg || !cfg->read || !has || !id || !out) return 0;
+    const char* key="SpawnDistanceFromTarget";
+    auto src=has(cfg->context,YR_INI_MAP,id,key) ? YR_INI_MAP : YR_INI_RULES;
+    char s[64]{};
+    if (!has(cfg->context,src,id,key) || !cfg->read(cfg->context,src,id,key,s,sizeof s)) return 0;
+    s[63]=0;
+    const auto end=s+strlen(s);
+    double distance{};
+    auto result=std::from_chars(s,end,distance);
+    if (result.ec!=std::errc{} || result.ptr!=end || !std::isfinite(distance) || std::abs(distance)>1024.) return 0;
+    *out=int32_t(std::round(distance*256.));
+    return 1;
+}
+const PhobosAircraftEntryV1 AirportExitAPI{{sizeof(AirportExitAPI),1,AirportOffset},AircraftDistance};
 }

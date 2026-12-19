@@ -41,6 +41,10 @@ int32_t __cdecl Evaluate(const PH_MapEventOps* ops, int32_t id, int32_t house,
         const int32_t owned = ops->owns(ops->context, house, text);
         return (id == 601 ? owned == 1 : owned == 0) ? 1 : 0;
     }
+    case 606:
+        // The host dispatches only on a real activation. FA2 stores the
+        // requested effect name as the string operand. No house filter.
+        return ops->matches_type && text && *text && ops->matches_type(ops->context,text)==1;
     case 604: {
         if (!ops->matches_type || !text || !*text) return 0;
         if (!MatchesHouse(ops, house)) return 0;

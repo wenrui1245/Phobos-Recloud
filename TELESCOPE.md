@@ -2,6 +2,10 @@
 
 联动属于移植范围。以原 Phobos-Mix 和同级 Telescope（万花镜平台，main，889d05a）双方源码为基准。两个旧仓库继续负责 x86，保留原导出和回退。新 Phobos 独立仓库为 Phobos-x64。万花镜原生模块位于同级 Telescope-x64。多 DLL 注册、发现、断开与回退已接入，以下按能力分别跟踪。
 
+**13.6 协议隐藏交付的撤销**
+
+[yr.super.rules v1](sdk/phase3_rules_api.h) 末尾追加可选的 `limbo_kill`。超武节的 `LimboKill.IDs` 按位置匹配 `LimboKill.Counts`。重复组只用第一次，零跳过，负值和缺省表示不限。每个列表最多 512 项，单键原始文本须短于 1023 字节。地图显式空 IDs 关闭该规则。默认影响本方，`LimboKill.AffectsHouse` 优先于旧名 `LimboKill.Affected`。Neutral 可以单列，非盟友中立方也可被 Enemies 命中。宿主在成功发射时按每方每组交付顺序扣除。缺少可选前缀时仍可使用原投送回调。只开放离线，不要求另一个 DLL。此项仅覆盖协议隐藏交付的撤销，N059 其余投送选项另计。
+
 **P06 建筑生产进度**
 
 通过 [yr.display.factory_bars v1](sdk/factory_bars.h) 为宿主提供 AudioVisual 下的 FactoryProgressDisplay、Offset、Pips、VisibleToHouses 与 ProgressDisplay.Buildings.PipsShape。规则先于地图，观察者绕过归属名单。普通主工厂取所属方生产槽，建筑与防御分开。宿主调用可选的 yr.production.progress v1；空闲不借用公共队列。万花镜已提供该服务。两种加载顺序、空闲槽位和卸载已通过联调。宿主沿用建筑后绘制及当前可见性判断。未接入核心建造阶段。配置和宿主、插件测试见 Phobos-x64 的 README 与引擎移植计划。

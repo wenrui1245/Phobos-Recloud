@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "rule_views.h"
 // Local-only policy for Phobos-Mix SelectedButton/SelectedInfoClass.
 #include "../sdk/selected_display.h"
 #include "../sdk/factory_bars.h"
@@ -280,10 +281,10 @@ int32_t __cdecl Pick(int32_t count, uint32_t frame, int32_t shift)
 }
 extern "C" const void* PhobosSelectedAPI()
 {
-    static const PhobosSelectedV1 api{Configure, Type, Layout, Hit, Pick, Details};
+    static const PhobosEntryRulesV1 api{{Configure, Type, Layout, Hit, Pick, Details}, PhobosRules::entry_style};
     return &api;
 }
-extern "C" uint32_t PhobosSelectedAPISize() { return sizeof(PhobosSelectedV1); }
+extern "C" uint32_t PhobosSelectedAPISize() { return sizeof(PhobosEntryRulesV1); }
 extern "C" const YR_FactoryBarsV1* PhobosFactoryBarsAPI()
 {
     static const YR_FactoryBarsV1 api{sizeof(api), FactoryStyle};

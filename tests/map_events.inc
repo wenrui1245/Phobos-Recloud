@@ -99,9 +99,18 @@ static void CheckMapEvents(const PhobosMapEventsV1* api,
         verify(eval(&ops, 605, 2, "3") == 0, "605 requires list result exactly 1");
     }
 
+    f={}; f.type_result=1;
+    verify(eval(&ops,606,0,"FX")==1 && !f.house_calls && f.type_calls==1 &&
+           f.type_arg && !std::strcmp(f.type_arg,"FX"),"606 tests the attached effect by name, ignoring the house");
+    f.type_result=-1;
+    verify(!eval(&ops,606,0,"FX") && !eval(&ops,606,0,"") && !eval(&ops,606,0,nullptr) &&
+           f.type_calls==2,"606 rejects invalid and empty effects");
+    missing=ops; missing.matches_type=nullptr;
+    verify(!eval(&missing,606,0,"FX"),"606 requires effect callback");
+
     // Unsupported event IDs return 0 without invoking callbacks.
     f = {}; f.owns_result = f.house_result = f.type_result = f.list_result = 1;
-    const int32_t other_ids[] = {-1, 0, 500, 600, 603, 606, 611, 9999};
+    const int32_t other_ids[] = {-1, 0, 500, 600, 603, 607, 611, 9999};
     for (int32_t id : other_ids)
         verify(eval(&ops, id, 0, "TANK") == 0, "unsupported event id returns 0");
     verify(!f.owns_calls && !f.house_calls && !f.type_calls && !f.list_calls, "unsupported event id invokes no callbacks");

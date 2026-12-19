@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "rule_views.h"
 // Mix Ext/TechnoType/Body.cpp and Ext/UnitType/Body.cpp.
 #include "techno_policy_api.h"
 #include "queue_policy.h"
@@ -358,14 +359,28 @@ uint32_t __cdecl ConfigureEngineerRepair(const YR_SidebarConfigV2* config, int32
 
 extern "C" const PhobosTechnoPolicyV1* PhobosTechnoPolicyAPI()
 {
-    static const PhobosTechnoPolicyV1 policy{
+    static const PhobosTypeRulesV1 policy{{
         sizeof(policy),1,Configure,ConfigureGlobal,ConfigureWarhead,ConfigureCrates,ConfigureWeapon,ConfigureTimers,
         ConfigureCrateReroll,ConfigureWallDamage,ConfigureEngineerRepair,
         PH_TECHNO_CAP_ENGINEER_REPAIR | PH_TECHNO_CAP_NO_KICK_OUT_PASSENGERS |
             PH_TECHNO_CAP_ALLOW_DAMAGE_ON_SELF | PH_TECHNO_CAP_IGNORE_FOR_BASE_CENTER |
             PH_TECHNO_CAP_TARGETING_OPTIONS | PH_TECHNO_CAP_COMBAT_TARGETING |
-            PH_TECHNO_CAP_FACILITY_POWER | PH_TECHNO_CAP_CLONING_POWER};
-    return &policy;
+            PH_TECHNO_CAP_FACILITY_POWER | PH_TECHNO_CAP_CLONING_POWER},
+        PhobosRules::combat_rules,
+        PhobosRules::life_rules,
+        PhobosRules::movement_rules,
+        PhobosRules::transport_rules,
+        PhobosRules::mount_rules,
+        PhobosRules::spawn_rules,
+        PhobosRules::facility_rules,
+        PhobosRules::factory_rules,
+        PhobosRules::fire_rules,
+        PhobosRules::damage_rules,
+        PhobosRules::impact_rules,
+        PhobosRules::attachment_rules,
+        PhobosRules::visibility_rules,
+        PhobosRules::relation_rules};
+    return &policy.base;
 }
 
 namespace {

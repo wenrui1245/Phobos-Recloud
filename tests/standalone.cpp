@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <windows.h>
 #include "extension.h"
+#include "power_enhancer.h"
+#include "attach_effect.h"
+#include "interceptor_policy.h"
+#include "directional_armor.h"
+#include "shield_policy.h"
+#include "airport_exit.h"
 #include "selected_display.h"
 #include "factory_bars.h"
 #include "sw_sidebar.h"
@@ -52,6 +58,7 @@ const wchar_t* __cdecl Localize(void*, const char* key) { return !strcmp(key, "T
 }
 
 #include "cameo_order.inc"
+#include "attach_effect.inc"
 #include "techno_policy.inc"
 #include "map_variables.inc"
 #include "map_events.inc"
@@ -70,6 +77,8 @@ const wchar_t* __cdecl Localize(void*, const char* key) { return !strcmp(key, "T
 #include "tooltip_check.inc"
 #include "selected_extra.inc"
 #include "factory_bars.inc"
+#include "rule_views.inc"
+#include "phase3_rules.inc"
 
 int wmain(int argc, wchar_t** argv)
 {
@@ -87,6 +96,14 @@ int wmain(int argc, wchar_t** argv)
     Verify(services && !services(2) && services(1), "versioned services");
     auto hooks = services(1);
     struct Tables {
+        RuleViewTables rules{};
+        Phase3RuleTables extra{};
+        const YR_PowerEnhancerV1* enhancer{};
+        const YR_AttachEffectV1* attach{};
+        const YR_InterceptorV1* interceptor{};
+        const YR_DirectionalArmorV1* armor{};
+        const YR_ShieldPolicyV1* shield{};
+        const PhobosAircraftEntryV1* entry{};
         const PhobosTechnoPolicyV1* policy{};
         const PhobosMapVariablesV1* variables{};
         const PhobosTeamOrdersV1* orders{};
@@ -118,6 +135,14 @@ int wmain(int argc, wchar_t** argv)
         [](void* ctx, const char* name, uint32_t version, const void* table, uint32_t bytes) -> int32_t {
             auto& t = *static_cast<Tables*>(ctx);
             if (!table || version != 1) return 1;
+            t.rules.Store(name,table,bytes);
+            t.extra.Store(name,table,bytes);
+            if (!strcmp(name,YR_ATTACH_EFFECT_SERVICE) && bytes>=sizeof(*t.attach)) t.attach=static_cast<const YR_AttachEffectV1*>(table);
+            if (!strcmp(name,YR_INTERCEPTOR_SERVICE) && bytes>=sizeof(*t.interceptor)) t.interceptor=static_cast<const YR_InterceptorV1*>(table);
+            if (!strcmp(name,PH_AIRPORT_EXIT_SERVICE) && bytes>=sizeof(*t.entry)) t.entry=static_cast<const PhobosAircraftEntryV1*>(table);
+            if (!strcmp(name,YR_SHIELD_POLICY_SERVICE) && bytes>=sizeof(*t.shield)) t.shield=static_cast<const YR_ShieldPolicyV1*>(table);
+            if (!strcmp(name,YR_DIRECTIONAL_ARMOR_SERVICE) && bytes==sizeof(*t.armor)) t.armor=static_cast<const YR_DirectionalArmorV1*>(table);
+            if (!strcmp(name,YR_POWER_ENHANCER_SERVICE) && bytes==sizeof(*t.enhancer)) t.enhancer=static_cast<const YR_PowerEnhancerV1*>(table);
             if (!strcmp(name,PH_TEAM_ORDERS_SERVICE) && bytes == sizeof(*t.orders))
                 t.orders = static_cast<const PhobosTeamOrdersV1*>(table);
             if (!strcmp(name,PH_TEAM_RAID_SERVICE) && bytes == sizeof(*t.raid))
@@ -154,9 +179,9 @@ int wmain(int argc, wchar_t** argv)
                 t.actions = static_cast<const PhobosMapActionsV1*>(table);
             if (!strcmp(name,PH_MAP_VARIABLES_SERVICE) && bytes == sizeof(*t.variables))
                 t.variables = static_cast<const PhobosMapVariablesV1*>(table);
-            if (!strcmp(name,PH_TECHNO_POLICY_SERVICE) && bytes == sizeof(*t.policy))
+            if (!strcmp(name,PH_TECHNO_POLICY_SERVICE) && bytes >= sizeof(*t.policy))
                 t.policy = static_cast<const PhobosTechnoPolicyV1*>(table);
-            if (!strcmp(name,"Phobos.SelectedDisplay") && bytes == sizeof(*t.selected))
+            if (!strcmp(name,"Phobos.SelectedDisplay") && bytes >= sizeof(*t.selected))
                 t.selected = static_cast<const PhobosSelectedV1*>(table);
             if (!strcmp(name,YR_FACTORY_BARS_SERVICE) && bytes == sizeof(*t.factory))
                 t.factory = static_cast<const YR_FactoryBarsV1*>(table);
@@ -166,7 +191,7 @@ int wmain(int argc, wchar_t** argv)
                 t.tips = static_cast<const PhobosTooltipV1*>(table);
             if (!strcmp(name,"Phobos.CameoOrder") && bytes == sizeof(*t.order))
                 t.order = static_cast<const PhobosCameoOrderV1*>(table);
-            if (!strcmp(name,"Phobos.HUD") && bytes == sizeof(*t.hud))
+            if (!strcmp(name,"Phobos.HUD") && bytes >= sizeof(PhobosFactoryHudV1))
                 t.hud = static_cast<const PhobosHudV1*>(table);
             return 0;
         },
@@ -176,8 +201,111 @@ int wmain(int argc, wchar_t** argv)
         }};
     Verify(!hooks->publish(state,&registry) && tables.hud && tables.sw && tables.selected && tables.factory,
         "HUD tables");
+    CheckRuleViews(tables.rules,Verify);
+    CheckPhase3Rules(tables.extra,Verify);
+    VerifyAttach(tables.attach,tables.interceptor);
+    Verify(tables.hud->struct_size >= sizeof(PhobosFactoryHudV1), "factory tab tail");
+    const auto page = reinterpret_cast<const PhobosFactoryHudV1*>(tables.hud)->factory_page;
+    Verify(page && page(PH_TAB_NONE,-1,0,1) == -1 && page(PH_TAB_NONE,2,0,1) == 2,
+           "explicit override works on non-factories");
+    Verify(page(PH_TAB_BUILDING,-1,0,1) == 1 && page(PH_TAB_BUILDING,-1,1,1) == 0 &&
+           page(PH_TAB_BUILDING,-1,3,0) == 0, "building alternation");
+    Verify(page(PH_TAB_INFANTRY,-1,0,1) == 2 && page(PH_TAB_UNIT,-1,0,1) == 3 &&
+           page(PH_TAB_NAVAL,-1,0,1) == 4 && page(PH_TAB_AIRCRAFT,-1,0,1) == 5,
+           "six categories");
+    Verify(page(PH_TAB_NAVAL,-1,0,0) == 3 && page(PH_TAB_AIRCRAFT,-1,0,0) == 3 &&
+           page(PH_TAB_NAVAL,4,0,0) == -1 && page(PH_TAB_AIRCRAFT,5,0,0) == -1,
+           "only automatic choices fall back to the mixed tab");
+    Verify(page(PH_TAB_NAVAL,0,0,0) == 0 && page(PH_TAB_INFANTRY,5,0,1) == 5 &&
+           page(PH_TAB_AIRCRAFT,6,0,1) == -1, "factory tab bounds");
     Verify(tables.order && tables.tips, "ordering and tooltip services");
     Verify(tables.policy != nullptr, "techno policy published");
+    {
+        YR_SidebarConfigV2 cfg{"",nullptr,[](void*,uint32_t,const char* id,const char*,char* dst,uint32_t n)->int32_t {
+            return !strcpy_s(dst,n,id);
+        },nullptr};
+        auto has=[](void*,uint32_t,const char*,const char*)->int32_t{return 1;};
+        int32_t value{};
+        auto* entry=tables.entry;
+        Verify(entry && entry->distance && entry->distance(&cfg,has,"-1.5",&value) && value==-384 &&
+            entry->distance(&cfg,has,"0",&value) && !value && !entry->distance(&cfg,has,"nan",&value),
+            "signed fixed aircraft spawn distance");
+    }
+    {
+        auto* s=tables.shield;
+        Verify(s && s->struct_size>=sizeof(*s) && s->begin && s->bind,"shield policy table");
+        YR_SidebarConfigV2 config{"",nullptr,[](void*,uint32_t src,const char* id,const char* key,char* out,uint32_t n)->int32_t {
+            const char* value="";
+            if (src==YR_INI_MAP && !strcmp(key,"Strength")) value="120";
+            if (src==YR_INI_RULES) {
+                if (!strcmp(key,"ShieldType")) value=!strcmp(id,"Tank") ? "Energy" : "Unknown";
+                if (!strcmp(key,"Strength")) value="100";
+                if (!strcmp(key,"Respawn")) value="50%";
+                if (!strcmp(key,"SelfHealing")) value="8";
+                if (!strcmp(key,"Respawn.Rate")) value=".1";
+            }
+            return *value && !strcpy_s(out,n,value);
+        },nullptr};
+        auto values=[](void*,uint32_t source,const char*,YR_EntryVisitV1 visit,void* ctx) {
+            if (source==YR_INI_RULES) visit(ctx,"Energy");
+        };
+        YR_ShieldRuleV1 r{};
+        Verify(s->begin(&config,values) && s->bind(&config,"Tank",&r) && r.maximum==120 &&
+            r.initial==120 && r.respawn==60 && r.delay==90 && r.heal==8,"shield map override and rates");
+        Verify(!s->bind(&config,"Missing",&r) && !s->begin(nullptr,nullptr) &&
+            !s->bind(&config,"Tank",&r),"unregistered shield and reset");
+    }
+    {
+        const auto* a=tables.armor;
+        Verify(a && a->struct_size>=sizeof(*a),"directional armor table");
+        YR_SidebarConfigV2 cfg{"",nullptr,[](void*,uint32_t src,const char* id,const char* key,char* out,uint32_t n)->int32_t {
+            const char* s="";
+            if (src==YR_INI_MAP && !strcmp(id,"LIGHT") && !strcmp(key,"DirectionalArmor")) s="no";
+            if (src==YR_INI_RULES && !strcmp(id,"CombatDamage")) {
+                if (!strcmp(key,"DirectionalArmor")) s="yes";
+                if (!strcmp(key,"DirectionalArmor.FrontMultiplier")) s="50%";
+                if (!strcmp(key,"DirectionalArmor.BackMultiplier")) s="2";
+            }
+            if (src==YR_INI_RULES && !strcmp(id,"TANK") && !strcmp(key,"DirectionalArmor.FrontField")) s=".25";
+            if (src==YR_INI_RULES && !strcmp(id,"AP")) {
+                if (!strcmp(key,"Directional")) s="true";
+                if (!strcmp(key,"Directional.Multiplier")) s="1.5";
+            }
+            return *s && !strcpy_s(out,n,s);
+        },nullptr};
+        a->begin(&cfg); a->vehicle(&cfg,"LIGHT"); a->vehicle(&cfg,"TANK"); a->warhead(&cfg,"AP");
+        Verify(a->directional("ap") && !a->directional("HE") &&
+            a->damage("TANK","HE",0,0,40)==40 && a->damage("LIGHT","AP",0,0,40)==40,
+            "directional warhead and vehicle opt-out");
+        Verify(a->damage("TANK","AP",0,4096,40)==30 && a->damage("TANK","AP",0,61440,40)==30 &&
+            a->damage("TANK","AP",0,4097,40)==60 && a->damage("TANK","AP",0,32768,40)==120 &&
+            a->damage("TANK","AP",65535,0,40)==30,"directional fields and wrap");
+        Verify(a->damage("OTHER","AP",0,8192,40)==30 && a->damage("TANK","AP",0,-1,40)==40 &&
+            a->damage("TANK","AP",0,0,-1)==-1 && a->damage("TANK","AP",0,32768,INT_MAX)==INT_MAX,
+            "inheritance, invalid direction, sign and bounds");
+        a->begin(nullptr);
+        Verify(!a->directional("AP") && a->damage("TANK","AP",0,0,40)==40,"reset direction table");
+    }
+    {
+        const auto* e=tables.enhancer;
+        Verify(e && e->struct_size>=sizeof(*e),"enhancer service published");
+        YR_SidebarConfigV2 cfg{"",nullptr,[](void*,uint32_t src,const char*,const char* key,char* out,uint32_t n)->int32_t {
+            if (src!=YR_INI_RULES) return 0;
+            const char* result=!strcmp(key,"PowerPlantEnhancer.AffectTypes") ? "B, B" :
+                !strcmp(key,"PowerPlantEnhancer.Range") ? "2.5" :
+                !strcmp(key,"PowerPlantEnhancer.Amount") ? "7" :
+                !strcmp(key,"PowerPlantEnhancer.MaxCount") ? "2" :
+                !strcmp(key,"PowerPlantEnhancer.Factor") ? "150%" : "";
+            return *result && !strcpy_s(out,n,result);
+        },nullptr};
+        e->configure(&cfg,[](const char* id)->int32_t {return !strcmp(id,"B") ? 2 : -1;},1,"E");
+        double f=0; int64_t a=0;
+        auto count=[](void*,int32_t id,int32_t r)->int32_t {return id==1 && r==640 ? 3 : 0;};
+        Verify(e->source(1) && e->adjust(2,nullptr,count,&f,&a) && f==2.25 && a==14,"source caps and radius");
+        Verify(!e->adjust(1,nullptr,count,&f,&a) && !e->adjust(2,nullptr,nullptr,&f,&a),"unrelated and absent caller");
+        e->reset();
+        Verify(!e->source(1) && !e->adjust(2,nullptr,count,&f,&a),"reset powers");
+    }
     CheckTechnoPolicy(*tables.policy);
     CheckStrike(tables.strike,Verify);
     CheckHouseActions(tables.house,Verify);

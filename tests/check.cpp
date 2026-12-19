@@ -14,6 +14,8 @@
 #include "team_flow.inc"
 #include "team_combat.inc"
 #include "team_raid.inc"
+#include "rule_views.inc"
+#include "phase3_rules.inc"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -72,6 +74,8 @@ int wmain(int argc, wchar_t** argv)
     GameExtensions::Module game(nullptr);
     Check(_wputenv_s(L"YR_X64_EXTENSION", argv[1]) == 0, "configuration");
     game.Load_Configured();
+    CheckRuleViews(game,Check);
+    CheckPhase3Rules(game,Check);
     CheckRaidService(static_cast<const PhobosTeamRaidV1*>(game.FindService(PH_TEAM_RAID_SERVICE,1,sizeof(PhobosTeamRaidV1))),Check);
     CheckCombatService(static_cast<const PhobosTeamCombatV1*>(game.FindService(PH_TEAM_COMBAT_SERVICE,1,sizeof(PhobosTeamCombatV1))),Check);
     CheckFlowServices(
@@ -88,7 +92,7 @@ int wmain(int argc, wchar_t** argv)
     CheckAutoPlace(static_cast<const PhobosPlacingAutoV1*>(game.FindService(
         PH_PLACING_SERVICE,1,sizeof(PhobosPlacingAutoV1))),Check);
     Check(!game.FindService(PH_PLACING_SERVICE,2,sizeof(PhobosPlacingV1)) &&
-        !game.FindService(PH_PLACING_SERVICE,1,sizeof(PhobosPlacingAutoV1)+1),"evacuation ABI fallback");
+        !game.FindService(PH_PLACING_SERVICE,1,sizeof(PhobosSiteRulesV1)+1),"evacuation ABI fallback");
     const auto* adjacency=static_cast<const PhobosAdjacencyV1*>(
         game.FindService(PH_ADJACENCY_SERVICE,1,sizeof(PhobosAdjacencyV1)));
     Check(adjacency && adjacency->flags && !adjacency->flags(0) &&

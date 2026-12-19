@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 static void CheckTechnoPolicy(const PhobosTechnoPolicyV1& api)
 {
-    Verify(api.struct_size == sizeof(api) && api.semantics == 1 && api.configure_type && api.configure_global &&
+    Verify(api.struct_size >= sizeof(api) && api.semantics == 1 && api.configure_type && api.configure_global &&
         api.configure_warhead && api.configure_crates && api.configure_weapon && api.configure_timers &&
         api.configure_crate_reroll && api.configure_wall_damage && api.configure_engineer_repair &&
         api.capabilities == (PH_TECHNO_CAP_ENGINEER_REPAIR | PH_TECHNO_CAP_NO_KICK_OUT_PASSENGERS |

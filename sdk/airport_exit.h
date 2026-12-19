@@ -10,4 +10,9 @@ struct PhobosAirportExitV1 {
     // Explicit map empties clear that tag. No engine pointers cross the ABI.
     int32_t (__cdecl *configure)(const YR_SidebarConfigV2*,YR_EntryExistsV1,const char*,int32_t,int32_t* xyz);
 };
+struct PhobosAircraftEntryV1 {
+    PhobosAirportExitV1 base;
+    // Optional fixed spawn distance in signed leptons. Zero is explicit.
+    int32_t (__cdecl *distance)(const YR_SidebarConfigV2*,YR_EntryExistsV1,const char*,int32_t*);
+};
 #pragma pack(pop)
