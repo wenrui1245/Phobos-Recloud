@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rule_views.h"
 #include "placing_api.h"
+#ifdef YRPP_S2_PLACEMENT
+#include "placing_candidates.h"
+#include "yrpp_read.hpp"
+#endif
 
 #include <algorithm>
 #include <cstddef>
@@ -198,13 +202,41 @@ uint32_t __cdecl DecideImpl(uint32_t kind, uint32_t state, uint32_t elapsed,
     return PH_AUTO_WAIT;
 }
 
-const PhobosSiteRulesV1 kPhobosPlacingApi = {{
-    { sizeof(PhobosSiteRulesV1), &ScheduleImpl, &AssignImpl },
-    &DecideImpl
-}, PhobosRules::placement_rules};
+#ifdef YRPP_S2_PLACEMENT
+// Adapted from Phobos-Mix BuildingTypeExt::CleanUpBuildingSpace, step 1.
+// Native placement has already checked ownership and mobility. Preserve
+// x64's destination + active motion rule instead of guessing current speed.
+int32_t __cdecl SelectImpl(uint32_t count, const PH_SiteOccupantV1* rows, uint32_t* mask) {
+    if (!rows || !mask || count == 0 || count > PH_SITE_BATCH) return 0;
+    uint32_t selected = 0;
+    // Each borrowed foundation occurrence must be inspected; bounded to 32,
+    // allocation-free, only on the host placement attempt (never a world scan).
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto& row = rows[i];
+        if (row.kind < YR_TECHNO_INFANTRY || row.kind > YR_TECHNO_BUILDING || row.excluded > 1u ||
+            (row.motion & ~uint32_t(YR_FOOT_HAS_DESTINATION | YR_FOOT_MOVING))) return 0;
+        const YRpp::MotionView motion{row.motion};
+        if ((row.kind == YR_TECHNO_INFANTRY || row.kind == YR_TECHNO_UNIT) && !row.excluded &&
+            (!motion.HasDestination() || !motion.IsMovingNow())) selected |= uint32_t{1} << i;
+    }
+    *mask = selected;
+    return 1;
+}
+constexpr auto tableSize = sizeof(PhobosSiteSelectionV1);
+#else
+constexpr auto tableSize = sizeof(PhobosSiteRulesV1);
+#endif
+constexpr PhobosSiteRulesV1 siteRules = {
+    {{tableSize, &ScheduleImpl, &AssignImpl}, &DecideImpl}, PhobosRules::placement_rules
+};
 
 } // namespace
 
 extern "C" const PhobosPlacingV1* __cdecl PhobosPlacingAPI() {
-    return &kPhobosPlacingApi.base.base;
+#ifdef YRPP_S2_PLACEMENT
+    static constexpr PhobosSiteSelectionV1 table{siteRules, &SelectImpl};
+    return &table.base.base.base;
+#else
+    return &siteRules.base.base;
+#endif
 }

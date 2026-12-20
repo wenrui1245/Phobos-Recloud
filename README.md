@@ -8,6 +8,8 @@
 
 [逐项移植清单](PORTING-CHECKLIST.md) · [服务和脚本编号核对表](PORTING-IDS.md) · [万花镜联动](TELESCOPE.md)
 
+[YRpp-x64 SDK 协作入口](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/YRPP-X64-ECS-PLAN.md#协作入口) · [本地 SDK](sdk) · [已接入的通用工具](#s4-通用-sdk)
+
 当前 x64 宿主使用存档版本 54、布局 `0x64000056`、策略块 29、联机与录像协议 `0x6405002b`、录像规则摘要 21。旧存档、旧协议和旧录像不可混用。下文早期批次的版本号仅记录当时的验证环境。
 
 ## 构建和运行
@@ -1079,3 +1081,19 @@ PowerPlant.DamageFactor=1.0 ; floating point or percent，默认 1
 ## 来源
 
 功能语义对照 Phobos-Mix 的 Mix-ECpack 分支 c88edc51 与本地扩展，接口取自 ra2-decomp 的 modern/x64 工作区。保留相应贡献者的版权。代码按 GPL-3.0-or-later 发布，详见 [LICENSE.md](LICENSE.md)。
+
+## S1 只读样例
+
+仅测试。`YRPP_S1_PROBE=ON` 让本 DLL 在 connect 时通过 [yr.techno.reader ABI 1](sdk/techno_ref_api.h) 绑定基础 `read` 和可选 `read_foot`，在 disconnect 时解除绑定。[本地 C++ 视图](sdk/yrpp_read.hpp) 只复制数据。`YRPP_S1_Read` 供引擎 `tools/test-yrpp-s1.ps1` 对照使用，默认构建不导出。缺少新尾部时仍可读基础属性，不能把无空间信息当作空格或静止。宿主负责校验场景及登记身份。没有增加移动命令、逐帧订阅或对另一插件的依赖。
+
+## S2 建筑让路对照
+
+`-DYRPP_S2_PLACEMENT=ON` 仅供隔离实验，默认关闭。在 `Phobos.ExtendedBuildingPlacing` ABI 1 的 [可选表尾](sdk/placing_candidates.h) 发布 `select`，用 [MotionView](sdk/yrpp_read.hpp) 读取宿主本次提供的运动状态，每批最多 32 项。宿主复核位掩码，负责出口和移动命令。旧宿主可继续使用原表前缀，缺少回调时仍由宿主筛选。没有增加 DLL 导出或万花镜依赖。
+
+配套宿主的 `tools/test-yrpp-s2.ps1 -PhobosSource ../Phobos-x64` 可复跑两种 Release 构建、独立测试和实际 DLL 让路对照。旧版的速度判断与 x64 的目的地判断有差异。保留 x64 规则，暂不推广这项接口。
+
+## S4 通用 SDK
+
+[超时空小队脚本 10104](src/team_chrono.cpp) 已用 [CoordStruct](sdk/yrpp_coord.hpp) 计算 XY 距离，保留偏移计算中的小数，最终才转为地格。`CellClass::Coord2Cell` 在转换时会截断，不能用于提前取整。该改动无新增 DLL 依赖或宿主调用。
+
+[帧计时器](sdk/yrpp_timer.hpp) 要求显式传入模拟帧。[目标筛选](sdk/yrpp_target.hpp) 使用调用者提供的已知事实。Phobos 走 `YRpp::EnumFunctions`，万花镜的阵营位定义有差异，禁止直接互转。这两项目前只在 SDK 测试中验证。

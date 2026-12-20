@@ -86,13 +86,14 @@ int wmain(int argc, wchar_t** argv)
         static_cast<const PhobosTeamOrdersV1*>(game.FindService(PH_TEAM_ORDERS_SERVICE,1,sizeof(PhobosTeamOrdersV1))),
         static_cast<const PhobosTeamLoadV1*>(game.FindService(PH_TEAM_LOAD_SERVICE,1,sizeof(PhobosTeamLoadV1))),
         static_cast<const PhobosMapActionsV1*>(game.FindService(PH_MAP_ACTIONS_SERVICE,1,sizeof(PhobosMapActionsV1))),Check);
-    CheckPlacing(static_cast<const PhobosPlacingV1*>(game.FindService(
-        PH_PLACING_SERVICE,1,sizeof(PhobosPlacingV1))),Check);
+    const auto* placing=static_cast<const PhobosPlacingV1*>(game.FindService(
+        PH_PLACING_SERVICE,1,sizeof(PhobosPlacingV1)));
+    CheckPlacing(placing,Check);
     CheckProviderRules(Check);
     CheckAutoPlace(static_cast<const PhobosPlacingAutoV1*>(game.FindService(
         PH_PLACING_SERVICE,1,sizeof(PhobosPlacingAutoV1))),Check);
-    Check(!game.FindService(PH_PLACING_SERVICE,2,sizeof(PhobosPlacingV1)) &&
-        !game.FindService(PH_PLACING_SERVICE,1,sizeof(PhobosSiteRulesV1)+1),"evacuation ABI fallback");
+    Check(placing && !game.FindService(PH_PLACING_SERVICE,2,sizeof(PhobosPlacingV1)) &&
+        !game.FindService(PH_PLACING_SERVICE,1,placing->struct_size+1),"evacuation ABI fallback");
     const auto* adjacency=static_cast<const PhobosAdjacencyV1*>(
         game.FindService(PH_ADJACENCY_SERVICE,1,sizeof(PhobosAdjacencyV1)));
     Check(adjacency && adjacency->flags && !adjacency->flags(0) &&

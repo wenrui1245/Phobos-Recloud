@@ -3,6 +3,13 @@
 // Native implementation of Phobos-Mix sidebar options (Phobos.INI.cpp,
 // Ext/Side/Body.cpp and Misc/Hooks.UI.cpp). No engine C++ objects cross the ABI.
 #include "extension.h"
+#ifdef YRPP_S1_PROBE
+#include "yrpp_read.hpp"
+namespace { YRpp::Reader s1_reader; }
+extern "C" __declspec(dllexport) int32_t __cdecl YRPP_S1_Read(const YR_TechnoRefV1* ref, int32_t expected, YR_FootSnapshotV1* out) {
+    return YRpp::InspectFoot(s1_reader, ref, expected, out);
+}
+#endif
 #include "phase3_rules_api.h"
 #include "power_enhancer.h"
 #include "directional_armor.h"
@@ -354,6 +361,7 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
                 registry->abi_version != YR_SERVICES_ABI_V1) return 1;
             if (!state || PhobosCinema::Publish(static_cast<Sidebar*>(state)->cinema, registry)) return 1;
             auto& hud = static_cast<Sidebar*>(state)->hud;
+            const auto* placing = PhobosPlacingAPI();
             auto publish = registry->publish;
             return publish(registry->context, YR_ATTACH_EFFECT_SERVICE, 1, PhobosAttachAPI(), sizeof(YR_AttachEffectV1))
                 || publish(registry->context,YR_INTERCEPTOR_SERVICE,1,PhobosInterceptorAPI(),sizeof(YR_InterceptorV1))
@@ -385,7 +393,7 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
                 || publish(registry->context,YR_POWER_ENHANCER_SERVICE,1,PhobosEnhancerAPI(),sizeof(YR_PowerEnhancerV1))
                 || publish(registry->context, PH_TECHNO_POLICY_SERVICE, 1, PhobosTechnoPolicyAPI(), sizeof(PhobosTypeRulesV1))
                 || publish(registry->context, YR_QUEUE_POLICY_SERVICE, 1, PhobosQueuePolicyAPI(), sizeof(YR_QueuePolicyV1))
-                || publish(registry->context, PH_PLACING_SERVICE, 1, PhobosPlacingAPI(), sizeof(PhobosSiteRulesV1))
+                || publish(registry->context, PH_PLACING_SERVICE, 1, placing, placing->struct_size)
                 || publish(registry->context, PH_ADJACENCY_SERVICE, 1, PhobosAdjacencyAPI(), sizeof(PhobosAdjacencyV1))
                 || publish(registry->context, YR_RANGE_FILTER_SERVICE, 1, PhobosProvidersAPI(), sizeof(YR_RangeFilterV1))
                 || publish(registry->context, YR_RANGE_EXTRAS_SERVICE, 1, PhobosRangeExtrasAPI(), sizeof(YR_RangeExtrasV1))
@@ -400,6 +408,9 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
             if (!registry || registry->struct_size < sizeof(*registry) || !registry->find ||
                 registry->abi_version != YR_SERVICES_ABI_V1) return 1;
             if (!state) return 1;
+#ifdef YRPP_S1_PROBE
+            s1_reader.Connect(registry);
+#endif
             PhobosCinema::Connect(static_cast<Sidebar*>(state)->cinema, registry);
             auto& peer = static_cast<Sidebar*>(state)->hud.base.base.companion;
             peer = static_cast<const KaleidoscopeHudV1*>(registry->find(
@@ -408,6 +419,9 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
             return 0;
         },
         [](void* state) {
+#ifdef YRPP_S1_PROBE
+            s1_reader.Disconnect();
+#endif
             if (!state) return;
             static_cast<Sidebar*>(state)->hud.base.base.companion = nullptr;
             static_cast<Sidebar*>(state)->cinema.peer = nullptr;

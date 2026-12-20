@@ -82,7 +82,7 @@ void CheckRuleViews(Registry& game,CheckFn check) {
     const auto* tP15=static_cast<const PhobosSiteRulesV1*>(game.FindService(PH_PLACING_SERVICE,1,sizeof(PhobosSiteRulesV1)));
     check(tP15 && game.FindService(PH_PLACING_SERVICE,1,sizeof(PhobosPlacingAutoV1))==tP15 &&
           !game.FindService(PH_PLACING_SERVICE,2,sizeof(PhobosPlacingAutoV1)) &&
-          !game.FindService(PH_PLACING_SERVICE,1,sizeof(PhobosSiteRulesV1)+1),"PhobosSiteRulesV1 prefix and bounds");
+          !game.FindService(PH_PLACING_SERVICE,1,tP15->base.base.struct_size+1),"PhobosSiteRulesV1 prefix and bounds");
     check(tP15->base.base.struct_size>=sizeof(*tP15),"PhobosSiteRulesV1 size");
     {
         auto read=tP15->placement_rules;

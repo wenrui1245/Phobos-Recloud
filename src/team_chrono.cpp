@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "team_chrono_api.h"
-#include <cmath>
+#include "yrpp_coord.hpp"
 
 namespace {
 int32_t __cdecl Plan(const PH_ChronoRequestV1* r, int32_t* x, int32_t* y)
@@ -15,12 +15,15 @@ int32_t __cdecl Plan(const PH_ChronoRequestV1* r, int32_t* x, int32_t* y)
     }
     const double dx = double(r->home_x) - r->enemy_x;
     const double dy = double(r->home_y) - r->enemy_y;
-    const double length = std::sqrt(dx*dx + dy*dy);
+    // Both endpoints are horizontal lepton coordinates. Widen before subtracting.
+    const YRpp::CoordStruct home{r->home_x, r->home_y, 0};
+    const double length = home.DistanceFrom({r->enemy_x, r->enemy_y, 0});
     const double cells = double(r->safe_distance) + r->extra_distance;
     if (length == 0.0 && cells != 0.0) return PH_CHRONO_SKIP;
     const double scale = length == 0.0 ? 0.0 : cells / length;
-    const double tx = r->enemy_x / 256.0 + dx * scale;
-    const double ty = r->enemy_y / 256.0 + dy * scale;
+    constexpr double units = YRpp::Unsorted::LeptonsPerCell;
+    const double tx = r->enemy_x / units + dx * scale;
+    const double ty = r->enemy_y / units + dy * scale;
     if (tx < 0 || ty < 0 || tx > INT16_MAX || ty > INT16_MAX) return PH_CHRONO_SKIP;
     *x = int32_t(tx);
     *y = int32_t(ty);

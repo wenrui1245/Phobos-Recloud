@@ -17,6 +17,13 @@ static void CheckFlowServices(const PhobosTeamFlowV1* flow, const PhobosTeamRepa
     check(chrono->plan(&request,&x,&y)==PH_CHRONO_WAIT,"10104 charge threshold");
     request.ready = 1;
     check(chrono->plan(&request,&x,&y)==PH_CHRONO_LAUNCH && x==6 && !y,"10104 target offset");
+    request = {1,0,100,.8f,5,0,1024,1280,256,256};
+    check(chrono->plan(&request,&x,&y)==PH_CHRONO_LAUNCH && x==4 && y==5,"10104 planar diagonal");
+    request.home_x = request.enemy_x;
+    request.home_y = request.enemy_y;
+    check(chrono->plan(&request,&x,&y)==PH_CHRONO_SKIP && x==4 && y==5,"10104 no direction preserves output");
+    request.safe_distance = 0;
+    check(chrono->plan(&request,&x,&y)==PH_CHRONO_LAUNCH && x==1 && y==1,"10104 zero distance at target");
     PH_RepairSiteV1 site{1,0,0,0,0,1,0,0};
     check(repair->should_repair(&site,1) && !repair->should_repair(&site,0),"10105 ally check");
     site.bridge_hut = 1;

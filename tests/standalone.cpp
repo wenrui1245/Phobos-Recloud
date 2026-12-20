@@ -67,6 +67,7 @@ const wchar_t* __cdecl Localize(void*, const char* key) { return !strcmp(key, "T
 #include "mission.inc"
 #include "build_limits.inc"
 #include "placing_check.inc"
+#include "placing_candidates.h"
 #include "provider_rules_check.inc"
 #include "banner.inc"
 #include "drop_crate.inc"
@@ -310,6 +311,34 @@ int wmain(int argc, wchar_t** argv)
     CheckStrike(tables.strike,Verify);
     CheckHouseActions(tables.house,Verify);
     CheckMission(tables.mission,Verify);
+#ifdef YRPP_S2_PLACEMENT
+    Verify(tables.placing && tables.placing->struct_size == sizeof(PhobosSiteSelectionV1), "selection published size");
+    const auto select = reinterpret_cast<const PhobosSiteSelectionV1*>(tables.placing)->select;
+    PH_SiteOccupantV1 rows[32]{};
+    uint32_t mask = 123;
+    Verify(select && !select(0, rows, &mask) && mask == 123, "selection zero unchanged");
+    Verify(!select(33, rows, &mask) && !select(1, nullptr, &mask) && !select(1, rows, nullptr), "selection bounds");
+    for (uint32_t i = 0; i < 32; ++i) rows[i] = {YR_TECHNO_UNIT, 0, 0};
+    Verify(select(32, rows, &mask) && mask == 0xffffffffu, "selection bit31 and duplicates");
+    rows[0].motion = YR_FOOT_HAS_DESTINATION | YR_FOOT_MOVING;
+    rows[1].kind = YR_TECHNO_AIRCRAFT;
+    rows[2].kind = YR_TECHNO_BUILDING;
+    rows[3].excluded = 1;
+    rows[4].motion = YR_FOOT_MOVING;
+    rows[5].motion = YR_FOOT_HAS_DESTINATION;
+    Verify(select(6, rows, &mask) && mask == 48u, "selection motion and exclusion");
+    for (int mode = 0; mode < 4; ++mode) {
+        rows[31] = {YR_TECHNO_UNIT, 0, 0};
+        if (mode == 0) rows[31].kind = -1;
+        if (mode == 1) rows[31].kind = 4;
+        if (mode == 2) rows[31].motion = 0x80000000u;
+        if (mode == 3) rows[31].excluded = 2;
+        mask = 123;
+        Verify(!select(32, rows, &mask) && mask == 123, "selection malformed leaves mask");
+    }
+#else
+    Verify(tables.placing && tables.placing->struct_size == sizeof(PhobosSiteRulesV1), "legacy published size");
+#endif
     CheckPlacing(tables.placing,Verify);
     CheckAutoPlace(reinterpret_cast<const PhobosPlacingAutoV1*>(tables.placing),Verify);
     CheckProviderRules(Verify);
