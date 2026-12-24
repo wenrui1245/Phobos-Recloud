@@ -227,7 +227,8 @@ int wmain(int argc, wchar_t** argv)
                 t.factory = static_cast<const YR_FactoryBarsV1*>(table);
             if (!strcmp(name,"Phobos.SWSidebar") && bytes == sizeof(*t.sw))
                 t.sw = static_cast<const PhobosSWBarV1*>(table);
-            if (!strcmp(name,"Phobos.Tooltips") && bytes == sizeof(*t.tips))
+            if (!strcmp(name,"Phobos.Tooltips") && bytes >= sizeof(PhobosCargoTipsV1) &&
+                static_cast<const PhobosTooltipV1*>(table)->struct_size<=bytes)
                 t.tips = static_cast<const PhobosTooltipV1*>(table);
             if (!strcmp(name,"Phobos.CameoOrder") && bytes == sizeof(*t.order))
                 t.order = static_cast<const PhobosCameoOrderV1*>(table);

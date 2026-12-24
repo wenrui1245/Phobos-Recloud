@@ -27,7 +27,21 @@ struct Read {
     const char* id;
     mutable bool invalid=false;
     std::string text(const char* key,int layer=-1) const {
-        if (layer<0) layer=has(cfg.context,YR_INI_MAP,id,key)?YR_INI_MAP:YR_INI_RULES;
+        // Prefer the short spelling within a layer. A map's explicit legacy
+        // override still beats rules, including an empty clearing value.
+        std::string shortKey;
+        if (layer<0) {
+            const auto* prefix=std::strstr(key,"AttachEffect.");
+            if (prefix && (prefix==key || prefix[-1]=='.')) {
+                shortKey.assign(key,size_t(prefix-key));
+                shortKey+="AE.";
+                shortKey+=prefix+sizeof("AttachEffect.")-1;
+                if (has(cfg.context,YR_INI_MAP,id,shortKey.c_str()) ||
+                    (!has(cfg.context,YR_INI_MAP,id,key) && has(cfg.context,YR_INI_RULES,id,shortKey.c_str())))
+                    key=shortKey.c_str();
+            }
+            layer=has(cfg.context,YR_INI_MAP,id,key)?YR_INI_MAP:YR_INI_RULES;
+        }
         char buf[4096]{};
         const auto n=cfg.read(cfg.context,uint32_t(layer),id,key,buf,sizeof(buf));
         if (n<0 || size_t(n)>=sizeof(buf)-1 || buf[n] || std::memchr(buf,0,n)) {
@@ -119,7 +133,9 @@ struct GroupedRule {
     unsigned endMask{},nextMask{};
     bool endOnce{},nextOnce{};
     int duration{};
-    YR_AttachTransferRuleV1 output{};
+    YR_AttachUnifiedRuleV1 output{};
+    std::vector<std::string> animations;
+    std::vector<const char*> art;
     std::vector<std::string> allow,deny;
     std::vector<const char*> accepted,rejected;
     std::vector<const char*> names;
@@ -159,7 +175,7 @@ uint32_t __cdecl enabled() noexcept { return uint32_t(definitions.size()); }
 const YR_AttachRuleV1* __cdecl rule(const char* id) noexcept {
     if (!id || definitions.empty()) return nullptr;
     const auto it=definitions.find(id);
-    return it==definitions.end() ? nullptr : &it->second.output.prefix.base;
+    return it==definitions.end() ? nullptr : &it->second.output.prefix.prefix.prefix.base;
 }
 const YR_AttachBindingV1* __cdecl binding(const char* id,uint32_t kind) noexcept {
     if (!id || kind>YR_AE_WEAPON || rows[kind].empty()) return nullptr;
@@ -167,7 +183,7 @@ const YR_AttachBindingV1* __cdecl binding(const char* id,uint32_t kind) noexcept
     const auto it=table.find(id);
     return it==table.end() || !it->second.output.struct_size ? nullptr : &it->second.output;
 }
-void register_type(const Read& ini) {
+void register_type(const Read& ini,bool unified) {
     if (!*ini.id || std::strlen(ini.id)>=64) return;
     auto [it,inserted]=definitions.try_emplace(ini.id);
     if (!inserted) return;
@@ -207,19 +223,33 @@ void register_type(const Read& ini) {
     int32_t duration{};
     if (PhobosRules::Text::ParseInt(ini.text("NextAttachEffect.DurationOverride"),duration))
         data.duration=(std::max)(-1,duration);
-    auto& r=data.output.prefix.base;
-    r.struct_size=sizeof(data.output);
+    // Mix AttachEffectTypeClass reads these on the effect itself. A unit's
+    // AutoDeath triggers must never gate a counter or a protocol reward.
+    const auto mode=ini.text("AutoDeath.Behavior");
+    data.output.prefix.behavior=!_stricmp(mode.c_str(),"vanish") ? YR_AE_DEATH_VANISH :
+        !_stricmp(mode.c_str(),"kill") ? YR_AE_DEATH_KILL : !_stricmp(mode.c_str(),"sell") ? YR_AE_DEATH_SELL : 0;
+    if (data.output.prefix.behavior==YR_AE_DEATH_VANISH) {
+        data.animations=ini.list("AutoDeath.VanishAnimation");
+        data.art.reserve(data.animations.size());
+        for (const auto& id:data.animations) data.art.push_back(id.c_str());
+        data.output.prefix.animation_count=uint32_t(data.art.size());
+        data.output.prefix.animations=data.art.data();
+    }
+    auto& r=data.output.prefix.prefix.prefix.base;
+    r.struct_size=unified ? sizeof(data.output) : sizeof(data.output.prefix);
+    data.output.unified=unified;
+    if (unified) data.output.initial=(std::max)(0,ini.integer("Delay.Init"));
     r.name=it->first.c_str();
-    data.output.transfer=ini.boolean("AllowTransfer",-1);
+    data.output.prefix.prefix.transfer=ini.boolean("AllowTransfer",-1);
     data.allow=ini.list("AffectTypes");
     data.deny=ini.list("IgnoreTypes");
     for (const auto& id:data.allow) data.accepted.push_back(id.c_str());
     for (const auto& id:data.deny) data.rejected.push_back(id.c_str());
-    data.output.allow_count=uint32_t(data.accepted.size());
-    data.output.deny_count=uint32_t(data.rejected.size());
-    data.output.allow=data.accepted.data();
-    data.output.deny=data.rejected.data();
-    r.duration=ini.integer("Duration");
+    data.output.prefix.prefix.allow_count=uint32_t(data.accepted.size());
+    data.output.prefix.prefix.deny_count=uint32_t(data.rejected.size());
+    data.output.prefix.prefix.allow=data.accepted.data();
+    data.output.prefix.prefix.deny=data.rejected.data();
+    r.duration=ini.integer("Duration",unified ? -1 : 0);
     r.cumulative=ini.flag("Cumulative");
     r.limit=r.cumulative ? ini.integer("Cumulative.MaxCount",-1) : 1;
     r.powered=ini.flag("Powered");
@@ -243,6 +273,8 @@ void register_type(const Read& ini) {
         {"invokerdie",YR_AE_INVOKER_DIE},{"selling",YR_AE_SELL},{"ammo",YR_AE_AMMO},{"health",YR_AE_HEALTH}};
     for (const auto& word:ini.list("DiscardOn"))
         if (const auto found=reasons.find(word);found!=reasons.end()) r.discard|=found->second;
+    if (unified && r.cumulative && r.limit<0) r.limit=-1;
+    if (unified && ini.integer("DiscardOn.ReceivedDamage.Count")>0) r.discard|=YR_AE_DAMAGE;
     const auto memberships=ini.list("Groups");
     // Only publish references after every definition read succeeded.
     // A later erase would leave dangling names in the group index.
@@ -257,8 +289,8 @@ void register_type(const Read& ini) {
         pos->second.push_back({r.name,0,0,-1,-1});
         data.names.push_back(pos->first.c_str());
     }
-    data.output.prefix.groups=data.names.data();
-    data.output.prefix.group_count=uint32_t(data.names.size());
+    data.output.prefix.prefix.prefix.groups=data.names.data();
+    data.output.prefix.prefix.prefix.group_count=uint32_t(data.names.size());
 }
 struct Keys {
     bool failed=false;
@@ -273,16 +305,18 @@ void __cdecl begin(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,YR_ListEntri
     reset();
     if (!cfg || !cfg->read || !has || !keys) return;
     try {
-        const Read catalog{*cfg,has,"AttachEffectTypes"};
+        // Shared registration explicitly opts this ID into one lifecycle.
+        // Process it first so an old redundant registration cannot mask it.
         // One registry walk per layer. Copy keys first, because read() may
         // reposition the host's section cursor. Never retain the INI view.
-        for (auto layer:{YR_INI_RULES,YR_INI_MAP}) {
+        for (const auto* section:{"AETypes","AttachEffectTypes"}) for (auto layer:{YR_INI_RULES,YR_INI_MAP}) {
+            const Read catalog{*cfg,has,section};
             Keys list;
             keys(cfg->context,layer,catalog.id,Keys::add,&list);
             if (list.failed) { reset(); return; }
             for (const auto& key:list.names) {
                 auto id=catalog.text(key.c_str(),layer);
-                register_type({*cfg,has,id.c_str()});
+                register_type({*cfg,has,id.c_str()},!_stricmp(section,"AETypes"));
             }
         }
         // Visit only declared emitters, once after all layers, so required
@@ -387,7 +421,8 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
                         return values.empty() ? def : Read::parse(values[(std::min)(n,values.size()-1)],def);
                     };
                     row.add.push_back({r->name,at(durations,0),(std::max)(0,at(initial,0)),
-                        kind==YR_AE_UNIT ? at(delays,0) : -1,kind==YR_AE_UNIT ? at(recreate,-1) : -1});
+                        kind==YR_AE_UNIT ? at(delays,r->struct_size>=sizeof(YR_AttachUnifiedRuleV1) ? -1 : 0) : -1,
+                        kind==YR_AE_UNIT ? at(recreate,-1) : -1});
                 }
                 if (kind==YR_AE_WARHEAD) {
                     row.sourceLimit=ini.integer("AttachEffect.CumulativeSourceMaxCount",-1);
@@ -520,7 +555,7 @@ int PhobosAttach::Change(const YR_BEventV1& event,YR_BReplyV1& out,const YR_BOpe
     const auto it=definitions.find(c.layer->name);
     if (it==definitions.end()) return YR_B_PASS;
     const auto& d=it->second;
-    const bool cumulative=d.output.prefix.base.cumulative!=0;
+    const bool cumulative=d.output.prefix.prefix.prefix.base.cumulative!=0;
     const OneShot* fx=nullptr;
     const char* next=nullptr;
     if (event.kind==YR_B_ACTIVATE_LAYER) {

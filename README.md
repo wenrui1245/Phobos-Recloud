@@ -120,6 +120,28 @@ Deploy.SkipPassengerUnload=true
 
 ### N001 附加效果
 
+在未录像离线对局中，`[AETypes]` 里的 ID 只注册一次。下例的 Fast 仅使用 Phobos 倍率，FrostArmor 还使用万花镜的冻结模块。两者可以写在一个列表中。每个 FrostArmor 层只计一次，刷新、按来源移除和到期都作用于整层。单独加载 Phobos 时仍有两个倍率。
+
+```ini
+[AETypes]
+1001=Fast
+1002=FrostArmor
+
+[Fast]
+Duration=90
+SpeedMultiplier=150%
+
+[FrostArmor]
+Duration=60
+Freeze.Enable=yes
+ArmorMultiplier=150%
+
+[AP]
+AE.AttachTypes=Fast,FrostArmor
+```
+
+支持用 `AE.` 缩写已实现的 `AttachEffect.` 绑定，包括 `Passenger.AE.AttachTypes`、`AE.RemoveTypes`、`AE.RequiredTypes` 和 `AE.DisallowedTypes`。同层短键优先，地图显式值优先于规则，清空地图键值可以取消对应列表。`[AETypes]` 的自带效果默认不自动重挂，需要循环时设置 `AE.Delays`。`Delay.Init` 在持续期开始前等待，绑定中正的 `AE.InitialDelays` 可覆盖它。两张旧表同名不会自动合并，迁移时只把希望共享的 ID 加入 `[AETypes]`。
+
 未录像离线对局通过 `phobos.attach_effect` 读取 `[AttachEffectTypes]`。宿主保存每个对象实际持有的效果、来源和计时器。Phobos 可单独使用，万花镜的 `LowHP.*` 可经同一个宿主接口挂接、摘除效果。缺少兼容服务时关闭这条联动。
 
 目前已接单位自带、乘客赋予、弹头增删、武器要求和排斥列表，支持按组展开、持续时间、延迟、叠加上限和刷新、供电、部分丢弃条件、隐形、禁用武器及速度、火力、装甲、射速和经验倍率。动画、着色、到期武器、反伤、暴击、射程及完整条件筛选仍待移植。

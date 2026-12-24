@@ -525,6 +525,17 @@ void CheckPhase3Rules(Game& game, CheckFn check) {
         check(fn(&s,&out,sizeof(out)) && out.single_color==1,"single color from weapon only");
         f.section="AudioVisual";
         check(!fn(&s,&out,sizeof(out)) && out.single_color==1,"no global single color override");
+        Phase3Test::KillIni follow{{
+            {YR_INI_RULES,"AudioVisual","LaserPositionUpdate.StopOnFirerConvert","yes",nullptr},
+            {YR_INI_RULES,"Type","LaserPositionUpdate","All",nullptr},
+            {YR_INI_RULES,"Type","LaserPositionUpdate.StopOnFirerConvert","",nullptr},
+            {YR_INI_RULES,"Type","IsSingleColor","yes",nullptr}}};
+        const YR_SidebarConfigV2 followCfg{nullptr,&follow,Phase3Test::KillIni::ReadKey,nullptr};
+        YR_RuleSourceV1 laser{sizeof(laser),&followCfg,Phase3Test::KillIni::HasKey,"Type",nullptr};
+        check(fn(&laser,&out,sizeof(out)) && out.present==(YR_BEAM_LASER_UPDATE|YR_BEAM_STOP_CONVERT|YR_BEAM_SINGLE_COLOR) &&
+              out.single_color && out.stop_convert==1,"laser follow uses the global conversion setting");
+        follow.fields[2].map="no";
+        check(fn(&laser,&out,sizeof(out)) && !out.stop_convert,"map override disables conversion stop");
         Phase3Test::KillIni beam{{
             {YR_INI_RULES,"AudioVisual","LaserZAdjust","-56",nullptr},
             {YR_INI_RULES,"AudioVisual","EBoltZAdjust","20",nullptr},

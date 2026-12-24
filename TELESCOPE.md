@@ -2,6 +2,26 @@
 
 联动属于移植范围。以原 Phobos-Mix 和同级 Telescope（万花镜平台，main，889d05a）双方源码为基准。两个旧仓库继续负责 x86，保留原导出和回退。新 Phobos 独立仓库为 Phobos-x64。万花镜原生模块位于同级 Telescope-x64。多 DLL 注册、发现、断开与回退已接入，以下按能力分别跟踪。
 
+**共用 AE 与联动验收**
+
+两端按 [统一 AE](README.md) 的配置显式共享层。同一层在万花镜的行为视图不再增加挑战种数。实机混用旧表与共享效果时，两种加载顺序的峰值均为 4。侧栏生产坦克与固定翼飞机各一，均在实际交付后增加相应记录。吊运悬停显示一辆载车，隐藏运输工具的载荷不出现在提示中。双端和录像只使用已开放的同步路径，统一 AE 仍限未录像离线局。
+
+**成就记录和动画生成**
+
+宿主向万花镜提供已解析的类型说明、固定翼资格和实际生效效果数。万花镜在 yr.achievement.record ABI 1 可选尾部消费这些信息。未录像离线的 CreateUnit 可以使用已知施放者阵营和默认随机朝向。仅成功落地的单位通知成就系统，没有万花镜时仍由宿主执行原生成流程。没有新增对方 DLL 导入依赖。
+
+**吊运提示与开火顺序**
+
+`Phobos.Tooltips` v1 保留旧前缀，新增可选的 `PhobosCargoTipsV1`。宿主同时核对注册长度、表长和函数指针。玩家配置 `[Phobos] ToolTip.Cargo=yes` 默认开启。运输工具和乘员类型分别读取 `HideCargoToolTip.Transport`、`HideCargoToolTip.Passenger`，地图优先。缺服务、旧表或卸载时只保留原名称。客舱和外吊由宿主按当前实际载员合计，显示不改变模拟。
+
+万花镜车体准备完成后才启动 `DelayedFire.Duration`。Phobos 的 `MultiWeapon` 选槽也能驱动万花镜的 `ExtraFire.WeaponN`。单设 `WeaponCount` 不会改变普通主副武器所用的配置名。
+
+**万花镜阈值效果、经验和追踪激光**
+
+`phobos.attach_effect` v1 的规则描述追加可选 `YR_AttachDeathRuleV1`。在注册的附加效果节中读取 `AutoDeath.Behavior` 的 Kill、Vanish、Sell，缺省或未知值不触发。Vanish 支持 `AutoDeath.VanishAnimation` 动画名列表。名称数组由服务管理，宿主同步读取。按稀疏触发目标复核，不增加每帧全对象遍历。旧宿主可继续按原前缀读取普通效果。实机触发了 Vanish 和 Kill，建筑 Sell 未在本批实测。
+
+万花镜发布的 `yr.experience.display` 沿用宿主选中栏的只读查询。未设置晋升门槛时保留默认换算。激光 `LaserPositionUpdate.StopOnFirerConvert` 优先用武器设置，再用 AudioVisual。仅配置 Phobos 时，跟随不延长原生激光寿命。与万花镜持续跟随同开时只登记一条光束。仅覆盖未录像离线局。
+
 **13.6 协议隐藏交付的撤销**
 
 [yr.super.rules v1](sdk/phase3_rules_api.h) 末尾追加可选的 `limbo_kill`。超武节的 `LimboKill.IDs` 按位置匹配 `LimboKill.Counts`。重复组只用第一次，零跳过，负值和缺省表示不限。每个列表最多 512 项，单键原始文本须短于 1023 字节。地图显式空 IDs 关闭该规则。默认影响本方，`LimboKill.AffectsHouse` 优先于旧名 `LimboKill.Affected`。Neutral 可以单列，非盟友中立方也可被 Enemies 命中。宿主在成功发射时按每方每组交付顺序扣除。缺少可选前缀时仍可使用原投送回调。只开放离线，不要求另一个 DLL。此项仅覆盖协议隐藏交付的撤销，N059 其余投送选项另计。

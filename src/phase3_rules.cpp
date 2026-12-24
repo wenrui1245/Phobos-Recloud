@@ -532,7 +532,9 @@ int32_t __cdecl BeamRules(const YR_RuleSourceV1* source, YR_BeamRulesDataV1* out
         value.present |= YR_BEAM_SINGLE_COLOR;
     if (ParseName(ini.rules("LaserPositionUpdate"), value.laser_update))
         value.present |= YR_BEAM_LASER_UPDATE;
-    if (ParseBool(ini.rules("LaserPositionUpdate.StopOnFirerConvert"), value.stop_convert))
+    constexpr auto stopKey="LaserPositionUpdate.StopOnFirerConvert";
+    if (ParseBool(ini.rules(stopKey),value.stop_convert) ||
+        ((value.present&YR_BEAM_LASER_UPDATE) && ParseBool(ini.visual(stopKey),value.stop_convert)))
         value.present |= YR_BEAM_STOP_CONVERT;
     if (!ini.good() || !value.present) return 0;
     *out = value;

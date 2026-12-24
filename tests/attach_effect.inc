@@ -140,5 +140,32 @@ static void VerifyAttach(const YR_AttachEffectV1* a,const YR_InterceptorV1* inte
         "passenger rebind recovers");
     a->reset();
     Verify(!a->enabled() && !a->rule("RUN") && !a->binding("WH",YR_AE_WARHEAD),"attach reset clears borrowed views");
+    auto shared=cfg;
+    shared.read=[](void*,uint32_t src,const char* section,const char* key,char* out,uint32_t cap)->int32_t {
+        auto* v="";
+        if (!_stricmp(section,"AETypes")) v="Cold";
+        if (!_stricmp(section,"AttachEffectTypes")) v="Legacy";
+        if (!_stricmp(section,"Cold") && !_stricmp(key,"Delay.Init")) v="4";
+        if (!_stricmp(section,"Cold") && !_stricmp(key,"SpeedMultiplier")) v="150%";
+        if (!_stricmp(section,"Unit") && !_stricmp(key,"AE.AttachTypes")) v="Cold,Legacy";
+        if (!_stricmp(section,"Unit") && !_stricmp(key,"AttachEffect.AttachTypes")) v="Cold";
+        return std::snprintf(out,cap,"%s",v);
+    };
+    auto present=+[](void*,uint32_t src,const char*,const char* key)->int32_t {
+        return src==YR_INI_RULES && !_stricmp(key,"AE.AttachTypes");
+    };
+    a->begin(&shared,present,[](void*,uint32_t src,const char* section,YR_EntryVisitV1 visit,void* ctx){
+        if (src==YR_INI_RULES && (!_stricmp(section,"AETypes") || !_stricmp(section,"AttachEffectTypes"))) visit(ctx,"1");
+    });
+    const auto* cold=a->rule("cold");
+    Verify(cold && cold->struct_size==sizeof(YR_AttachUnifiedRuleV1) && cold->duration==-1 &&
+        cold->speed==1.5 && reinterpret_cast<const YR_AttachUnifiedRuleV1*>(cold)->initial==4 &&
+        a->rule("Legacy")->struct_size==sizeof(YR_AttachDeathRuleV1) && !a->rule("Legacy")->duration,
+        "explicit shared marker and legacy defaults");
+    a->bind(&shared,present,"Unit",YR_AE_UNIT);
+    auto* mixed=a->binding("Unit",YR_AE_UNIT);
+    Verify(mixed && mixed->add.count==2 && mixed->add.items[0].delay==-1 &&
+        mixed->add.items[1].delay==0,"one mixed binding, legacy loop unchanged");
+    a->reset();
 }
 }

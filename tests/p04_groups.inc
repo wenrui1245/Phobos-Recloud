@@ -15,6 +15,8 @@
             if (!strcmp(key,"Cumulative.MaxCount")) v="3";
         } else if (!strcmp(section,"Fade")) {
             if (!strcmp(key,"Groups")) v="Rear";
+            if (!strcmp(key,"AutoDeath.Behavior")) v="VaNiSh";
+            if (!strcmp(key,"AutoDeath.VanishAnimation")) v="SMOKE,none,FLASH";
             if (!strcmp(key,"AllowTransfer")) v="invalid";
         } else if (!strcmp(section,"Launcher") || !strcmp(section,"Lab")) {
             if (!strcmp(section,"Lab")) {
@@ -57,6 +59,12 @@
     const auto* fade=reinterpret_cast<const YR_AttachTransferRuleV1*>(attach->rule("Fade"));
     Verify(aura && fade && aura->prefix.group_count==2 && aura->transfer==1 && fade->transfer==-1 &&
         context.transferReads==1,"N001/I004 group set and transfer tri-state read once");
+    Verify(fade->prefix.base.struct_size>=sizeof(YR_AttachDeathRuleV1) &&
+        aura->prefix.base.struct_size>=sizeof(YR_AttachDeathRuleV1),"optional automatic death policy");
+    const auto* disappearing=reinterpret_cast<const YR_AttachDeathRuleV1*>(fade);
+    Verify(disappearing->behavior==YR_AE_DEATH_VANISH && disappearing->animation_count==2 &&
+        !strcmp(disappearing->animations[0],"SMOKE") && !strcmp(disappearing->animations[1],"FLASH") &&
+        !reinterpret_cast<const YR_AttachDeathRuleV1*>(aura)->behavior,"effect-only disappearance and ordinary effect");
     const auto* weaponBatch=query(1);
     Verify(weaponBatch && weaponBatch->add_count==1 && !weaponBatch->add[0].duration,
         "X061 integer overflow keeps the default duration");

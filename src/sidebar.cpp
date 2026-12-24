@@ -524,7 +524,7 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
                 || publish(registry->context, "Phobos.SelectedDisplay", 1, PhobosSelectedAPI(), PhobosSelectedAPISize())
                 || publish(registry->context, YR_FACTORY_BARS_SERVICE, 1, PhobosFactoryBarsAPI(), sizeof(YR_ProgressBarsV1))
                 || publish(registry->context, "Phobos.SWSidebar", 1, PhobosSWBarAPI(), PhobosSWBarAPISize())
-                || publish(registry->context, "Phobos.Tooltips", 1, PhobosTooltipAPI(), sizeof(PhobosTooltipV1))
+                || publish(registry->context, "Phobos.Tooltips", 1, PhobosTooltipAPI(), PhobosTooltipAPI()->struct_size)
                 || publish(registry->context, "Phobos.CameoOrder", 1, PhobosCameoOrderAPI(), PhobosCameoOrderAPISize())
                 || publish(registry->context, PH_MAP_VARIABLES_SERVICE, 1, PhobosMapVariablesAPI(), sizeof(PhobosMapVariablesV1))
                 || publish(registry->context, PH_TEAM_LOAD_SERVICE, 1, PhobosTeamLoadAPI(), sizeof(PhobosTeamLoadV1))

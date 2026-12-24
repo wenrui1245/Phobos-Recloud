@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 static void CheckTooltips(const PhobosTooltipV1& tips)
 {
-    Verify(tips.struct_size == sizeof(tips) && tips.configure && tips.format && tips.keys, "tooltip ABI");
+    Verify(tips.struct_size >= sizeof(PhobosCargoTipsV1) && tips.configure && tips.format && tips.keys, "tooltip ABI");
     static_assert(PHOBOS_TOOLTIP_V1_BASE_SIZE == 32 && sizeof(PhobosTipOptions) == 416);
     Verify(tips.blur_size && tips.blur_rgb565, "tooltip optional blur API");
     struct Prefs {
@@ -33,6 +33,25 @@ static void CheckTooltips(const PhobosTooltipV1& tips)
             if (source == YR_INI_MAP && !strcmp(key,"UIDescription")) s = "<none>";
             return std::snprintf(out,n,"%s",s);
         }, Localize};
+    const auto& full=reinterpret_cast<const PhobosCargoTipsV1&>(tips);
+    Verify(full.cargo && !full.cargo(nullptr,nullptr),"invalid cargo tooltip reader");
+    const YR_SidebarConfigV2 cargoCfg{"GDI",&prefs,
+        [](void* state,uint32_t source,const char* section,const char* key,char* out,uint32_t n) -> int32_t {
+            const char* v="";
+            if (source==YR_INI_PLAYER && !strcmp(section,"Phobos") && !strcmp(key,"ToolTip.Cargo"))
+                v=static_cast<Prefs*>(state)->enable ? "" : "no";
+            if (source==YR_INI_RULES && !strcmp(section,"LIFT")) v="yes";
+            if (source==YR_INI_MAP && !strcmp(section,"LIFT") && !strcmp(key,"HideCargoToolTip.Transport")) v="no";
+            if (source==YR_INI_MAP && !strcmp(section,"TANK") && !strcmp(key,"HideCargoToolTip.Transport")) v="true";
+            return std::snprintf(out,n,"%s",v);
+        },Localize};
+    Verify(full.cargo(&cargoCfg,nullptr)==PH_TIP_CARGO_ON &&
+        full.cargo(&cargoCfg,"LIFT")==PH_TIP_HIDE_PASSENGER &&
+        full.cargo(&cargoCfg,"TANK")==PH_TIP_HIDE_TRANSPORT && !full.cargo(&cargoCfg,"GI"),
+        "carryall tooltip defaults and independent map overrides");
+    prefs.enable=false;
+    Verify(!full.cargo(&cargoCfg,nullptr),"player disabled cargo tooltip");
+    prefs.enable=true;
     prefs.global = "2";
     Verify(!tips.blur_size(&cfg), "tooltip blur defaults off");
     prefs.blur = "True";

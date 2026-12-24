@@ -143,6 +143,22 @@ void __cdecl Configure(const YR_SidebarConfigV2* cfg, PhobosTipOptions* out)
     read.label("PowerLabel",out->power,L"\u26a1");
     read.label("TimeLabel",out->time,L"\u231a");
 }
+uint32_t __cdecl Cargo(const YR_SidebarConfigV2* cfg,const char* type) noexcept {
+    if (!cfg || !cfg->read) return 0;
+    Reader read{*cfg};
+    if (!type) return read.flag("ToolTip.Cargo",true,true) ? PH_TIP_CARGO_ON : 0;
+    if (!*type) return 0;
+    const auto hidden=[&](const char* key) {
+        for (const auto layer:{YR_INI_MAP,YR_INI_RULES}) {
+            const char* v=read.get(layer,type,key);
+            if (!_stricmp(v,"yes") || !_stricmp(v,"true") || !strcmp(v,"1")) return true;
+            if (!_stricmp(v,"no") || !_stricmp(v,"false") || !strcmp(v,"0")) return false;
+        }
+        return false;
+    };
+    return (hidden("HideCargoToolTip.Transport") ? PH_TIP_HIDE_TRANSPORT : 0) |
+           (hidden("HideCargoToolTip.Passenger") ? PH_TIP_HIDE_PASSENGER : 0);
+}
 void __cdecl Keys(const YR_SidebarConfigV2* cfg, uint32_t source, const char* section, PhobosTipKeys* out)
 {
     if (!out) return;
@@ -194,6 +210,6 @@ void __cdecl Format(const PhobosTipOptions* o, const PhobosTipValues* v, wchar_t
 }
 extern "C" const PhobosTooltipV1* PhobosTooltipAPI()
 {
-    static const PhobosTooltipV1 api{sizeof(api),Configure,Keys,Format,BlurSize,BlurRGB565};
-    return &api;
+    static const PhobosCargoTipsV1 api{{sizeof(api),Configure,Keys,Format,BlurSize,BlurRGB565},Cargo};
+    return &api.base;
 }
