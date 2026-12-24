@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+namespace Mounts {
+using Layout=State::Mounts::Layout;
+bool Offset(int n) noexcept {return n>=-32767 && n<=32767;}
+bool Geometry(const State& s,int index,const PhobosVisual::Art& art,Layout& r) {
+    const auto& c=art.r;
+    const auto integer=[&](const char* name,int& n) {
+        return YRpp::Ini::Read<64>(c.ini,c.section,name,YR_INI_ART,YR_INI_ART,
+            [&](auto v){return YRpp::Ini::Integer(v,n);})!=Result::Invalid;
+    };
+    int towers=0,barrels=0,main=0,over=-1;
+    if (!integer("ExtraTurretCount",towers) || !integer("ExtraBarrelCount",barrels) ||
+        !integer("BarrelOffset",main) || !Offset(main) || unsigned(towers)>254 ||
+        unsigned(barrels)>254 || (towers+1)*(barrels+2)>256) return false;
+    YRpp::Ini::Read<48>(c.ini,c.section,"BarrelOverTurret",YR_INI_ART,YR_INI_ART,
+        [&](auto v){return Text::ParseBool(v,over);});
+    if (!towers && !barrels && !main && over<0) return false;
+    if (!art.flag("Voxel",false)) return false;
+    YR_BPointV1 pivot{};
+    if (towers) {
+        const auto it=s.models.rows.find(uint64_t(index)*4+YR_TECHNO_UNIT);
+        if (s.pivot && it!=s.models.rows.end() && it->second.offsetSet) pivot=it->second.offset;
+        else if (!integer("TurretOffset",pivot.x) || !Offset(pivot.x)) return false;
+    }
+    // Rig::Draw and Rig::Muzzle already apply the main pivot. Translate
+    // absolute additional turret positions to deltas exactly once at bind.
+    r.offsets.resize(towers+1);
+    r.lateral.resize(barrels+1);
+    r.lateral[0]=main;
+    char key[48]{};
+    // Only the declared art keys, once per bind. Every entry can differ.
+    for (int i=0;i<towers;++i) {
+        std::snprintf(key,sizeof(key),"ExtraTurretOffset%d",i);
+        std::array<int32_t,3> xyz{};
+        const auto status=YRpp::Ini::Read<128>(c.ini,c.section,key,YR_INI_ART,YR_INI_ART,
+            [&](auto v){return YRpp::Ini::Integers(v,xyz);});
+        if (status==Result::Invalid || !Offset(xyz[0]) || !Offset(xyz[1]) || !Offset(xyz[2])) return false;
+        YR_BPointV1 p{xyz[0]-pivot.x,xyz[1]-pivot.y,xyz[2]-pivot.z};
+        if (!Offset(p.x) || !Offset(p.y) || !Offset(p.z)) return false;
+        r.offsets[i+1]=p;
+    }
+    for (int i=0;i<barrels;++i) {
+        std::snprintf(key,sizeof(key),"ExtraBarrelOffset%d",i);
+        if (!integer(key,r.lateral[i+1]) || !Offset(r.lateral[i+1])) return false;
+    }
+    r.per=towers ? art.number("BurstPerTurret",0,INT_MAX) : 0;
+    r.ahead=over;
+    return true;
+}
+void Bind(State& s,const Rules& c,const Rules& general,int index) noexcept {
+    auto& m=s.mounts;
+    m.types.erase(index);
+    try {
+        if (!m.bound) {m.expand=general.flag("ExpandTurretRotation",0)!=0;m.bound=true;}
+        Layout r;
+        r.response=c.flag("TurretResponse",-1);
+        if (r.response<0 && c.number("Speed",-1,0,INT_MAX)==0) r.response=0;
+        if (m.expand) {
+            constexpr double scale=65536./360.;
+            r.extra=std::clamp(int(c.real("Turret.ExtraAngle",0,-360,360)*scale+.5),-65535,65535);
+            r.arc=int(c.real("Turret.Restriction",180,0,180)*scale+.5);
+        }
+        char image[128]{};
+        const PhobosVisual::Art art{{c.ini,c.text("Image",image)==Result::Applied ? image:c.section}};
+        if (!Geometry(s,index,art,r)) {
+            if (r.response<0 && !r.extra && r.arc==32768) return;
+            r.offsets.clear();r.lateral.clear();
+        }
+        m.types.emplace(index,std::move(r));
+    } catch (...) {m.types.erase(index);}
+}
+int Turn(int raw) noexcept {return ((raw+32768)&65535)-32768;}
+int32_t __cdecl Event(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept {
+    if (!user || !e || !out || e->struct_size<sizeof(*e) || out->struct_size<sizeof(*out) ||
+        !e->actor.registration || !e->actor.generation || e->actor.id<=0 || e->actor.kind!=YR_TECHNO_UNIT ||
+        e->type_index<0 || (e->owner.generation && e->owner.generation!=e->actor.generation)) return YR_B_PASS;
+    const auto& s=*static_cast<State*>(user);
+    const bool draw=e->stage==YR_B_MOUNT_DRAW;
+    if (!(draw ? s.mountDraw!=0:e->stage==YR_B_ROTATION && s.rotation)) return YR_B_PASS;
+    if (!draw && e->kind==3) return TurnTarget::Rearm(s,*e,*out);
+    const auto it=s.mounts.types.find(e->type_index);
+    if (it==s.mounts.types.end()) return YR_B_PASS;
+    const auto& r=it->second;
+    const auto& d=e->data.scene;
+    if (!draw && e->kind==2) {
+        if (r.response<0 || (d.flags&7)!=2) return YR_B_PASS;
+        out->value=r.response;
+    } else if (!draw && (e->kind==1 || e->kind==18 || e->kind==19)) {
+        if ((!r.extra && r.arc==32768) || unsigned(e->original)>65535 ||
+            unsigned(d.facing)>65535 || unsigned(d.brightness)>65535) return YR_B_PASS;
+        const int center=(d.facing+r.extra)&65535;
+        int delta=Turn(e->original-d.facing);
+        // Current kind 1 is also queried for fire eligibility. Never
+        // authorize a shot by projecting its target onto an arc endpoint.
+        if (e->kind==18 && r.arc<32768) {
+            const int now=Turn(d.brightness-center);
+            delta=(now<0 && delta>0) || (now>0 && delta<0) ? 0 : std::clamp(delta,-r.arc,r.arc);
+        }
+        const int heading=(center+delta)&65535;
+        if (heading==e->original) return YR_B_PASS;
+        out->value=heading;
+    } else if (r.offsets.empty()) return YR_B_PASS;
+    else if (draw && e->kind==1 && r.ahead>=0) out->value=r.ahead;
+    else if (e->kind==10) out->value=int(r.offsets.size()|(r.lateral.size()<<8));
+    else if (!draw && e->kind==11 && d.frame>=0) {
+        const int turret=r.per ? (d.frame/r.per)%int(r.offsets.size()) : 0;
+        out->value=turret|((d.frame%int(r.lateral.size()))<<8);
+    } else if (unsigned(d.layer)>=r.offsets.size()) return YR_B_PASS;
+    else if (e->kind>=12 && e->kind<=14) {
+        const auto& p=r.offsets[d.layer];
+        out->value=e->kind==12 ? p.x : e->kind==13 ? p.y : p.z;
+    } else if (e->kind==15 && unsigned(d.observer)<r.lateral.size()) out->value=r.lateral[d.observer];
+    else return YR_B_PASS;
+    return YR_B_SET;
+}
+}

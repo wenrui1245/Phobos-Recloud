@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "directional_armor.h"
 #include <algorithm>
-#include <charconv>
+#include "type_values.h"
+#include <limits>
 #include <climits>
 #include <cmath>
 #include <cstring>
@@ -71,34 +72,14 @@ std::map<std::string,double,Less> directionalHeads;
 struct Reader {
     const YR_SidebarConfigV2& cfg;
     const char* section;
-    char buffer[96]{};
-    std::string_view read(const char* key) noexcept {
-        if (!cfg.read(cfg.context,YR_INI_MAP,section,key,buffer,sizeof(buffer)) &&
-            !cfg.read(cfg.context,YR_INI_RULES,section,key,buffer,sizeof(buffer))) return {};
-        buffer[sizeof(buffer)-1]=0;
-        const std::string_view s(buffer);
-        const auto start=s.find_first_not_of(" \t\n\r");
-        return start==s.npos ? std::string_view{} : s.substr(start,s.find_last_not_of(" \t\n\r")-start+1);
+    // Parse the two providers independently. A truncated, missing or
+    // malformed map key must not erase a valid rules-layer override.
+    bool flag(const char* key,bool fallback=false) const noexcept {
+        return PhobosRules::Rules{cfg,section}.flag(key,fallback)!=0;
     }
-    bool flag(const char* key,bool fallback=false) noexcept {
-        const auto s=read(key);
-        if (s=="1" || (s.size()==3 && !_strnicmp(s.data(),"yes",3)) ||
-            (s.size()==4 && !_strnicmp(s.data(),"true",4))) return true;
-        if (s=="0" || (s.size()==2 && !_strnicmp(s.data(),"no",2)) ||
-            (s.size()==5 && !_strnicmp(s.data(),"false",5))) return false;
-        return fallback;
-    }
-    double number(const char* key,double fallback) noexcept {
-        auto s=read(key);
-        if (!s.empty() && s.front()=='+') s.remove_prefix(1);
-        const bool percentage=!s.empty() && s.back()=='%';
-        if (percentage) s.remove_suffix(1);
-        if (s.empty()) return fallback;
-        double value{};
-        auto end=s.data()+s.size();
-        auto parse=std::from_chars(s.data(),end,value);
-        if (parse.ec!=std::errc{} || parse.ptr!=end || !std::isfinite(value)) return fallback;
-        return percentage ? value/100. : value;
+    double number(const char* key,double fallback) const noexcept {
+        constexpr auto limit=(std::numeric_limits<double>::max)();
+        return PhobosRules::Rules{cfg,section}.real(key,fallback,-limit,limit);
     }
     Profile profile(Profile p) noexcept {
         p.enabled=flag("DirectionalArmor",p.enabled);

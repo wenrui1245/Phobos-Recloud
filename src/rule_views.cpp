@@ -1,94 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rule_views.h"
-#include <charconv>
+#include "yrpp_ini.hpp"
 #include <cstddef>
 #include "phase3_rule_text.h"
 #include <cstring>
-#include <limits>
 #include <type_traits>
 
 namespace PhobosRules {
 namespace {
-bool IniParseInt32(const char* first, const char* last,
-                   int32_t& result) noexcept
-{
-    if (first == last) {
-        return false;
-    }
-
-    bool negative = false;
-    if (*first == '+' || *first == '-') {
-        negative = *first == '-';
-        if (++first == last) {
-            return false;
-        }
-    }
-
-    int base = 10;
-    if (*first == '$') {
-        base = 16;
-        ++first;
-    } else if (last[-1] == 'h' || last[-1] == 'H') {
-        base = 16;
-        --last;
-    }
-
-    if (first == last) {
-        return false;
-    }
-
-    uint32_t magnitude = 0;
-    const auto parsed = std::from_chars(first, last, magnitude, base);
-    if (parsed.ec != std::errc{} || parsed.ptr != last) {
-        return false;
-    }
-
-    constexpr uint32_t positiveLimit =
-        static_cast<uint32_t>((std::numeric_limits<int32_t>::max)());
-    constexpr uint32_t negativeLimit = positiveLimit + uint32_t{1};
-
-    if (negative) {
-        if (magnitude > negativeLimit) {
-            return false;
-        }
-        result = magnitude == negativeLimit
-            ? (std::numeric_limits<int32_t>::min)()
-            : -static_cast<int32_t>(magnitude);
-    } else {
-        if (magnitude > positiveLimit) {
-            return false;
-        }
-        result = static_cast<int32_t>(magnitude);
-    }
-    return true;
-}
-
 template<class T>
 bool ReadField(const YR_SidebarConfigV2& cfg,const char* section,const char* key,
                uint32_t first,uint32_t last,T& target)
 {
-    // Rules binding only. A malformed override must not destroy a valid default.
-    const auto layer = [&](uint32_t source) {
-        char buffer[std::is_array_v<T> ? sizeof(T)+2 : 80]{};
-        const int32_t count=cfg.read(cfg.context,source,section,key,buffer,sizeof(buffer));
-        if (count<=0 || count>=int32_t(sizeof(buffer)-1) || buffer[count] ||
-            std::memchr(buffer,0,count)) return false;
-        const auto token=Text::trim({buffer,static_cast<size_t>(count)});
-        if constexpr (std::is_array_v<T>) {
-            return Text::ParseName(token,target);
-        } else if constexpr (std::is_same_v<T,uint32_t>) {
-            int32_t flag=0;
-            if (!Text::ParseBool(token,flag)) return false;
-            target=static_cast<uint32_t>(flag);
-            return true;
-        } else if constexpr (std::is_same_v<T,int32_t>) {
-            return IniParseInt32(token.data(),token.data()+token.size(),target);
-        } else {
-            return Text::ParseReal(token,target);
-        }
-    };
-    const bool valid=layer(first);
-    return (last!=first && layer(last)) || valid;
+    constexpr size_t capacity=std::is_array_v<T> ? sizeof(T)+2 : 80;
+    return YRpp::Ini::Read<capacity>(cfg,section,key,first,last,[&](std::string_view token) {
+        if constexpr (std::is_array_v<T>) return Text::ParseName(token,target);
+        else if constexpr (std::is_same_v<T,uint32_t>) return YRpp::Ini::Boolean(token,target);
+        else if constexpr (std::is_same_v<T,int32_t>) return YRpp::Ini::Integer(token,target);
+        else return Text::ParseReal(token,target);
+    }) == YRpp::Ini::Result::Applied;
 }
 } // namespace
 
@@ -141,12 +71,30 @@ int32_t __cdecl life_rules(const YR_SidebarConfigV2* cfg, const char* section, P
     return out->present ? 1 : 0;
 }
 
+bool pursuit(const YR_SidebarConfigV2& cfg,const char* section,uint32_t& value) {
+    // Each map key overrides the previous layer. Within a layer the new
+    // spelling wins, even over an explicit true in the deprecated key.
+    const auto layer=[&](uint32_t source) {
+        return ReadField(cfg,section,"ApproachTarget.PursuitTarget",source,source,value) ||
+            ReadField(cfg,section,"AttackMove.PursuitTarget",source,source,value);
+    };
+    return layer(YR_INI_MAP) || layer(YR_INI_RULES);
+}
+
 int32_t __cdecl movement_rules(const YR_SidebarConfigV2* cfg, const char* section, PH_MovementRulesV1* out, uint32_t bytes)
 {
     if (!cfg || !cfg->read || !section || !*section || !out || bytes < sizeof(*out)) return -1;
     *out = {};
-    if (ReadField(*cfg, section, "DamagedSpeed", YR_INI_RULES, YR_INI_MAP, out->damaged_speed)) out->present |= 1u << 0;
-    if (ReadField(*cfg, section, "ApproachTarget.PursuitTarget", YR_INI_RULES, YR_INI_MAP, out->approach_target_pursuit_target)) out->present |= 1u << 1;
+    // F115: Drive and Ship multiply the live speed directly. Bound the
+    // factor once at bind, preserving a valid rules value on bad map data.
+    if (YRpp::Ini::Read<80>(*cfg,section,"DamagedSpeed",YR_INI_RULES,YR_INI_MAP,
+            [&](std::string_view token) {
+                double factor{};
+                if (!Text::ParseReal(token,factor) || factor<0.) return false;
+                out->damaged_speed=factor>1. ? 1. : factor;
+                return true;
+            })==YRpp::Ini::Result::Applied) out->present |= 1u << 0;
+    if (pursuit(*cfg,section,out->approach_target_pursuit_target)) out->present |= 1u << 1;
     if (ReadField(*cfg, section, "SubterraneanHeight", YR_INI_RULES, YR_INI_MAP, out->subterranean_height)) out->present |= 1u << 2;
     if (ReadField(*cfg, section, "KeepTargetOnMove", YR_INI_RULES, YR_INI_MAP, out->keep_target_on_move)) out->present |= 1u << 3;
     if (ReadField(*cfg, section, "AttackMove.Follow", YR_INI_RULES, YR_INI_MAP, out->attack_move_follow)) out->present |= 1u << 4;
@@ -214,6 +162,32 @@ int32_t __cdecl facility_rules(const YR_SidebarConfigV2* cfg, const char* sectio
         if (ReadField(*cfg, section, "Engineer.CaptureDelay.IgnoreNeutral", YR_INI_RULES, YR_INI_MAP, out->engineer_ignore_neutral)) out->present |= 1u << 8;
         if (ReadField(*cfg, section, "Engineer.CaptureProgress.Offset", YR_INI_RULES, YR_INI_MAP, out->engineer_progress_offset)) out->present |= 1u << 9;
     }
+    if (bytes>=sizeof(PH_FacilityOptionsV1)) {
+        auto& x=*reinterpret_cast<PH_FacilityOptionsV1*>(out);
+        x.fields=0;
+        if (ReadField(*cfg,section,"GuardRetryDelay",YR_INI_RULES,YR_INI_MAP,x.guard)) x.fields|=1u<<0;
+        if (ReadField(*cfg,section,"BunkerStateUpdateDelay",YR_INI_RULES,YR_INI_MAP,x.bunker_delay)) x.fields|=1u<<1;
+        if (ReadField(*cfg,section,"BunkerableAnyway",YR_INI_RULES,YR_INI_MAP,x.bunker_any)) x.fields|=1u<<2;
+        if (ReadField(*cfg,section,"OccupyDamageMultiplier",YR_INI_RULES,YR_INI_MAP,x.occupy_damage)) x.fields|=1u<<3;
+        if (ReadField(*cfg,section,"OccupyROFMultiplier",YR_INI_RULES,YR_INI_MAP,x.occupy_rof)) x.fields|=1u<<4;
+        if (ReadField(*cfg,section,"BunkerDamageMultiplier",YR_INI_RULES,YR_INI_MAP,x.bunker_damage)) x.fields|=1u<<5;
+        if (ReadField(*cfg,section,"BunkerROFMultMultiplier",YR_INI_RULES,YR_INI_MAP,x.bunker_rof)) x.fields|=1u<<6;
+        if (ReadField(*cfg,section,"ExtraBunkerDamageMultiplier",YR_INI_RULES,YR_INI_MAP,x.extra_damage)) x.fields|=1u<<7;
+        if (ReadField(*cfg,section,"ExtraBunkerROFMultiplier",YR_INI_RULES,YR_INI_MAP,x.extra_rof)) x.fields|=1u<<8;
+        if (ReadField(*cfg,section,"BunkerWallsUpSound",YR_INI_RULES,YR_INI_MAP,x.walls_up)) x.fields|=1u<<9;
+        if (ReadField(*cfg,section,"BunkerWallsDownSound",YR_INI_RULES,YR_INI_MAP,x.walls_down)) x.fields|=1u<<10;
+        if (ReadField(*cfg,section,"SellSound",YR_INI_RULES,YR_INI_MAP,x.sell)) x.fields|=1u<<11;
+        if (ReadField(*cfg,section,"Overpower.KeepOnline",YR_INI_RULES,YR_INI_MAP,x.online)) x.fields|=1u<<12;
+        if (ReadField(*cfg,section,"Overpower.ChargeWeapon",YR_INI_RULES,YR_INI_MAP,x.charge)) x.fields|=1u<<13;
+        if (ReadField(*cfg,section,"SpySat.Powered",YR_INI_RULES,YR_INI_MAP,x.satellite)) x.fields|=1u<<14;
+        if (ReadField(*cfg,section,"HoverDrownable",YR_INI_RULES,YR_INI_MAP,x.drown)) x.fields|=1u<<15;
+        if (ReadField(*cfg,section,"Power",YR_INI_RULES,YR_INI_MAP,x.power)) x.fields|=1u<<16;
+        if (ReadField(*cfg,section,"AI.Power",YR_INI_RULES,YR_INI_MAP,x.ai_power)) x.fields|=1u<<17;
+        if (ReadField(*cfg,section,"AI.Power.AffectedByEnhancers",YR_INI_RULES,YR_INI_MAP,x.ai_enhancers)) x.fields|=1u<<18;
+        if (ReadField(*cfg,section,"SpyEffect.RadarJamDuration",YR_INI_RULES,YR_INI_MAP,x.radar_jam)) x.fields|=1u<<19;
+        if (ReadField(*cfg,section,"SelfHealGainType",YR_INI_RULES,YR_INI_MAP,x.gain)) x.fields|=1u<<20;
+        if (x.fields) return 1;
+    }
     return out->present ? 1 : 0;
 }
 
@@ -224,6 +198,27 @@ int32_t __cdecl factory_rules(const YR_SidebarConfigV2* cfg, const char* section
     if (ReadField(*cfg, section, "BarracksExitCell", YR_INI_RULES, YR_INI_MAP, out->barracks_exit_cell)) out->present |= 1u << 0;
     if (ReadField(*cfg, section, "ExcludeFromMultipleFactoryBonus", YR_INI_RULES, YR_INI_MAP, out->exclude_from_multiple_factory_bonus)) out->present |= 1u << 1;
     if (ReadField(*cfg, section, "FactoryPlant.MaxCount", YR_INI_RULES, YR_INI_MAP, out->factory_plant_max_count)) out->present |= 1u << 2;
+    if (bytes>=sizeof(PH_BuildingOptionsV1)) {
+        auto& x=*reinterpret_cast<PH_BuildingOptionsV1*>(out);
+        x.fields=0;
+        if (ReadField(*cfg,section,"ConsideredVehicle",YR_INI_RULES,YR_INI_MAP,x.vehicle)) x.fields|=1u<<0;
+        if (ReadField(*cfg,section,"StartFacing",YR_INI_RULES,YR_INI_MAP,x.face)) x.fields|=1u<<1;
+        if (ReadField(*cfg,section,"StartFacing.Random",YR_INI_RULES,YR_INI_MAP,x.random)) x.fields|=1u<<2;
+        if (ReadField(*cfg,section,"SellBuildupLength",YR_INI_RULES,YR_INI_MAP,x.sell)) x.fields|=1u<<3;
+        if (ReadField(*cfg,section,"NoAlphaImageOnBuildup",YR_INI_RULES,YR_INI_MAP,x.hide_alpha)) x.fields|=1u<<4;
+        if (ReadField(*cfg,section,"DeployFireDelay",YR_INI_RULES,YR_INI_MAP,x.fire_delay)) x.fields|=1u<<5;
+        if (ReadField(*cfg,section,"TurretAnim.IdleFrames",YR_INI_RULES,YR_INI_MAP,x.idle)) x.fields|=1u<<6;
+        if (ReadField(*cfg,section,"TurretAnim.LowPowerIdleFrames",YR_INI_RULES,YR_INI_MAP,x.off_idle)) x.fields|=1u<<7;
+        if (ReadField(*cfg,section,"TurretAnim.FiringFrames",YR_INI_RULES,YR_INI_MAP,x.fire)) x.fields|=1u<<8;
+        if (ReadField(*cfg,section,"TurretAnim.LowPowerFiringFrames",YR_INI_RULES,YR_INI_MAP,x.off_fire)) x.fields|=1u<<9;
+        if (ReadField(*cfg,section,"TurretAnim.IdleRate",YR_INI_RULES,YR_INI_MAP,x.idle_rate)) x.fields|=1u<<10;
+        if (ReadField(*cfg,section,"TurretAnim.FiringRate",YR_INI_RULES,YR_INI_MAP,x.fire_rate)) x.fields|=1u<<11;
+        if (ReadField(*cfg,section,"IsDestroyableObstacle",YR_INI_RULES,YR_INI_MAP,x.obstacle)) x.fields|=1u<<12;
+        if (ReadField(*cfg,section,"RallyPointIgnoreReachability",YR_INI_RULES,YR_INI_MAP,x.rally)) x.fields|=1u<<13;
+        if (ReadField(*cfg,section,"RallySpeedType",YR_INI_RULES,YR_INI_MAP,x.rally_speed)) x.fields|=1u<<14;
+        if (ReadField(*cfg,section,"CleanUpAirBarrier",YR_INI_RULES,YR_INI_MAP,x.air_barrier)) x.fields|=1u<<15;
+        if (x.fields) return 1;
+    }
     return out->present ? 1 : 0;
 }
 
@@ -238,6 +233,13 @@ int32_t __cdecl placement_rules(const YR_SidebarConfigV2* cfg, const char* secti
         auto& forms=*reinterpret_cast<PH_DeployFormsV1*>(out);
         forms.land[0]=forms.water[0]=0;
         forms.extra=0;
+        // A consumer can reuse a full view when a map disables Extra.
+        // Never touch the extension when the caller offered only a prefix.
+        if (bytes>=sizeof(PH_DeployViewV1)) {
+            auto& view=*reinterpret_cast<PH_DeployViewV1*>(out);
+            view.count_as_main=0;
+            view.direction_shape[0]=view.direction_palette[0]=0;
+        }
         if (ReadField(*cfg,section,"PlaceBuilding.Extra",YR_INI_RULES,YR_INI_MAP,forms.extra))
             out->present |= 1u << 3;
         if (forms.extra) {
@@ -245,6 +247,16 @@ int32_t __cdecl placement_rules(const YR_SidebarConfigV2* cfg, const char* secti
                 out->present |= 1u << 4;
             if (ReadField(*cfg,section,"PlaceBuilding.OnWater",YR_INI_RULES,YR_INI_MAP,forms.water))
                 out->present |= 1u << 5;
+            if (bytes>=sizeof(PH_DeployViewV1)) {
+                auto& view=*reinterpret_cast<PH_DeployViewV1*>(out);
+                view.count_as_main=1;
+                ReadField(*cfg,section,"PlaceBuilding.CountAsMain",YR_INI_RULES,YR_INI_MAP,view.count_as_main);
+                out->present|=1u<<6;
+                if (ReadField(*cfg,section,"PlaceBuilding.DirectionShape",YR_INI_RULES,YR_INI_MAP,view.direction_shape))
+                    out->present|=1u<<7;
+                if (ReadField(*cfg,section,"PlaceBuilding.DirectionPalette",YR_INI_RULES,YR_INI_MAP,view.direction_palette))
+                    out->present|=1u<<8;
+            }
         }
     }
     return out->present ? 1 : 0;
@@ -345,6 +357,14 @@ int32_t __cdecl input_options(const YR_SidebarConfigV2* cfg, const char* section
     if (ReadField(*cfg, section, "ScrollSidebarStripWhenHoldShift", YR_INI_PLAYER, YR_INI_PLAYER, out->hold_shift)) out->present |= 1u << 3;
     if (ReadField(*cfg, "GlobalControls", "SelectCapturedKeyEnabled", YR_INI_RULES, YR_INI_MAP, out->select_captured)) out->present |= 1u << 4;
     if (ReadField(*cfg, "GlobalControls", "AllowSwitchNoMoveCommand", YR_INI_RULES, YR_INI_MAP, out->switch_no_move)) out->present |= 1u << 5;
+    if (bytes>=sizeof(PH_InputFiltersV1)) {
+        auto& filters=*reinterpret_cast<PH_InputFiltersV1*>(out);
+        filters.box=filters.deploy=1;
+        filters.buildings=0;
+        if (ReadField(*cfg,"General","BuildingTypeSelectable",YR_INI_RULES,YR_INI_MAP,filters.buildings)) out->present|=256;
+        if (ReadField(*cfg,section,"PrioritySelectionFiltering",YR_INI_PLAYER,YR_INI_PLAYER,filters.box)) out->present|=64;
+        if (ReadField(*cfg,section,"PriorityDeployFiltering",YR_INI_PLAYER,YR_INI_PLAYER,filters.deploy)) out->present|=128;
+    }
     return out->present ? 1 : 0;
 }
 
@@ -354,6 +374,14 @@ int32_t __cdecl entry_style(const YR_SidebarConfigV2* cfg, const char* section, 
     *out = {};
     if (ReadField(*cfg, section, "UniqueTechno", YR_INI_RULES, YR_INI_MAP, out->unique_techno)) out->present |= 1u << 0;
     if (ReadField(*cfg, section, "LowSelectionPriority", YR_INI_RULES, YR_INI_MAP, out->low_selection_priority)) out->present |= 1u << 1;
+    if (bytes>=sizeof(PH_EntryFiltersV1)) {
+        auto& filters=*reinterpret_cast<PH_EntryFiltersV1*>(out);
+        filters.low_deploy=filters.high_deploy=0;
+        filters.forbid[0]=0;
+        if (ReadField(*cfg,section,"LowDeployPriority",YR_INI_RULES,YR_INI_MAP,filters.low_deploy)) out->present|=4;
+        if (ReadField(*cfg,section,"HighDeployPriority",YR_INI_RULES,YR_INI_MAP,filters.high_deploy)) out->present|=8;
+        if (ReadField(*cfg,section,"DeployForbidTypes",YR_INI_RULES,YR_INI_MAP,filters.forbid)) out->present|=16;
+    }
     return out->present ? 1 : 0;
 }
 } // namespace PhobosRules

@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ai_conditions_api.h"
+#include "../src/ai_defense_review.h"
+#include "../src/ai_spacing.h"
+#include "../src/ai_base_plan.h"
+#include "../src/ai_assault.h"
+#include "../src/ai_support.h"
+#include "../src/ai_map_role.h"
+#include "../src/ai_garrison.h"
+#include "../src/ai_node_repair.h"
+#include "../src/ai_temporary_defense.h"
+#include "../src/ai_expansion_review.h"
 #include <cstdlib>
+#include <cstdio>
+#include <source_location>
 extern "C" const PhobosAIConditionsV1* PhobosAIConditionsAPI();
 static int calls;
 static int32_t __cdecl Read(void*, uint32_t, uint32_t, int32_t, double* out) {
@@ -8,10 +20,22 @@ static int32_t __cdecl Read(void*, uint32_t, uint32_t, int32_t, double* out) {
     *out = 10;
     return 1;
 }
-static void Check(bool x) {
+static void Check(bool x,const std::source_location& from=std::source_location::current()) {
     if (!x) std::abort();
+    static const bool trace=[] {
+        size_t size{};
+        return getenv_s(&size,nullptr,0,"YR_PHOBOS_TRACE_CHECKS")==0 && size>1;
+    }();
+    if (trace) std::printf("OK %s:%u\n",from.file_name(),unsigned(from.line()));
 }
 int main() {
+    #include "ai_defense_review.inc"
+    #include "ai_base_plan.inc"
+    #include "ai_tactics.inc"
+    #include "ai_garrison.inc"
+    #include "ai_node_repair.inc"
+    #include "ai_temporary_defense.inc"
+    #include "ai_expansion_review.inc"
     const auto* api = PhobosAIConditionsAPI();
     PH_AIConditionNodeV1 n[] = {{5, 0, 0, 0, PH_AI_MONEY, PH_AI_SELF, PH_AI_GREATER},
                                 {0, 0, 0, 2, PH_AI_ALL, 0, 0},

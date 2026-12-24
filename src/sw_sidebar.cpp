@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Native counterpart of Phobos-Mix Ext/Sidebar/SWSidebar.
 // Configuration and geometry only. The host owns the player, art and commands.
-#include "../sdk/sw_sidebar.h"
+#include "sw_sidebar_api.h"
 #include <algorithm>
 #include <cerrno>
 #include <climits>

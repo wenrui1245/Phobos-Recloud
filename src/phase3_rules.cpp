@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "phase3_rules_api.h"
+#include "ai_expansion.h"
+#include "ai_team_policy.h"
+#include "ai_gates.h"
+#include "ai_routes.h"
+#include "phase3_services.h"
+#include "yrpp_b2_plans.h"
 #include "phase3_rule_text.h"
+#include <cstddef>
+#include <cstring>
 
 namespace {
 using namespace PhobosRules::Text;
@@ -172,7 +179,8 @@ int32_t __cdecl SuperDelivery(const YR_RuleSourceV1* source, YR_SuperDeliveryDat
         value.present |= YR_DELIVERY_DESIGNATORS;
     if (ParseList(ini.rules("SW.Inhibitors"), value.inhibitors))
         value.present |= YR_DELIVERY_INHIBITORS;
-    if (!value.present) return 0;
+    // A failed lookup can otherwise change a strike into a charged launch.
+    if (!ini.good() || !value.present) return 0;
     *out = value;
     return 1;
 }
@@ -241,7 +249,10 @@ int32_t __cdecl LimboKill(const YR_RuleSourceV1* source,YR_LimboKillDataV1* out,
 }
 
 int32_t __cdecl ScenarioRules(const YR_RuleSourceV1* source, YR_ScenarioRulesDataV1* out, uint32_t capacity) {
-    if (!Ready(source, out, capacity)) return 0;
+    constexpr uint32_t prefix=offsetof(YR_ScenarioRulesDataV1,shrapnel_ground)+sizeof(int32_t);
+    static_assert(prefix==128 && offsetof(YR_ScenarioRulesDataV1,keep_buildings)==4);
+    if (!source || source->struct_size<sizeof(*source) || !source->config ||
+        !source->config->read || !source->has || !out || capacity<prefix) return 0;
     ReadRule ini(*source);
     YR_ScenarioRulesDataV1 value{};
     if (ParseBool(ini.general("KeepAlive.Buildings"), value.keep_buildings))
@@ -260,8 +271,17 @@ int32_t __cdecl ScenarioRules(const YR_RuleSourceV1* source, YR_ScenarioRulesDat
         value.present |= YR_SCENARIO_BATTLE_ADVANTAGE;
     if (ParseBool(ini.combat("Shrapnel.AffectsGround"), value.shrapnel_ground))
         value.present |= YR_SCENARIO_SHRAPNEL_GROUND;
-    if (!value.present) return 0;
-    *out = value;
+    // A 128-byte caller can still consume the original eight fields.
+    // Extend only through the last complete int32_t the caller can store.
+    int32_t tail[4]{};
+    const uint32_t fields=capacity>=144 ? 4 : (capacity-prefix)/sizeof(int32_t);
+    if (fields>=1 && ParseBool(ini.general("KeepAlive.Defenses"),tail[0])) value.present|=1u<<8;
+    if (fields>=2 && ParseBool(ini.general("KeepAlive.Infantry"),tail[1])) value.present|=1u<<9;
+    if (fields>=3 && ParseBool(ini.general("KeepAlive.Units"),tail[2])) value.present|=1u<<10;
+    if (fields>=4 && ParseBool(ini.general("KeepAlive.Aircraft"),tail[3])) value.present|=1u<<11;
+    if (!ini.good() || !value.present) return 0;
+    std::memcpy(out,&value,prefix);
+    if (fields) std::memcpy(reinterpret_cast<unsigned char*>(out)+prefix,tail,fields*sizeof(int32_t));
     return 1;
 }
 
@@ -472,13 +492,21 @@ int32_t __cdecl ParticleRules(const YR_RuleSourceV1* source, YR_ParticleRulesDat
     return 1;
 }
 
+// The flag is an optional addition to the existing public mask.
+// Older SDKs must not read or publish the unsupported setting.
+template<class Flags>
+constexpr uint32_t UnclampBit() noexcept {
+    if constexpr (requires { Flags::YR_BEAM_UNCLAMP_BOLT; })
+        return Flags::YR_BEAM_UNCLAMP_BOLT;
+    return 0;
+}
 int32_t __cdecl BeamRules(const YR_RuleSourceV1* source, YR_BeamRulesDataV1* out, uint32_t capacity) {
     if (!Ready(source, out, capacity)) return 0;
     ReadRule ini(*source);
     YR_BeamRulesDataV1 value{};
     decltype(value.single_color) update{};
     if (!ParseBool(ini.rules("Anim.Update"),update))
-        ParseBool(ini.visual("FiringAnim.Update"),update);
+        (void)ParseBool(ini.visual("FiringAnim.Update"),update);
     if (update) value.present |= YR_BEAM_ANIM_UPDATE;
     if (ParseReal(ini.rules("DiskLaser.Radius"), value.radius))
         value.present |= YR_BEAM_RADIUS;
@@ -486,9 +514,19 @@ int32_t __cdecl BeamRules(const YR_RuleSourceV1* source, YR_BeamRulesDataV1* out
         value.present |= YR_BEAM_RESET_SEQUENCE;
     if (ParseInt(ini.rules("Bolt.Arcs"), value.arcs))
         value.present |= YR_BEAM_ARCS;
-    if (ParseInt(ini.rules("EBoltZAdjust"), value.bolt_z))
+    // A present zero on the weapon cancels a global adjustment. Resolve
+    // this once while binding the actual weapon; untyped beams stay native.
+    if (ParseInt(ini.rules("EBoltZAdjust"),value.bolt_z) ||
+        ParseInt(ini.visual("EBoltZAdjust"),value.bolt_z))
         value.present |= YR_BEAM_BOLT_Z;
-    if (ParseInt(ini.rules("LaserZAdjust"), value.laser_z))
+    if constexpr (constexpr auto bit=UnclampBit<decltype(YR_BEAM_ANIM_UPDATE)>();bit!=0) {
+        constexpr auto key="EBoltZAdjust.ClampInitialDepthForBuilding";
+        int32_t clamp=1;
+        if ((ParseBool(ini.rules(key),clamp) || ParseBool(ini.visual(key),clamp)) && !clamp)
+            value.present |= bit;
+    }
+    if (ParseInt(ini.rules("LaserZAdjust"),value.laser_z) ||
+        ParseInt(ini.visual("LaserZAdjust"),value.laser_z))
         value.present |= YR_BEAM_LASER_Z;
     if (ParseBool(ini.rules("IsSingleColor"), value.single_color))
         value.present |= YR_BEAM_SINGLE_COLOR;
@@ -496,7 +534,7 @@ int32_t __cdecl BeamRules(const YR_RuleSourceV1* source, YR_BeamRulesDataV1* out
         value.present |= YR_BEAM_LASER_UPDATE;
     if (ParseBool(ini.rules("LaserPositionUpdate.StopOnFirerConvert"), value.stop_convert))
         value.present |= YR_BEAM_STOP_CONVERT;
-    if (!value.present) return 0;
+    if (!ini.good() || !value.present) return 0;
     *out = value;
     return 1;
 }
@@ -544,13 +582,17 @@ int32_t __cdecl SceneRules(const YR_RuleSourceV1* source, YR_SceneRulesDataV1* o
         value.present |= YR_SCENE_FIRE;
     if (ParseBool(ini.weather("Thunder"), value.thunder))
         value.present |= YR_SCENE_THUNDER;
-    if (ParseInt(ini.weather("CloudMode"), value.cloud_mode))
+    if (ParseInt(ini.weather("CloudMode"), value.cloud_mode)) {
+        // The three local modes are off, shadow and fog. An explicit
+        // out-of-range map choice turns clouds off, leaving rain intact.
+        if (uint32_t(value.cloud_mode)>2) value.cloud_mode=0;
         value.present |= YR_SCENE_CLOUD_MODE;
+    }
     if (ParseName(ini.weather("RainSound"), value.rain_sound))
         value.present |= YR_SCENE_RAIN_SOUND;
     if (ParseName(ini.weather("SnowSound"), value.snow_sound))
         value.present |= YR_SCENE_SNOW_SOUND;
-    if (!value.present) return 0;
+    if (!ini.good() || !value.present) return 0;
     *out = value;
     return 1;
 }
@@ -563,9 +605,40 @@ extern "C" const YR_ProjectileRulesV1* PhobosProjectileRulesAPI(void) {
 }
 
 extern "C" const YR_SuperRulesV1* PhobosSuperRulesAPI(void) {
-    static const YR_SuperRulesV1 api{sizeof(YR_SuperRulesV1), 1,
-        SuperDelivery, LimboKill};
-    return &api;
+    static const YR_SuperPlansV1 api{{sizeof(YR_SuperPlansV1), 1,
+        SuperDelivery, LimboKill,
+        [](uint32_t mask,int32_t same,int32_t ally,int32_t neutral)->int32_t {
+            if (same) return (mask&1u)!=0;
+            return (mask&(ally ? 2u : 4u)) || (neutral && (mask&8u));
+        },
+        [](const char* key)->int32_t {
+            return key && !_strnicmp(key,"LimboKill.",10) &&
+                (!_stricmp(key+10,"IDs") || !_stricmp(key+10,"Counts") ||
+                 !_stricmp(key+10,"AffectsHouse") || !_stricmp(key+10,"Affected"));
+        }},
+        [](const YR_RuleSourceV1* s,int32_t* tab)->int32_t {
+            if (!Ready(s,tab,sizeof(*tab)) || !s->section || !*s->section) return 0;
+            ReadRule ini(*s);
+            int32_t selected{};
+            const bool valid=ParseInt(ini.rules("TabIndex"),selected);
+            if (!ini.good()) return 0;
+            *tab=valid && unsigned(selected)<4 ? selected : 1;
+            return 1;
+        },
+        [](const YR_RuleSourceV1* s,const YR_SuperDeliveryDataV1* rule,int32_t capacity,
+           YR_WeedPlanV1* out)->int32_t {
+            if (!s || s->struct_size<sizeof(*s) || !out || out->struct_size<sizeof(*out) ||
+                !rule || !(rule->present&YR_DELIVERY_USE_WEEDS) || rule->use_weeds!=1) return 0;
+            const int amount=rule->present&YR_DELIVERY_AMOUNT ? rule->amount:capacity;
+            const int timer=rule->present&YR_DELIVERY_STORAGE_TIMER ? rule->storage_timer:0;
+            const double threshold=rule->present&YR_DELIVERY_READINESS ? rule->readiness:0.9;
+            if (amount<=0 || unsigned(timer)>1 || !(threshold>=0 && threshold<=1)) return 0;
+            // Mix SWType/Hooks.cpp: near 1s, far 61s. The host rechecks
+            // actual storage before charging; this plan never debits it.
+            *out={sizeof(*out),amount,timer,15,915,threshold};
+            return 1;
+        }};
+    return &api.base;
 }
 
 extern "C" const YR_WorldRulesV1* PhobosWorldRulesAPI(void) {
@@ -574,10 +647,79 @@ extern "C" const YR_WorldRulesV1* PhobosWorldRulesAPI(void) {
     return &api;
 }
 
-extern "C" const YR_AIPlanningV1* PhobosAIPlanningAPI(void) {
-    static const YR_AIPlanningV1 api{sizeof(YR_AIPlanningV1), 1,
-        BaseRules, TaskBudget, SupportRules};
+namespace {
+// Only pairs surviving the host's bounds check reach this point. Validate
+// each supplied run once. A fixed row mask avoids a Cartesian product of
+// fragmented foundations. No per-map cache or allocation.
+bool ValidPlot(const YR_PlotV1& p) noexcept {
+    if (p.width<1 || p.width>64 || p.height<1 || p.height>64 || unsigned(p.bib)>1 ||
+        p.count>4096 || bool(p.count)!=bool(p.spans)) return false;
+    int lastY=-1,lastEnd=0;
+    for (uint32_t i=0;i<p.count;++i) {
+        const auto& s=p.spans[i];
+        if (s.y<0 || s.y>=p.height || s.x<0 || s.end>p.width || s.x>=s.end ||
+            s.y<lastY || (lastY==s.y && s.x<lastEnd)) return false;
+        lastY=s.y;
+        lastEnd=s.end;
+    }
+    return true;
+}
+uint64_t Mask(int x,int end) noexcept {
+    return (~uint64_t(0)<<x) & (~uint64_t(0)>>(64-end));
+}
+int32_t __cdecl Overlap(const YR_PlotV1* a,const YR_PlotV1* b,int32_t gap) noexcept {
+    if (!a || !b || unsigned(gap)>4 || (!a->count && !b->count) ||
+        !ValidPlot(*a) || !ValidPlot(*b)) return -1;
+    // Iterate the smaller run set; an implicit rectangle needs no mask.
+    if (!a->count || (b->count && b->count<a->count)) {
+        const auto* tmp=a; a=b; b=tmp;
+    }
+    uint64_t rows[64]{};
+    for (uint32_t i=0;i<b->count;++i) {
+        const auto& s=b->spans[i];
+        rows[s.y]|=Mask(s.x,s.end);
+    }
+    const int64_t dx=int64_t(a->x)-b->x,dy=int64_t(a->y)-b->y;
+    for (uint32_t i=0;i<a->count;++i) {
+        const auto& s=a->spans[i];
+        const auto left=dx+s.x-gap,right=dx+s.end+gap,top=dy+s.y-gap,bottom=dy+s.y+gap;
+        if (right<=0 || left>=b->width || bottom<0 || top>=b->height) continue;
+        if (!b->count) return 1;
+        const auto mask=Mask(left<0 ? 0 : int(left),right>b->width ? b->width : int(right));
+        for (int y=top<0 ? 0 : int(top);y<b->height && y<=bottom;++y)
+            if (rows[y]&mask) return 1;
+    }
+    return 0;
+}
+}
+extern "C" const YR_TeamPlansV1* PhobosAIRoutesAPI(void) {
+    static const YR_TeamPlansV1 api=[] {
+        YR_TeamPlansV1 t{};
+        t.base.base={sizeof(t),1,BaseRules,TaskBudget,SupportRules};
+        t.base.weight=PhobosRoutes::Weight;
+        t.base.route=PhobosRoutes::Route;
+        // Null allow preserves the expanded whitelist without a second
+        // pass over all buildings for every valid route.
+        t.base.expansion=PhobosRoutes::Expansion;
+        t.base.root_rank=PhobosRoutes::Root;
+        t.target=PhobosRoutes::Target;
+        t.sample=PhobosRoutes::Sample;
+        t.retry_frames=PhobosRoutes::Retry;
+        // arrived stays null: the native leader-only path short-circuits.
+        t.reward=PhobosRoutes::Reward;
+        t.enemy=PhobosRoutes::Enemy;
+        t.condition=PhobosRoutes::Condition;
+        t.levels=PhobosRoutes::Levels;
+        t.chrono=PhobosSimulation::ResolveChronoPair;
+        return t;
+    }();
     return &api;
+}
+
+extern "C" const YR_AIPlanningV1* PhobosAIPlanningAPI(void) {
+    static const YR_AIPlacementV1 api{{sizeof(api),1,
+        BaseRules, TaskBudget, SupportRules},Overlap};
+    return &api.base;
 }
 
 extern "C" const YR_ArtRulesV1* PhobosArtRulesAPI(void) {

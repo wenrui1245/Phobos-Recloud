@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+{
+    q.actor={19,80,67,YR_TECHNO_UNIT};
+    q.target={19,81,68,YR_TECHNO_BUILDING};
+    v={};v.type_name="P05Threat";v.bearing=-1;v.primary=-1;
+    module.configure(module.user,&cfg,YR_TECHNO_UNIT,67,v.type_name);
+    Verify(check(YR_B_SEARCH_REQUEST,7),"N091 request both facts");
+    v.in_range=1;v.reverse_slot=0;v.reverse_error=0;
+    Verify(check(YR_B_SEARCH_BONUS,-1),"N091 add signed fractions before truncation");
+    v.in_range=0;v.reverse_error=8;
+    Verify(check(YR_B_SEARCH_BONUS,0),"N091 building beyond range");
+    q.target.kind=YR_TECHNO_UNIT;
+    Verify(check(YR_B_SEARCH_BONUS,-3),"N091 mobile out of range can close");
+    v.reverse_error=5;
+    Verify(check(YR_B_SEARCH_BONUS,0),"N091 illegal");
+    v.reverse_slot=-1;v.reverse_error=-2;
+    Verify(check(YR_B_SEARCH_BONUS,0),"N091 unarmed");
+    module.configure(module.user,&cfg,YR_TECHNO_BUILDING,68,"P05Always");
+    Verify(check(YR_B_SEARCH_BONUS,0),"N091 same index different class");
+    q.target.kind=YR_TECHNO_BUILDING;
+    Verify(check(YR_B_SEARCH_BONUS,-3),"N091 always applies even unarmed");
+    module.configure(module.user,&cfg,YR_TECHNO_BUILDING,68,"P05Off");
+    Verify(check(YR_B_SEARCH_BONUS,0),"N091 rebind clears override");
+    v.reverse_error=-1;answer.value=101;
+    Verify(scoreHook(module.user,&q,&answer)==YR_B_PASS && answer.value==101,"N091 missing reverse facts");
+    v.reverse_error=-2;++q.target.generation;
+    Verify(scoreHook(module.user,&q,&answer)==YR_B_PASS && answer.value==101,"N091 cross generation");
+    --q.target.generation;--answer.struct_size;
+    Verify(scoreHook(module.user,&q,&answer)==YR_B_PASS && answer.value==101,"N091 short output");
+    ++answer.struct_size;
+    v.type_name="T";v.mission=0;v.configured=0;q.instance=1;q.original=4096;
+    q.kind=YR_B_SEARCH_RANGE;
+    Verify(scoreHook(module.user,&q,&answer)==YR_B_PASS,"F136 do not guess saturated weapon range");
+    q.original=3200;
+    Verify(check(YR_B_SEARCH_RANGE,3200),"F136 preserve unsaturated native modifiers");
+    q.original=-1;
+    Verify(scoreHook(module.user,&q,&answer)==YR_B_PASS,"F136 invalid native value");
+    q.original=q.current=4096;v.mission=11;v.configured=2048;
+    v.type_name="P05Zero";module.configure(module.user,&cfg,YR_TECHNO_UNIT,67,v.type_name);
+    Verify(check(YR_B_SEARCH_RANGE,0),"F136 zero area and cap ignore normal guard");
+    q.instance=2;
+    Verify(scoreHook(module.user,&q,&answer)==YR_B_PASS,"F136 zero patrol cap still needs dynamic range");
+    v.type_name="P05Seven";module.configure(module.user,&cfg,YR_TECHNO_UNIT,67,v.type_name);
+    Verify(check(YR_B_SEARCH_RANGE,1792),"F136 patrol floor equals cap");
+    q.instance=1;
+    Verify(scoreHook(module.user,&q,&answer)==YR_B_PASS,"F136 nonconstant zero area keeps native fallback");
+}

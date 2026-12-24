@@ -6,6 +6,32 @@ static void CheckMapVariables(const PhobosMapVariablesV1* api, void (*verify)(bo
 {
     verify(api && api->struct_size == sizeof(*api) && api->semantics == 1 &&
         api->action && api->event && api->script, "map variable ABI");
+    // The sparse ledger belongs to the host. Index capacity and the two
+    // scopes are independent of the packed 16-bit operands of team scripts.
+    {
+        struct Values {int32_t value[2]{-7,11};int draws{},writes{};} slots;
+        const PH_VariableOps sparse{&slots,
+            [](void* p,int scope,int index,int* out)->int {
+                if (unsigned(scope)>1 || index!=INT32_MAX) return 0;
+                *out=static_cast<Values*>(p)->value[scope];
+                return 1;
+            },
+            [](void* p,int scope,int index,int value) {
+                auto& s=*static_cast<Values*>(p);
+                ++s.writes;
+                if (unsigned(scope)<=1 && index==INT32_MAX) s.value[scope]=value;
+            },
+            [](void* p,int,int,int*)->int {++static_cast<Values*>(p)->draws;return 0;},nullptr};
+        verify(api->event(&sparse,502,INT32_MAX,"-7") &&
+               api->event(&sparse,508,INT32_MAX,"11"),"same sparse local and global index");
+        verify(api->action(&sparse,504,INT32_MAX,1,INT32_MAX,0,1) &&
+               slots.value[0]==4 && slots.value[1]==11,"global source to sparse local target");
+        verify(api->action(&sparse,501,INT32_MAX,0,INT32_MIN,1,0) &&
+               api->event(&sparse,508,INT32_MAX,"-2147483648") && slots.value[0]==4,
+               "minimum signed value at maximum global key");
+        verify(api->action(&sparse,502,INT32_MAX-1,0,100,1,0) && !slots.draws && slots.writes==2,
+               "undeclared sparse destination neither draws nor allocates");
+    }
     struct Probe {
         int lhs = 13, rhs = 3;
         int dest = -1, source = -1, index = -1, result{}, printed{};

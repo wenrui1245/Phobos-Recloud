@@ -33,6 +33,47 @@ int32_t __cdecl FactoryRead(void* context, uint32_t source, const char* section,
 
 static void CheckFactoryBars(const YR_FactoryBarsV1& api)
 {
+    Verify(api.struct_size>=sizeof(YR_ProgressBarsV1),"progress optional tail present");
+    const auto progress=reinterpret_cast<const YR_ProgressBarsV1&>(api).style;
+    Verify(progress!=nullptr,"progress style callback");
+    YR_SidebarConfigV2 input{};
+    input.read=[](void*,uint32_t layer,const char* section,const char* key,char* out,uint32_t size)->int32_t {
+        const char* value="";
+        if (strcmp(section,"AudioVisual")) return 0;
+        if (layer==YR_INI_RULES) {
+            if (!strcmp(key,"InvulnerableDisplay") || !strcmp(key,"MainSWProgressDisplay") ||
+                !strcmp(key,"TemporalLifeDisplay")) value="yes";
+            if (!strcmp(key,"InvulnerableDisplay.Buildings.Pips")) value="8,9";
+            if (!strcmp(key,"InvulnerableDisplay.Others.Pips")) value="10,11";
+            if (!strcmp(key,"ProgressDisplay.Buildings.PipsShape")) value="tower";
+            if (!strcmp(key,"ProgressDisplay.Others.PipsShape")) value="mobile.shp";
+            if (!strcmp(key,"TemporalLifeDisplay.Others.Offset")) value="-2,5";
+        } else if (layer==YR_INI_MAP) {
+            if (!strcmp(key,"InvulnerableDisplay.Buildings.Pips")) value="12,13";
+            if (!strcmp(key,"InvulnerableDisplay.Others.Pips")) value="x,14";
+            if (!strcmp(key,"MainSWProgressDisplay")) value="no";
+            if (!strcmp(key,"TemporalLifeDisplay.Buildings.Pips")) value="15";
+        }
+        return std::snprintf(out,size,"%s",value);
+    };
+    constexpr int defaults[]={0,5,17,18,5,4,17,5};
+    constexpr int frames[]={0,5,10,11,12,13,17,15};
+    for (int k=YR_PROGRESS_SUPER;k<=YR_PROGRESS_BUILDING_TEMPORAL;++k) {
+        YR_FactoryStyleV1 bar{};
+        progress(nullptr,k,&bar);
+        Verify(!bar.enabled && bar.visibility==7 && bar.frame==defaults[k] &&
+            !strcmp(bar.shape,"pips.shp"),"legacy progress defaults");
+        progress(&input,k,&bar);
+        const bool mobile=k==YR_PROGRESS_UNIT_FORCE || k==YR_PROGRESS_UNIT_IRON || k==YR_PROGRESS_UNIT_TEMPORAL;
+        Verify(bar.enabled==(k!=YR_PROGRESS_SUPER) && bar.frame==frames[k] &&
+            !strcmp(bar.shape,mobile ? "mobile.shp":"tower.shp") &&
+            bar.x==(k==YR_PROGRESS_UNIT_TEMPORAL ? -2:0) && bar.y==(k==YR_PROGRESS_UNIT_TEMPORAL ? 5:0),
+            "separate progress styles, map precedence, invalid pair retains both rule frames");
+    }
+    YR_FactoryStyleV1 unknown{};unknown.enabled=1;
+    progress(&input,YR_PROGRESS_BUILDING_TEMPORAL+1,&unknown);
+    Verify(!unknown.enabled && !unknown.shape[0],"unknown progress clears output");
+    progress(&input,YR_PROGRESS_UNIT_FORCE,nullptr);
     Verify(api.configure != nullptr, "factory bars configure ABI");
     YR_FactoryStyleV1 style{};
     api.configure(nullptr,&style);
@@ -85,4 +126,25 @@ static void CheckFactoryBars(const YR_FactoryBarsV1& api)
     settings.rules.pips = "$12";
     api.configure(&cfg,&style);
     Verify(style.frame == 12, "factory bars dollar prefix");
+
+    // X171: observers bypass the house mask in the native overlay only.
+    settings={};
+    settings.rules={"yes","self"};
+    api.configure(&cfg,&style);
+    Verify(style.enabled && style.visibility==1,"yard progress self");
+    settings.map.visibility="observer";
+    api.configure(&cfg,&style);
+    Verify(style.enabled && !style.visibility,"yard progress no ordinary viewer");
+    settings.map.visibility=" Allies, observer ";
+    api.configure(&cfg,&style);
+    Verify(style.enabled && style.visibility==3,"yard progress allies include owner");
+    settings.map.visibility="enemies";
+    api.configure(&cfg,&style);
+    Verify(style.enabled && style.visibility==4,"yard progress enemies exclude owner");
+    settings.map.visibility="owner,,enemies";
+    api.configure(&cfg,&style);
+    Verify(style.enabled && style.visibility==1,"invalid map list preserves owner");
+    settings.map={"no","all"};
+    api.configure(&cfg,&style);
+    Verify(!style.enabled && style.visibility==7,"visibility never enables missing progress");
 }

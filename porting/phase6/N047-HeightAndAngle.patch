@@ -1,0 +1,53 @@
+--- a/src/parabola_path.h
++++ b/src/parabola_path.h
+@@ -31,9 +31,11 @@
+         if (c.flag("Floater",0)) gravity*=.5;
+         rise=c.number("Trajectory.Parabola.ThrowHeight",600,1,32767);
+         double angle=c.real("Trajectory.Parabola.LaunchAngle",30.,-360.,360.);
+-        if ((mode==HeightAndAngle && (angle<=0. || angle>=90.)) ||
+-            (mode==SpeedAndAngle && std::abs(angle)>=90.)) angle=30.;
++        if (mode==SpeedAndAngle && std::abs(angle)>=90.) angle=30.;
+         radians=angle*std::numbers::pi/180.;
++        // Mix checks BulletExt::Epsilon in radians before dividing by tan.
++        if (mode==HeightAndAngle && (radians<=1.e-10 || angle>=90.))
++            radians=std::numbers::pi/6.;
+         threshold=c.real("Trajectory.Parabola.DetonationAngle",-90.,-360.,360.);
+         trigger=c.number("Trajectory.DetonationHeight",-1,-1,32767);
+         early=c.flag("Trajectory.EarlyDetonation",0)!=0;
+--- a/tests/p07_speed.inc
++++ b/tests/p07_speed.inc
+@@ -55,8 +55,34 @@
+         v.dx==10112 && v.dy==16512 && v.count==832,"P07 arc enters 32-lepton radius on step 85 and snaps");
+ }
+ 
++static void CheckP07HeightAngle()
++{
++    using PhobosSimulation::ParabolaPath;
++    struct Input { const char* angle; } input{"0.000000005"};
++    YR_SidebarConfigV2 cfg{"",&input,[](void* user,uint32_t layer,const char*,
++            const char* key,char* buf,uint32_t cap)->int32_t {
++        if (layer!=YR_INI_MAP) return 0;
++        const char* value=!std::strcmp(key,"Trajectory.Parabola.OpenFireMode") ? "HeightAndAngle" :
++            !std::strcmp(key,"Trajectory.Parabola.LaunchAngle") ? static_cast<Input*>(user)->angle : nullptr;
++        return value ? std::snprintf(buf,cap,"%s",value) : 0;
++    },nullptr};
++    const PhobosRules::Rules rules{cfg,"ArcHA"};
++    YR_BEventV1 e{sizeof(e)};
++    e.stage=YR_B_INITIAL;e.position={10,10,1000};
++    e.data.flight.destination={410,10,1000};e.data.flight.warhead=90;
++    YR_BReplyV1 v{sizeof(v)};
++    ParabolaPath arc;
++    Verify(arc.read(rules) && arc.launch(e,v) && v.value==YR_B_MANAGED &&
++        std::abs(v.vx-60.*std::sqrt(3.))<1.e-10 && v.vz==61.5,"P07 HeightAndAngle tiny radians use 30 degrees");
++    input.angle="0.000000006";
++    ParabolaPath over;
++    Verify(over.read(rules) && over.radians>1.e-10 && over.radians<1.1e-10 &&
++        !over.launch(e,v),"P07 HeightAndAngle above epsilon keeps fast arc guard");
++}
++
+ static void CheckP07SpeedGravity()
+ {
++    CheckP07HeightAngle();
+     CheckP07ArcCoordinate();
+     using PhobosSimulation::ParabolaPath;
+     // Same geometry as ARC0. Only the projectile gravity and Floater change.

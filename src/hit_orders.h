@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "yrpp_b_api.h"
+#include "scale_runtime.h"
+#include <string>
+#include <vector>
+#include <unordered_map>
+#include <unordered_set>
+namespace PhobosSimulation {
+struct HitOrders {
+    struct Reflection {
+        std::string name;
+        unsigned kinds{},terrain{},houses=15;
+        bool full{},shared{};
+        int damage{};
+        double chance{};
+    };
+    // Mix Detonate.cpp 184-188,337,363. Shared rolls precede local ones.
+    // Shared crit comes first, per-target crit last. Actions keep their own order.
+    struct Samples {
+        bool critFirst;
+        unsigned count{},shared{};
+        bool hit(const YR_BEventV1& e,bool crit,bool reuse,double chance) noexcept {
+            ++count;
+            shared+=reuse;
+            if (e.current!=YR_B_ROLLS_READY) return false;
+            const auto& p=e.data.trigger_plan;
+            const unsigned slot=p.count==2 && crit!=critFirst ? 1u : 0u;
+            return p.samples && slot<p.count && p.samples[slot]>=0. && p.samples[slot]<=1. &&
+                p.samples[slot]<=chance;
+        }
+    };
+    struct Rule {
+        Reflection bounce;
+        PhobosScale::Hit filter{};
+        bool sell{},force{},pack{},attack{},real{};
+        int bypass{};
+        std::vector<int> launch;
+    };
+    struct Crit {
+        double chance{},above{},below{};
+        std::string warhead;
+        int damage{};
+        bool full{},perTarget{};
+    };
+    struct Ability {unsigned immune{},boost{};double multiplier=1.;};
+    std::unordered_map<int,Crit> crits;
+    std::unordered_map<uint64_t,Ability> abilities;
+    bool critInvalid{},hasBoost{};
+    struct Detonation {std::string name;int damage;uint32_t action;};
+    std::unordered_map<int,Detonation> detonations;
+    struct Extra {int index,damage{};bool full{};};
+    struct ExtraPlan {std::vector<Extra> rows;double chance=-1.;bool dummy{};};
+    std::unordered_map<int,ExtraPlan> extras;
+    struct Shot {std::string name;unsigned kinds{},houses=15;int damage{};};
+    struct Pair {Shot atVictim,atSource;};
+    struct Death {int id,kind;YR_BKillV1 kill;YR_BHouseV1 owner;};
+    std::unordered_map<int,Pair> pairs;
+    std::unordered_map<uint64_t,std::unordered_set<std::string>> suppression;
+    std::unordered_map<uint64_t,Death> pending;
+    int frame=-1;
+    uint64_t handler{},killed{},generation{};
+    std::unordered_map<std::string,int> supers;
+    std::unordered_map<int,Rule> rules;
+    YR_BPayloadV1 actions[YR_B_MAX_ACTIONS]{};
+    void reset(){supers.clear();rules.clear();pairs.clear();suppression.clear();pending.clear();frame=-1;generation=0;detonations.clear();extras.clear();crits.clear();abilities.clear();critInvalid=hasBoost=false;}
+};
+}

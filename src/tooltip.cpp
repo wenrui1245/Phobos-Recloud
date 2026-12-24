@@ -2,6 +2,7 @@
 // Phobos-Mix Misc/PhobosToolTip.cpp. The host supplies actual build/recharge
 // ticks and localized descriptions. No synthetic engine objects are needed.
 #include "../sdk/tooltip_api.h"
+#include "phase3_rule_text.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -15,9 +16,10 @@ struct Reader {
     char text[256]{};
     const char* get(uint32_t src, const char* section, const char* key) {
         text[0] = 0;
-        if (section && *section && cfg.read)
-            cfg.read(cfg.context,src,section,key,text,sizeof(text));
-        text[sizeof(text)-1] = 0;
+        if (section && *section && cfg.read) {
+            const auto n=cfg.read(cfg.context,src,section,key,text,sizeof(text));
+            if (n<=0 || size_t(n)>=sizeof(text)-1 || text[n] || std::memchr(text,0,n)) text[0]=0;
+        }
         return text;
     }
     bool flag(const char* key, bool player = false, bool fallback = false) {
@@ -28,9 +30,8 @@ struct Reader {
     }
     int number(int src, const char* section, const char* key, int fallback) {
         const auto* v = get(src,section,key);
-        char* end{};
-        const auto n = strtol(v,&end,10);
-        return end == v || *end ? fallback : int(n);
+        int32_t n{};
+        return PhobosRules::Text::ParseInt(v,n) ? n : fallback;
     }
     static bool valid(const char* v) {
         return *v && _stricmp(v,"<none>") && _stricmp(v,"none");
@@ -56,6 +57,7 @@ struct Reader {
 constexpr int MaxRadius = 64;
 float __cdecl BlurSize(const YR_SidebarConfigV2* cfg)
 {
+    if (!cfg || !cfg->read) return 0;
     Reader read{*cfg};
     if (!read.flag("ToolTipBlur",true)) return 0;
     const auto setting = [&](const char* section, float fallback) {
@@ -123,7 +125,10 @@ void __cdecl BlurRGB565(uint16_t* pixels, int width, int height, int pitch, floa
 
 void __cdecl Configure(const YR_SidebarConfigV2* cfg, PhobosTipOptions* out)
 {
+    if (!out) return;
     *out = {};
+    const YR_SidebarConfigV2 empty{};
+    if (!cfg) cfg=&empty;
     Reader read{*cfg};
     out->enabled = read.flag("ExtendedToolTips");
     out->descriptions = read.flag("ToolTipDescriptions",true,true);
@@ -140,11 +145,14 @@ void __cdecl Configure(const YR_SidebarConfigV2* cfg, PhobosTipOptions* out)
 }
 void __cdecl Keys(const YR_SidebarConfigV2* cfg, uint32_t source, const char* section, PhobosTipKeys* out)
 {
+    if (!out) return;
+    if (source!=YR_INI_MAP) *out={};
+    if (!cfg || !cfg->read || (source!=YR_INI_RULES && source!=YR_INI_MAP)) return;
     Reader read{*cfg};
     auto set = [&](const char* key, char (&buf)[128]) {
         const auto* v = read.get(source,section,key);
         if (source == YR_INI_MAP) {
-            if (!*v) return;
+            if (!*v || std::strlen(v)>=sizeof(buf)) return;
             if (!Reader::valid(v)) { strcpy_s(buf,"<none>"); return; }
         }
         strcpy_s(buf,Reader::valid(v) && std::strlen(v) < sizeof(buf) ? v : "");
@@ -156,7 +164,7 @@ void __cdecl Format(const PhobosTipOptions* o, const PhobosTipValues* v, wchar_t
 {
     if (!out || !n) return;
     out[0] = 0;
-    if (!v->name || !*v->name) return;
+    if (!o || !v || !v->name || !*v->name) return;
     size_t used = 0;
     auto append = [&](const wchar_t* fmt, auto... args) {
         if (used >= n-1) return;

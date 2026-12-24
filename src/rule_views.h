@@ -3,6 +3,7 @@
 #include "phobos_rule_views.h"
 
 namespace PhobosRules {
+bool pursuit(const YR_SidebarConfigV2&,const char*,uint32_t&);
 int32_t __cdecl trigger_rules(const YR_SidebarConfigV2* cfg, const char* section, PH_TriggerRulesV1* out, uint32_t bytes);
 int32_t __cdecl bind_defense(const YR_SidebarConfigV2* cfg, const char* section, PH_BindDefenseV1* out, uint32_t bytes);
 int32_t __cdecl combat_rules(const YR_SidebarConfigV2* cfg, const char* section, PH_CombatRulesV1* out, uint32_t bytes);

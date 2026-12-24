@@ -40,9 +40,4 @@ typedef struct YR_TextActionV1 {
 #pragma pack(pop)
 #ifdef __cplusplus
 }
-#if defined(YR_MODERN_BUILD)
-namespace GameExtensions {
-inline YR_CinemaFrameV1 CinemaFrame{};
-}
-#endif
 #endif

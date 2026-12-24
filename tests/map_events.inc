@@ -107,6 +107,13 @@ static void CheckMapEvents(const PhobosMapEventsV1* api,
            f.type_calls==2,"606 rejects invalid and empty effects");
     missing=ops; missing.matches_type=nullptr;
     verify(!eval(&missing,606,0,"FX"),"606 requires effect callback");
+    f={};f.type_result=1;
+    verify(eval(&ops,606,-1,"FX")==1,"fresh activation");
+    f.type_result=0;
+    verify(eval(&ops,606,-1,"FX")==0,"removal cannot reuse positive match");
+    f.type_result=1;
+    verify(eval(&ops,606,-1,"FX")==1 && f.type_calls==3 && !f.house_calls,
+        "reactivation asks host again without a cached event");
 
     // Unsupported event IDs return 0 without invoking callbacks.
     f = {}; f.owns_result = f.house_result = f.type_result = f.list_result = 1;

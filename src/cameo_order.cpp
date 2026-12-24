@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Phobos-Mix Misc/Hooks.UI.cpp, StripClass_OperatorLessThan hooks.
-#include "../sdk/cameo_order.h"
+#include "cameo_order_api.h"
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+
+namespace PhobosSimulation {void StageMeal(const YR_SidebarConfigV2*,const char*) noexcept;}
 
 namespace {
 bool ReadKey(const YR_SidebarConfigV2& cfg, uint32_t source, const char* section, const char* key,
@@ -19,6 +21,7 @@ bool ReadKey(const YR_SidebarConfigV2& cfg, uint32_t source, const char* section
 
 int32_t __cdecl ByName(const YR_SidebarConfigV2* cfg)
 {
+    PhobosSimulation::StageMeal(nullptr,nullptr);
     if (!cfg) return 0;
     char text[32];
     for (const auto source : {YR_INI_MAP, YR_INI_RULES}) {
@@ -33,6 +36,7 @@ int32_t __cdecl ByName(const YR_SidebarConfigV2* cfg)
 
 void __cdecl Read(const YR_SidebarConfigV2* cfg, const char* section, PhobosCameoCountry resolve, PhobosCameoKeyV1* out)
 {
+    PhobosSimulation::StageMeal(out ? cfg : nullptr,section);
     if (!out) return;
     *out = {};
     if (!cfg) return;

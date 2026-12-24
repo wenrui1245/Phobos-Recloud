@@ -9,6 +9,7 @@
 #include <charconv>
 #include <cerrno>
 #include <cmath>
+#include <cfloat>
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
@@ -400,9 +401,156 @@ uint32_t __cdecl ConfigurePowerPlantDamage(const YR_SidebarConfigV2* config, con
 }
 }
 
+namespace {
+#include "p02_land.inc"
+// Typed reads are rules+map views valid only during binding. Resolve global
+// defaults before individual overrides, including explicit false values.
+// Mix WarheadType/Hooks.cpp uses the live attacker, then the firing
+// house. The host owns the eligibility check and the research bitset.
+int32_t __cdecl Research(const YR_BindSourceV1* src,const char* warhead,int32_t* mode) noexcept
+{
+    if (!src || !src->number || !warhead || !*warhead || !mode) return 0;
+    const int value=src->number(src->context,YR_RULE_VALUE,warhead,"ReverseEngineer",YR_BOOLEAN,0);
+    if (value!=0 && value!=1) return 0;
+    *mode=value ? PH_RESEARCH_ATTACKER_OR_HOUSE : PH_RESEARCH_NONE;
+    return 1;
+}
+int32_t __cdecl TypePlan(const YR_BindSourceV1* src,const char* id,int32_t kind,
+    uint32_t facts,PH_TypePlanV1* out) noexcept
+{
+    if (!src || !src->number || !id || !*id || !out || out->struct_size<sizeof(*out) ||
+        (kind!=YR_TECHNO_INFANTRY && kind!=YR_TECHNO_UNIT &&
+         kind!=YR_TECHNO_AIRCRAFT && kind!=YR_TECHNO_BUILDING)) return 0;
+    auto flag=[&](const char* section,const char* key,int fallback) {
+        return src->number(src->context,YR_RULE_VALUE,section,key,YR_BOOLEAN,fallback);
+    };
+    auto inherited=[&](const char* section,const char* key,int fallback) {
+        return flag(id,key,flag(section,key,fallback));
+    };
+    auto number=[&](const char* key,int fallback) {
+        return src->number(src->context,YR_RULE_VALUE,id,key,YR_INTEGER,fallback);
+    };
+    PH_TypePlanV1 p{sizeof(p)};
+    if (facts&PH_FACT_GATTLING) {
+        const int below=number("RateDown.Cover.AmmoBelow",-2);
+        const int rate=number("RateDown.Cover.Value",0);
+        // The ABI offers one opaque key and no per-ruleset destructor. Pack
+        // exact pairs only. Wider INI values stay on the host's full-int path.
+        if (below>=INT16_MIN && below<=INT16_MAX && rate>=INT16_MIN && rate<=INT16_MAX) {
+            p.decay_key=int32_t((uint32_t(uint16_t(below))<<16)|uint16_t(rate));
+            p.delay=number("RateDown.Delay",0);
+            p.present|=PH_PLAN_DECAY;
+        }
+    }
+    p.sync_owner=inherited("General","Passengers.SyncOwner",0);
+    p.revert_owner=inherited("General","Passengers.SyncOwner.RevertOnExit",1);
+    if (unsigned(p.sync_owner|p.revert_owner)<=1) p.present|=PH_PLAN_OWNER;
+    p.shared=flag(id,"Ammo.Shared",0);
+    if (unsigned(p.shared)<=1) {
+        p.group=p.shared ? number("Ammo.Shared.Group",-1) : -1;
+        p.present|=PH_PLAN_SHARE;
+    }
+    if (kind==YR_TECHNO_INFANTRY) {
+        p.auto_deploy=inherited("General","InfantryAutoDeploy",0);
+        if (unsigned(p.auto_deploy)<=1) p.present|=PH_PLAN_AUTO;
+        if (src->real) {
+            const bool crawl=(facts&PH_FACT_CRAWLS)!=0;
+            const double base=src->real(src->context,"General",
+                crawl ? "ProneSpeed.Crawls" : "ProneSpeed.NoCrawls",crawl ? 0.67 : 1.5);
+            p.prone=src->real(src->context,id,"ProneSpeed",base);
+            if (std::isfinite(p.prone) && p.prone>=0) p.present|=PH_PLAN_PRONE;
+        }
+    }
+    if (kind==YR_TECHNO_UNIT || kind==YR_TECHNO_BUILDING) {
+        p.keep_iron=inherited("CombatDamage","IronCurtain.KeptOnDeploy",1);
+        p.keep_force=inherited("CombatDamage","ForceShield.KeptOnDeploy",0);
+        if (unsigned(p.keep_iron|p.keep_force)<=1) p.present|=PH_PLAN_PROTECTION;
+    }
+    if (kind==YR_TECHNO_UNIT) {
+        if (src->real) {
+            p.keep_target=flag(id,"KeepTargetOnMove",0);
+            p.weapon=number("KeepTargetOnMove.Weapon",-1);
+            p.no_pursuit=flag(id,"KeepTargetOnMove.NoMorePursuit",1);
+            const double cells=src->real(src->context,id,"KeepTargetOnMove.ExtraDistance",0.);
+            // Only the host knows the slot count and actual weapon availability.
+            if (unsigned(p.keep_target|p.no_pursuit)<=1 && p.weapon>=-1 &&
+                    cells>=-65536. && cells<=65536.) {
+                p.distance=int32_t(std::nearbyint(cells*256.));
+                p.present|=PH_PLAN_TARGET;
+            }
+        }
+        if (src->real) {
+            const double base=src->real(src->context,"General","HarvesterDumpAmount",0.);
+            const double cap=src->real(src->context,id,"HarvesterDumpAmount",base);
+            if (std::isfinite(cap) && cap<=FLT_MAX) {
+                p.dump_limit=cap>0 ? float(cap) : 0.f;
+                p.present|=PH_PLAN_DUMP;
+            }
+        }
+        if ((facts&PH_FACT_SIMPLE) && BindDeploymentLand(*src,id,p)) {
+            p.check_path=flag(id,"IsSimpleDeployer.ConsiderPathfinding",0);
+            p.block_buildings=flag(id,"IsSimpleDeployer.DisallowOnBuildings",0);
+            if (unsigned(p.check_path|p.block_buildings)<=1) p.present|=PH_PLAN_LAND;
+        }
+        p.empty_hold=flag(id,"Deploy.NoTiberium",0);
+        if (unsigned(p.empty_hold)<=1) p.present|=PH_PLAN_ORE;
+        p.auto_min=number("Ammo.AutoDeployMinimumAmount",-1);
+        p.auto_max=number("Ammo.AutoDeployMaximumAmount",-1);
+        p.unlock_min=number("Ammo.DeployUnlockMinimumAmount",-1);
+        p.unlock_max=number("Ammo.DeployUnlockMaximumAmount",-1);
+        p.delta=number("Ammo.AddOnDeploy",0);
+        if (p.auto_min>=-1 && p.auto_max>=-1 && p.unlock_min>=-1 && p.unlock_max>=-1)
+            p.present|=PH_PLAN_AMMO;
+    }
+    if (kind==YR_TECHNO_AIRCRAFT) {
+        const auto delay=[&](const char* key) {
+            return number(key,src->number(src->context,YR_RULE_VALUE,"General",key,YR_INTEGER,5));
+        };
+        p.drop=delay("ParadropDelay");
+        p.drop_end=delay("ParadropEndDelay");
+        if (p.drop_end<0) p.drop_end=-1;
+        if (p.drop>=0) p.present|=PH_PLAN_DROP;
+    }
+    if (src->real && (kind==YR_TECHNO_AIRCRAFT || kind==YR_TECHNO_UNIT)) {
+        const double multiplier=src->real(src->context,id,"CrashSpin.Multiplier",1.);
+        if (std::isfinite(multiplier) && std::abs(multiplier)<=3.4028234663852886e38) {
+            p.spin=float(multiplier);
+            p.present|=PH_PLAN_SPIN;
+        }
+    }
+    if (!p.present) return 0;
+    *out=p;
+    return 1;
+}
+
+int32_t __cdecl DecayRate(int32_t key,int32_t ammo,int32_t,int32_t* rate) noexcept
+{
+    // Mix Techno/Hooks.Misc.cpp uses <= in both decay paths.
+    if (!rate || ammo>int16_t(uint32_t(key)>>16)) return 0;
+    *rate=int16_t(key);
+    return 1;
+}
+
+int32_t __cdecl ShareAmmo(int32_t carrier,int32_t rider) noexcept
+{
+    // Mix Techno/Body.Update.cpp: only the carrier may act as a wildcard.
+    return carrier<0 || carrier==rider;
+}
+
+int32_t __cdecl StopPlanning(const YR_BindSourceV1* src,int32_t* out) noexcept
+{
+    if (!src || !src->number || !out) return 0;
+    const auto stop=src->number(src->context,YR_RULE_VALUE,"General","StopPlanningOnEnter",YR_BOOLEAN,1);
+    if (unsigned(stop)>1) return 0;
+    *out=stop;
+    return 1;
+}
+}
+
+const YR_BuildingPolicyV1* BuildingPolicyAPI();
 extern "C" const PhobosTechnoPolicyV1* PhobosTechnoPolicyAPI()
 {
-    static const PhobosTypeRulesV1 policy{{
+    static const PH_TypePlanRulesV1 policy{{{
         sizeof(policy),1,Configure,ConfigureGlobal,ConfigureWarhead,ConfigureCrates,ConfigureWeapon,ConfigureTimers,
         ConfigureCrateReroll,ConfigureWallDamage,ConfigureEngineerRepair,
         PH_TECHNO_CAP_ENGINEER_REPAIR | PH_TECHNO_CAP_NO_KICK_OUT_PASSENGERS |
@@ -424,8 +572,54 @@ extern "C" const PhobosTechnoPolicyV1* PhobosTechnoPolicyAPI()
         PhobosRules::impact_rules,
         PhobosRules::attachment_rules,
         PhobosRules::visibility_rules,
-        PhobosRules::relation_rules};
-    return &policy.base;
+        PhobosRules::relation_rules,BuildingPolicyAPI()},
+        TypePlan,ShareAmmo,DecayRate,Research,nullptr,StopPlanning,
+        [](const PH_LayerInputV1* in,int32_t* out)->int32_t {
+            if (!in || in->struct_size<sizeof(*in) || !in->read || !out) return 0;
+            if (in->operation==PH_LAYER_UPDATES) {
+                if (unsigned(in->previous)>7) return 0;
+                const auto read=[&](const char* key,int bit) {
+                    return in->read(in->context,"General",key,(in->previous>>bit)&1,1);
+                };
+                const int occupier=read("UpdateInLimbo.Occupier",0);
+                const int passenger=read("UpdateInLimbo.NormalPassenger",1);
+                const int parasite=read("UpdateInLimbo.Parasite",2);
+                if (unsigned(occupier|passenger|parasite)>1) return 0;
+                *out=occupier|(passenger<<1)|(parasite<<2);
+                return 1;
+            }
+            if (in->operation==PH_LAYER_SIGHT) {
+                // Mix Rules/Body.cpp:102,651. Carry the signed INI setting
+                // across layers. The host applies positive deltas once to
+                // positive base sight, with its native map limit.
+                *out=in->read(in->context,"General","ExtraSight",in->previous,0);
+                return 1;
+            }
+            if (in->operation==PH_LAYER_ROTATION) {
+                if (!in->section || !*in->section || unsigned(in->previous)>3) return 0;
+                // Boolean readers normalize every nonzero fallback to true.
+                // Opposite defaults distinguish explicit false from absence.
+                const auto read=[&](int fallback) {
+                    return in->read(in->context,in->section,"JumpjetRotateOnCrash",fallback,1);
+                };
+                const int lo=read(0),hi=read(1);
+                if (unsigned(lo)>1 || unsigned(hi)>1 || lo>hi) return 0;
+                if (lo==hi) *out=2|lo;
+                else if (in->previous&2) *out=in->previous;
+                else {
+                    const int global=in->read(in->context,"JumpjetControls","RotateOnCrash",in->previous,1);
+                    if (unsigned(global)>1) return 0;
+                    *out=global;
+                }
+                return 1;
+            }
+            if (in->operation!=PH_LAYER_TRAFFIC || unsigned(in->previous)>1) return 0;
+            const auto value=in->read(in->context,"General","ExtendedScatterAction",in->previous,1);
+            if (unsigned(value)>1) return 0;
+            *out=value;
+            return 1;
+        }};
+    return &policy.base.base;
 }
 
 namespace {
@@ -439,7 +633,8 @@ PhobosPlacement::ExtraRules extra;
 bool checkExtra{};
 int32_t __cdecl keepList(const char* key) noexcept {
     return key && (!_stricmp(key,allowed) || !_stricmp(key,disallowed) ||
-        !_stricmp(key,allowedExtra) || !_stricmp(key,deniedExtra));
+        !_stricmp(key,allowedExtra) || !_stricmp(key,deniedExtra) ||
+        !_stricmp(key,"FactoryPlant.AllowTypes") || !_stricmp(key,"FactoryPlant.DisallowTypes"));
 }
 int32_t __cdecl beginExtra(const YR_SidebarConfigV2* cfg) noexcept {
     extra.clear();

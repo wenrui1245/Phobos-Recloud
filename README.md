@@ -1,5 +1,7 @@
 # Phobos-x64
 
+[第六阶段交接记录](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/phase6/README.md) · 2026-12-24 的交接基线为 W130，模拟配置为 `0x0006003400000074`。组合弹道的实机速度检查仍有差异。
+
 **Phobos-x64 是为 ra2-decomp 原生 64 位引擎独立重写的扩展，与 [Phobos 官方项目](https://github.com/Phobos-developers/Phobos) 及其开发团队没有隶属关系。** 本分支由独立维护者开发和发布。
 
 重写过程中借鉴了 Phobos 和 Phobos-Mix 的源代码，因此本分支沿用 [GNU GPL v3 或后续版本](LICENSE.md)（GPL-3.0-or-later）开源，并保留原作者和贡献者的版权声明。
@@ -27,7 +29,7 @@ DLL 输出到 `build/v145-x64/Release/Phobos-x64.dll`。独立编译使用 [SDK 
 如果引擎位于同级 ra2-decomp，先构建对应的 Release 引擎，再从本仓库执行下面的路径检查。换成独立游戏数据目录后去掉 `-CheckOnly` 可以启动。
 
 ```powershell
-..\ra2-decomp\tools\start-phobos-x64.ps1 -GameDir 'D:\CnC：War of Dawn vR1.0.0' -PluginPath '.\build\v145-x64\Release\Phobos-x64.dll' -CheckOnly
+..\ra2-decomp\tools\start-phobos-x64.ps1 -GameDir $env:YR_GAME_DIR -PluginPath '.\build\v145-x64\Release\Phobos-x64.dll' -CheckOnly
 ```
 
 引擎可通过 `cmake --preset v145-x64 -DYR_PHOBOS_DIR=../Phobos-x64` 显式启用联合构建。DLL 始终使用本仓库的 SDK，联合构建时输出到引擎 Release 目录。引擎内的测试链接真实宿主，独立测试从导出入口加载 DLL。修改接口时保持 V2 前缀和调用约定，更新 SDK 快照并分别跑两组测试。
@@ -77,6 +79,20 @@ DLL 输出到 `build/v145-x64/Release/Phobos-x64.dll`。独立编译使用 [SDK 
 ### 选中信息
 
 单位节可填写 SelectedInfo.UpperType、BelowType、CameoType 及对应的 UpperIndex、BelowIndex、CameoIndex，所有键都使用 SelectedInfo. 前缀。支持 Health、Ammo、Passengers、Storage、Tiberium、MindControl、Spawns、Experience、Occupants、GattlingStage、ROF、Reload、SpawnTimer、GattlingTimer、ProduceCash、SuperWeapon、IronCurtain、TemporalLife 和 FactoryProcess。计时数据取自原生计时器，无法取得总时长时显示占位。SuperWeapon 使用原生两个槽位。Art 图像节可填写 CameoPCX.SelectedInfo，图像为 60×48 的 PCX。
+
+### 选中与部署
+
+在 ra2md.ini 的 [Phobos] 节，`PrioritySelectionFiltering` 与 `PriorityDeployFiltering` 分别控制框选和部署优先级，默认都为 yes。选中闪烁还需启用 `ShowFlashOnSelecting`（默认 no），并在规则 [AudioVisual] 填写正数 `SelectionFlashDuration`。
+
+以下为 rulesmd.ini 的可选设置。地图同名键优先。
+
+- 类型节 `LowSelectionPriority=yes` 仅在同一选框内有其他可选的普通优先级对象时生效。单独框选低优先级对象仍可选中。
+- [General] 的 `BuildingTypeSelectable=yes` 允许建筑同型选择，保留所属方、禁选和当前状态检查。默认 no。
+- 混选部署时，类型节 `HighDeployPriority=yes` 优先于普通类型，普通类型优先于 `LowDeployPriority=yes`。全部为低优先级时可以一起部署。比较范围包括选区中不能部署的类型。两个标签默认 no，请勿同时启用。
+- 类型节 `DeployForbidTypes=TYPE1,TYPE2` 禁止本类型与列出的类型混选时部署。关闭部署优先级仍执行禁配，单选不受影响。万花镜的路径点预览和点击沿用同一结果。
+- [General] 的 `SetTabBySelectingFactory=yes` 打开选厂切页，建筑节 `SetTabBySelecting` 可指定页签。使用宿主当前的四页或六页布局。
+
+这些规则在场景配置时读取。缺少服务或字段时相应功能采用原有行为。当前按离线非录像路径验证。配套引擎存档格式 59、布局 0x6400005b，须新开对局。
 
 ## P04 类型规则与存档兼容性
 
@@ -168,6 +184,8 @@ P5TEST=2,504,0,1234,2,512,0,1,A,501,0,1234,1,-2,0,0,A
 存档保留局部、全局和战役重试时继承的全局值。读档需要相同版本的变量服务。此版本未移植将变量另存为外部 INI、横幅或任务计时器的功能。
 
 ## P05 小队命令与地图动作
+
+脚本 `24,索引` 使用 EVA 条目本身的类型与优先级。小队规则可用时请求播放，随后立即进入下一步。负值、越界、无音频或缺少服务均不会卡住小队。
 
 以下写法用于小队引用的脚本节。脚本按行推进，保持原有编号。示例让已编好的运输队装载、集结并短时警戒。飞机补弹可以单独作为下一轮出击前的一步。
 
@@ -1096,4 +1114,20 @@ PowerPlant.DamageFactor=1.0 ; floating point or percent，默认 1
 
 [超时空小队脚本 10104](src/team_chrono.cpp) 已用 [CoordStruct](sdk/yrpp_coord.hpp) 计算 XY 距离，保留偏移计算中的小数，最终才转为地格。`CellClass::Coord2Cell` 在转换时会截断，不能用于提前取整。该改动无新增 DLL 依赖或宿主调用。
 
-[帧计时器](sdk/yrpp_timer.hpp) 要求显式传入模拟帧。[目标筛选](sdk/yrpp_target.hpp) 使用调用者提供的已知事实。Phobos 走 `YRpp::EnumFunctions`，万花镜的阵营位定义有差异，禁止直接互转。这两项目前只在 SDK 测试中验证。
+[帧计时器](sdk/yrpp_timer.hpp) 要求显式传入模拟帧。[目标筛选](sdk/yrpp_target.hpp) 使用调用者提供的已知事实。Phobos 走 `YRpp::EnumFunctions`，万花镜的阵营位定义有差异，禁止直接互转。普通版工程师突袭通过 `ReviewAt` 保持 20 帧复查、1200 帧优先超时。宿主保留原生选址、发令和读档职责。
+
+## S5–S9 本地联调
+
+`YRPP_S1_PROBE=ON` 额外导出 `YRPP_CellEligible` 和 `YRPP_ReadArea`，普通构建关闭。测试函数使用[随附的单格筛选](sdk/yrpp_cell.hpp)，对照旧版 `src/Utilities/EnumFunctions.cpp` 的 `AreCellAndObjectsEligible`。空格判断先看顶层链首，再逐个核对地面对象。Phobos 掩码 9 允许本人和被动国家，保留与万花镜普通掩码的差异。
+
+[读取表](sdk/techno_ref_api.h) 保留 40 字节前缀，48 字节可读所属方关系，56 字节可按层读一格，64 字节可读半径 0～3 的分层方格。多格占用按首次出现排序，保留每个对象的占格位图。仅在离线模拟期间使用。旧表、缺失服务或断开连接时，缺少的操作返回不可用。查询失败时不能使用筛选结果。对象引用仅供本局重新解析，不能写入存档。效果摘要按当前对象重新读取，受控易主、效果命令、场景变量及随机采样均由宿主授权和验证，普通 DLL 未增加命令提交或逐帧订阅。
+
+## S10–S15 SDK 试移植
+
+[规则读取](src/rule_views.cpp)通过[随附 SDK](sdk/yrpp_ini.hpp)处理规则和地图覆盖，保留字段的有效位、字符串及百分数语义。小队脚本 10100、10101、10102 使用[同步成员游标](sdk/yrpp_events.hpp)。每次选中一名成员至多提交一个决定。领队选择及跟随仍分两次，由宿主处理停机、返航和任务提交。仅联调版导出 `YRPP_ReadStatus`，普通版没有新增导出。原清单状态和玩法开关不变。
+
+## 第六阶段独立验证
+
+随仓公开头对齐 YRpp-x64 SDK 6.0.26。默认 x64 Release 仅需本仓源码与 VS2026 v145。在独立构建目录开启 BUILD_TESTING 后运行 CTest。生命周期测试默认仅加载 Phobos，如需显式联调可向 yr_phobos_lifetime.exe 依次传入 Phobos 和可选协作 DLL 的绝对路径，测试会分别用两种顺序装载并断开双方。测试不启动游戏。
+
+当前实现与离线边界见[逐项清单](PORTING-CHECKLIST.md)和[实际服务表](PORTING-IDS.md)。不接管通用寻路优化与战争迷雾底层修复。联机、回放、存读档及实机表现需独立验证。

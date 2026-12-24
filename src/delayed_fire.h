@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "yrpp_a_api.h"
+#include "yrpp_a_refs_api.h"
+#include <array>
+#include <cstring>
+#include <map>
+#include <unordered_map>
+namespace PhobosSimulation {
+struct DelayedFire {
+    struct Rule {
+        char anim[96]{},transport[96]{};
+        int low{},span{},flags{};
+        std::array<int,3> offset{};
+        bool skip{},initial{},remove{},pause{};
+    };
+    struct Timer {int type,house,owner,weapon,slot,shot,start,duration;};
+    struct Saved {YR_SavedActorV1 actor;YR_SavedObjectV1 anim;Timer timer;};
+    struct Row {YR_TechnoRefV1 actor;YR_ObjectRefV1 anim;Timer timer;};
+    static_assert(sizeof(Saved)==52);
+    static constexpr unsigned slotCount=127; // x64 visible slots 0..126
+    static constexpr uint32_t magic=0x314C5944,limit=4096,bytes=8+limit*sizeof(Saved);
+    std::map<int,Row> rows;
+    std::unordered_map<int,Rule> rules;
+    uint64_t handle{},digest{};
+    const YR_ReferencesV1* refs{};
+    // Only between the host's synchronous release request and confirmation.
+    YR_ObjectRefV1 releasing{};
+    YR_TechnoRefV1 requester{};
+    void clear() noexcept {rows.clear();digest=0;releasing={};requester={};}
+    // Registration and animation handles are local. The native animation
+    // owns expiry; only the gameplay clock contributes to the module word.
+    static uint64_t word(const Row& row) noexcept {
+        const auto& t=row.timer;
+        uint64_t h=0x867353C4E1DD214Full;
+        const auto mix=[&](int n) {h=(h^uint32_t(n))*0x9e3779b185ebca87ull;h^=h>>28;};
+        mix(row.actor.id);mix(row.actor.kind);mix(t.type);mix(t.house);mix(t.owner);
+        mix(t.weapon);mix(t.slot);mix(t.shot);mix(t.start);mix(t.duration);
+        return h;
+    }
+    void retire(int id) noexcept {
+        if (requester.id==id) {requester={};releasing={};}
+        const auto i=rows.find(id);
+        if (i!=rows.end()) {digest^=word(i->second);rows.erase(i);}
+    }
+    bool save(uint8_t* p,const YR_ModulesV1& api) const noexcept {
+        if (rows.size()>limit || (!rows.empty() && (!handle || !api.persist))) return false;
+        const auto n=uint32_t(rows.size());
+        std::memcpy(p,&magic,4);std::memcpy(p+4,&n,4);p+=8;
+        // One ordered pass over pending shooters only. A naturally expired
+        // animation is optional; an extant one must persist successfully.
+        for (const auto& [id,r]:rows) {
+            Saved saved{{},{},r.timer};
+            if (api.persist(&r.actor,&saved.actor)!=1 || saved.actor.id!=id ||
+                saved.actor.kind!=r.actor.kind) return false;
+            if (r.anim.registration) {
+                if (!refs) return false;
+                YR_ObjectRefV1 live{};
+                if (refs->find(YR_REF_ANIM,r.anim.id,&live)==1 && live.generation==r.anim.generation &&
+                    live.registration==r.anim.registration && live.id==r.anim.id && live.kind==YR_REF_ANIM &&
+                    (refs->persist(&r.anim,&saved.anim)!=1 || saved.anim.kind!=YR_REF_ANIM ||
+                    saved.anim.identity!=live.id)) return false;
+            }
+            std::memcpy(p,&saved,sizeof(saved));p+=sizeof(saved);
+        }
+        std::memset(p,0,(limit-n)*sizeof(Saved));
+        return true;
+    }
+    bool read(const uint8_t* p,bool restore=false,YR_RebindActorV1 bind=nullptr) noexcept try {
+        uint32_t tag,n;
+        std::memcpy(&tag,p,4);std::memcpy(&n,p+4,4);p+=8;
+        if (tag!=magic || n>limit || (n && !handle)) return false;
+        int prev=0;
+        uint64_t generation=0;
+        // Validate all identities and reserved bytes. The enclosing module
+        // rolls back every subsystem on any partial binding failure.
+        for (uint32_t i=0;i<n;++i) {
+            Saved v{};
+            std::memcpy(&v,p,sizeof(v));p+=sizeof(v);
+            const auto& d=v.timer;
+            if (v.actor.id<=prev || unsigned(v.actor.kind)>YR_TECHNO_BUILDING ||
+                d.type<0 || unsigned(d.house)>=32 || d.owner<0 || d.weapon<0 ||
+                unsigned(d.slot)>=slotCount || d.shot<0 || d.start<0 || unsigned(d.duration)>INT_MAX/2 ||
+                (v.anim.kind ? v.anim.kind!=YR_REF_ANIM || v.anim.identity<=0 || !refs :
+                    v.anim.ordinal || v.anim.identity)) return false;
+            prev=v.actor.id;
+            if (!restore) continue;
+            Row r{{},{},d};
+            if (!bind || bind(v.actor,&r.actor)!=1 || !r.actor.registration || !r.actor.generation ||
+                r.actor.kind!=v.actor.kind || r.actor.id!=prev || (generation && r.actor.generation!=generation)) return false;
+            generation=r.actor.generation;
+            if (v.anim.kind && (refs->bind(&v.anim,&r.anim)!=1 || r.anim.id!=v.anim.identity ||
+                r.anim.kind!=YR_REF_ANIM || !r.anim.registration || r.anim.generation!=generation)) return false;
+            rows.emplace_hint(rows.end(),prev,r);digest^=word(r);
+        }
+        const auto end=p+(limit-n)*sizeof(Saved);
+        while (p<end) if (*p++) return false;
+        return true;
+    } catch (...) {return false;}
+};
+}

@@ -4,47 +4,61 @@
 
 ## 扩展发布表
 
-从 Release DLL 的公开入口实际收集到 31 个服务 ID，均为 ABI 1。[sidebar.cpp](src/sidebar.cpp) 直接发布 30 个，另由 [cinema.h](src/cinema.h) 发布字幕路由。表长以本次 x64 注册所报的字节数为准，消费者只检查所需前缀。这里列的是可发布的接口，实际启用取决于配置、对局模式和协作者。P00 通过 [标准入口与版本协商](sdk/extension.h)、[宿主装载](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/extension_host.cpp)及[独立测试](tests/standalone.cpp)验证。P04 另见[类型策略](src/techno_policy.cpp)、[存读与校验](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/techno_policy.cpp)及[策略测试](tests/techno_policy.inc)。
+从 Release DLL 的公开入口实际收集到 43 个服务 ID，均为 ABI 1。[sidebar.cpp](src/sidebar.cpp) 直接发布 42 个，另由 [cinema.h](src/cinema.h) 发布字幕路由。表长以本次 x64 注册所报的字节数为准，消费者只检查所需前缀。这里列的是可发布的接口，实际启用取决于配置、对局模式和协作者。P00 通过 [标准入口与版本协商](sdk/extension.h)、[宿主装载](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/extension_host.cpp)及[独立测试](tests/standalone.cpp)验证。P04 另见[类型策略](src/techno_policy.cpp)、[存读与校验](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/techno_policy.cpp)及[策略测试](tests/techno_policy.inc)。
 
 | 服务及发布位置 | 字节 | 清单示例 | 相关宿主代码 |
 |---|---:|---|---|
 | [`yr.text_action`](src/cinema.h#L20) | 24 | [X131](PORTING-CHECKLIST.md#p03) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/src/taction.cpp#L959) |
-| [`Phobos.AirportExit`](src/sidebar.cpp#L330) | 16 | [X027](PORTING-CHECKLIST.md#p06)、[X034](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/airport_exit.cpp) |
-| [`Phobos.SelectedDisplay`](src/sidebar.cpp#L331) | 48 | [X103](PORTING-CHECKLIST.md#p03)、[X130](PORTING-CHECKLIST.md#p03) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/selected_display.cpp) |
-| [`yr.display.factory_bars`](src/sidebar.cpp#L332) | 16 | [X128](PORTING-CHECKLIST.md#p06)、[X171](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/factory_overlay.cpp) |
-| [`Phobos.SWSidebar`](src/sidebar.cpp#L333) | 32 | [U032](PORTING-CHECKLIST.md#p03)、[U053](PORTING-CHECKLIST.md#p03) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/sw_sidebar.cpp) |
-| [`Phobos.Tooltips`](src/sidebar.cpp#L334) | 48 | [U011](PORTING-CHECKLIST.md#p03)、[U048](PORTING-CHECKLIST.md#p03)、[U057](PORTING-CHECKLIST.md#p03) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/tooltip_ui.cpp) |
-| [`Phobos.CameoOrder`](src/sidebar.cpp#L335) | 40 | [U045](PORTING-CHECKLIST.md#p03)、[X105](PORTING-CHECKLIST.md#p03) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/cameo_order.cpp) |
-| [`Phobos.MapVariables`](src/sidebar.cpp#L336) | 32 | [A045](PORTING-CHECKLIST.md#p05)、[A053](PORTING-CHECKLIST.md#p05)、[A071](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/map_rules.cpp) |
-| [`Phobos.TeamLoad`](src/sidebar.cpp#L337) | 16 | [A024](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/team_load.cpp) |
-| [`Phobos.TeamChrono`](src/sidebar.cpp#L338) | 16 | [A025](PORTING-CHECKLIST.md#p05)、[A085](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/team_chrono.cpp) |
-| [`Phobos.TeamRepair`](src/sidebar.cpp#L339) | 16 | [A026](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/team_repair.cpp) |
-| [`Phobos.AIConditions`](src/sidebar.cpp#L340) | 24 | [X147](PORTING-CHECKLIST.md#p05)、[A006](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/ai_conditions.cpp) |
-| [`Phobos.TeamRaid`](src/sidebar.cpp#L341) | 24 | [A049](PORTING-CHECKLIST.md#p05)、[X155](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/team_raid.cpp) |
-| [`Phobos.TeamCombat`](src/sidebar.cpp#L342) | 24 | [A018](PORTING-CHECKLIST.md#p05)、[A019](PORTING-CHECKLIST.md#p05)、[A028](PORTING-CHECKLIST.md#p05)、[A032](PORTING-CHECKLIST.md#p05)、[A036](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/team_combat.cpp) |
-| [`Phobos.TeamFlow`](src/sidebar.cpp#L343) | 16 | [A033](PORTING-CHECKLIST.md#p05)、[A038](PORTING-CHECKLIST.md#p05)、[A043](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/team_flow.cpp) |
-| [`Phobos.TeamOrders`](src/sidebar.cpp#L344) | 16 | [A021](PORTING-CHECKLIST.md#p05)、[A022](PORTING-CHECKLIST.md#p05)、[A023](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/team_orders.cpp) |
-| [`Phobos.BuildLimits`](src/sidebar.cpp#L345) | 16 | [N076](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/build_limits.cpp) |
-| [`Phobos.Banner`](src/sidebar.cpp#L346) | 40 | [A070](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/banners.cpp) |
-| [`Phobos.DropCrate`](src/sidebar.cpp#L347) | 32 | [N088](PORTING-CHECKLIST.md#p05)、[A063](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/drop_crate.cpp) |
-| [`Phobos.Mission`](src/sidebar.cpp#L348) | 32 | [A052](PORTING-CHECKLIST.md#p05)、[A062](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/mission_actions.cpp) |
-| [`Phobos.HouseActions`](src/sidebar.cpp#L349) | 24 | [A064](PORTING-CHECKLIST.md#p05)、[A068](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/house_actions.cpp) |
-| [`Phobos.MapStrike`](src/sidebar.cpp#L350) | 16 | [A057](PORTING-CHECKLIST.md#p05)、[A058](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/map_strike.cpp) |
-| [`Phobos.MapEvents`](src/sidebar.cpp#L351) | 16 | [A075](PORTING-CHECKLIST.md#p05)、[A076](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/map_events.cpp) |
-| [`Phobos.MapActions`](src/sidebar.cpp#L352) | 24 | [A059](PORTING-CHECKLIST.md#p05)、[A060](PORTING-CHECKLIST.md#p05)、[A061](PORTING-CHECKLIST.md#p05)、[A069](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/map_actions.cpp) |
-| [`Phobos.TechnoPolicy`](src/sidebar.cpp#L353) | 88 | [N102](PORTING-CHECKLIST.md#p04)、[N021](PORTING-CHECKLIST.md#p08)、[F062](PORTING-CHECKLIST.md#p08)、[N090](PORTING-CHECKLIST.md#p08)、[N074](PORTING-CHECKLIST.md#p08) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/techno_policy.cpp) |
-| [`yr.production.queue`](src/sidebar.cpp#L354) | 16 | [U044](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/rules_session.cpp) |
-| [`Phobos.ExtendedBuildingPlacing`](src/sidebar.cpp#L355) | 32 | [X044](PORTING-CHECKLIST.md#p06)、[N016](PORTING-CHECKLIST.md#p06)、[N024](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/placing.cpp) |
-| [`Phobos.Adjacency`](src/sidebar.cpp#L356) | 16 | [N014](PORTING-CHECKLIST.md#p06)、[F139](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/rules_session.cpp) |
-| [`yr.construction.providers`](src/sidebar.cpp#L357) | 40 | [X041](PORTING-CHECKLIST.md#p06)、[N014](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/rules_session.cpp) |
-| [`yr.construction.extra_providers`](src/sidebar.cpp#L358) | 48 | [F139](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/rules_session.cpp) |
-| [`Phobos.HUD`](src/sidebar.cpp#L359) | 16 | [X129](PORTING-CHECKLIST.md#p03)、[X131](PORTING-CHECKLIST.md#p03) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/yard_ui.cpp) |
+| [`Phobos.AirportExit`](src/sidebar.cpp) | 32 | [X027](PORTING-CHECKLIST.md#p06)、[X034](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/airport_exit.cpp) |
+| [`Phobos.SelectedDisplay`](src/sidebar.cpp) | 56 | [X103](PORTING-CHECKLIST.md#p03)、[X130](PORTING-CHECKLIST.md#p03) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/selected_display.cpp) |
+| [`yr.display.factory_bars`](src/sidebar.cpp) | 24 | [X128](PORTING-CHECKLIST.md#p06)、[X171](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/factory_overlay.cpp) |
+| [`Phobos.SWSidebar`](src/sidebar.cpp) | 32 | [U032](PORTING-CHECKLIST.md#p03)、[U053](PORTING-CHECKLIST.md#p03) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/sw_sidebar.cpp) |
+| [`Phobos.Tooltips`](src/sidebar.cpp) | 48 | [U011](PORTING-CHECKLIST.md#p03)、[U048](PORTING-CHECKLIST.md#p03)、[U057](PORTING-CHECKLIST.md#p03) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/tooltip_ui.cpp) |
+| [`Phobos.CameoOrder`](src/sidebar.cpp) | 40 | [U045](PORTING-CHECKLIST.md#p03)、[X105](PORTING-CHECKLIST.md#p03) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/cameo_order.cpp) |
+| [`Phobos.MapVariables`](src/sidebar.cpp) | 32 | [A045](PORTING-CHECKLIST.md#p05)、[A053](PORTING-CHECKLIST.md#p05)、[A071](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/map_rules.cpp) |
+| [`Phobos.TeamLoad`](src/sidebar.cpp) | 16 | [A024](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/team_load.cpp) |
+| [`Phobos.TeamChrono`](src/sidebar.cpp) | 16 | [A025](PORTING-CHECKLIST.md#p05)、[A085](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/team_chrono.cpp) |
+| [`Phobos.TeamRepair`](src/sidebar.cpp) | 16 | [A026](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/team_repair.cpp) |
+| [`Phobos.AIConditions`](src/sidebar.cpp) | 32 | [X147](PORTING-CHECKLIST.md#p05)、[A006](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/ai_conditions.cpp) |
+| [`Phobos.TeamRaid`](src/sidebar.cpp) | 24 | [A049](PORTING-CHECKLIST.md#p05)、[X155](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/team_raid.cpp) |
+| [`Phobos.TeamCombat`](src/sidebar.cpp) | 24 | [A018](PORTING-CHECKLIST.md#p05)、[A019](PORTING-CHECKLIST.md#p05)、[A028](PORTING-CHECKLIST.md#p05)、[A032](PORTING-CHECKLIST.md#p05)、[A036](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/team_combat.cpp) |
+| [`Phobos.TeamFlow`](src/sidebar.cpp) | 16 | [A033](PORTING-CHECKLIST.md#p05)、[A038](PORTING-CHECKLIST.md#p05)、[A043](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/team_flow.cpp) |
+| [`Phobos.TeamOrders`](src/sidebar.cpp) | 16 | [A021](PORTING-CHECKLIST.md#p05)、[A022](PORTING-CHECKLIST.md#p05)、[A023](PORTING-CHECKLIST.md#p05)、[A087](PORTING-CHECKLIST.md#p05)（仅复用服务可用性检查） | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/team_orders.cpp) |
+| [`Phobos.BuildLimits`](src/sidebar.cpp) | 16 | [N076](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/build_limits.cpp) |
+| [`Phobos.Banner`](src/sidebar.cpp) | 40 | [A070](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/banners.cpp) |
+| [`Phobos.DropCrate`](src/sidebar.cpp) | 32 | [N088](PORTING-CHECKLIST.md#p05)、[A063](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/drop_crate.cpp) |
+| [`Phobos.Mission`](src/sidebar.cpp) | 32 | [A052](PORTING-CHECKLIST.md#p05)、[A062](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/mission_actions.cpp) |
+| [`Phobos.HouseActions`](src/sidebar.cpp) | 24 | [A064](PORTING-CHECKLIST.md#p05)、[A068](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/house_actions.cpp) |
+| [`Phobos.MapStrike`](src/sidebar.cpp) | 16 | [A057](PORTING-CHECKLIST.md#p05)、[A058](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/map_strike.cpp) |
+| [`Phobos.MapEvents`](src/sidebar.cpp) | 16 | [A075](PORTING-CHECKLIST.md#p05)、[A076](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/map_events.cpp) |
+| [`Phobos.MapActions`](src/sidebar.cpp) | 24 | [A059](PORTING-CHECKLIST.md#p05)、[A060](PORTING-CHECKLIST.md#p05)、[A061](PORTING-CHECKLIST.md#p05)、[A069](PORTING-CHECKLIST.md#p05) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/map_actions.cpp) |
+| [`Phobos.TechnoPolicy`](src/sidebar.cpp) | 272 | [N102](PORTING-CHECKLIST.md#p04)、[N021](PORTING-CHECKLIST.md#p08)、[F062](PORTING-CHECKLIST.md#p08)、[N090](PORTING-CHECKLIST.md#p08)、[N074](PORTING-CHECKLIST.md#p08) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/techno_policy.cpp) |
+| [`yr.production.queue`](src/sidebar.cpp) | 16 | [U044](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/rules_session.cpp) |
+| [`Phobos.ExtendedBuildingPlacing`](src/sidebar.cpp) | 40 | [X044](PORTING-CHECKLIST.md#p06)、[N016](PORTING-CHECKLIST.md#p06)、[N024](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/placing.cpp) |
+| [`Phobos.Adjacency`](src/sidebar.cpp) | 16 | [N014](PORTING-CHECKLIST.md#p06)、[F139](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/rules_session.cpp) |
+| [`yr.construction.providers`](src/sidebar.cpp) | 40 | [X041](PORTING-CHECKLIST.md#p06)、[N014](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/rules_session.cpp) |
+| [`yr.construction.extra_providers`](src/sidebar.cpp) | 48 | [F139](PORTING-CHECKLIST.md#p06) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/rules_session.cpp) |
+| [`Phobos.HUD`](src/sidebar.cpp) | 40 | [X129](PORTING-CHECKLIST.md#p03)、[X131](PORTING-CHECKLIST.md#p03) | [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/yard_ui.cpp) |
+| [`phobos.attach_effect`](src/sidebar.cpp) | 80 | [实现](src/attach_effect.cpp) | SDK 6.0.22 |
+| [`phobos.interceptor`](src/sidebar.cpp) | 32 | [实现](src/attach_effect.cpp) | SDK 6.0.22 |
+| [`yr.ai.planning`](src/sidebar.cpp) | 40 | [实现](src/phase3_rules.cpp) | SDK 6.0.22 |
+| [`yr.art.rules`](src/sidebar.cpp) | 56 | [实现](src/phase3_rules.cpp) | SDK 6.0.22 |
+| [`yr.directional.armor`](src/sidebar.cpp) | 48 | [实现](src/directional_armor.cpp) | SDK 6.0.22 |
+| [`yr.input.group_order`](src/sidebar.cpp) | 16 | [实现](src/sidebar.cpp) | SDK 6.0.22 |
+| [`yr.power.enhancer`](src/sidebar.cpp) | 40 | [实现](src/power_enhancer.cpp) | SDK 6.0.22 |
+| [`yr.projectile.rules`](src/sidebar.cpp) | 24 | [实现](src/phase3_rules.cpp) | SDK 6.0.22 |
+| [`yr.shield.policy`](src/sidebar.cpp) | 64 | [实现](src/shield_policy.cpp) | SDK 6.0.22 |
+| [`yr.super.rules`](src/sidebar.cpp) | 40 | [实现](src/phase3_rules.cpp) | SDK 6.0.22 |
+| [`yr.unit.override`](src/sidebar.cpp) | 24 | [实现](src/unit_plans.cpp) | SDK 6.0.22 |
+| [`yr.world.rules`](src/sidebar.cpp) | 32 | [实现](src/phase3_rules.cpp) | SDK 6.0.22 |
+
+按默认 Release 选项调用 [生命周期测试](tests/service_lifetime.cpp) 读取发布表。yr.unit.override 只参与离线的多格、驾驶、飞行、甲板、附件与别名决定。yr.unit.policy 属于其他提供方。
 
 ## 脚本、动作和事件
 
 从原工程三个枚举的显式整数项逐个取号，按类别和编号配对。188 个编号里，有 185 个能定位到 x64 分派路径。该数字包含有边界限制的实现，只统计入口。未逐号进行整局行为验收。
 
-- **脚本 24** 在 [TMission_PLAY_SPEECH](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/src/team.cpp#L2330) 中只推进任务，未播放语音。**事件 600** 已接护盾归零通知，**事件 606** 仍缺附加效果通知。动作 600 已处理死亡掉箱，动作 606 已处理仇恨。
+- **脚本 24** 在 [TMission_PLAY_SPEECH](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/src/team.cpp) 中按 EVA 索引请求播放，用条目自身的类型和优先级。索引无效或没有音频时仍推进。**事件 600** 已接护盾归零通知，**事件 606** 仍缺附加效果通知。动作 600 已处理死亡掉箱，动作 606 已处理仇恨。
 - 万花镜保留 20000、20001，未计入 Phobos 枚举。旧突袭 10105、10106 应显式迁移到 20002、20003。当前 10105 只作路径点维修。
 - 目标掩码、等级、条件子型和变量运算数不另算脚本号。下表的“有限制”与主表的部分接入对应。变量操作沿用 32 位值语义，需验证缺值、除零、位移越界、读档和回放。
 
@@ -55,7 +69,7 @@
 
 | 编号 | 原枚举 | 含义 | 清单 | x64 入口 |
 |---:|---|---|---|---|
-| [24](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Script/Body.h#L11) | `PlaySpeech` | 脚本 24 播报语音 | [A087](PORTING-CHECKLIST.md#p05) | 待接入 |
+| [24](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Script/Body.h#L11) | `PlaySpeech` | 脚本 24 播报语音 | [A087](PORTING-CHECKLIST.md#p05) | 主流程已接入 |
 | [10000](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Script/Body.h#L15) | `RepeatAttackCloser` | 近·类别反复 | [A018](PORTING-CHECKLIST.md#p05) | [实现](src/team_combat.cpp)，有限制 |
 | [10001](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Script/Body.h#L16) | `SingleAttackCloser` | 近·类别单次 | [A018](PORTING-CHECKLIST.md#p05) | [实现](src/team_combat.cpp)，有限制 |
 | [10002](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Script/Body.h#L17) | `RepeatAttackTypeCloser` | 近·清单反复 | [A018](PORTING-CHECKLIST.md#p05) | [实现](src/team_combat.cpp)，有限制 |

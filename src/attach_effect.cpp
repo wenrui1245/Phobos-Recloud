@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "attach_effect.h"
+#include "attach_events.h"
+#include "phase3_rule_text.h"
+#include "taunt_rules.h"
+#include "yrpp_a_refs_api.h"
+#include <climits>
 #include "interceptor_policy.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
 #include <map>
+#include <limits>
 #include <string>
 #include <vector>
 namespace {
@@ -19,24 +25,34 @@ struct Read {
     const YR_SidebarConfigV2& cfg;
     YR_AttachHasV1 has;
     const char* id;
+    mutable bool invalid=false;
     std::string text(const char* key,int layer=-1) const {
         if (layer<0) layer=has(cfg.context,YR_INI_MAP,id,key)?YR_INI_MAP:YR_INI_RULES;
         char buf[4096]{};
-        cfg.read(cfg.context,uint32_t(layer),id,key,buf,sizeof(buf));
-        buf[sizeof(buf)-1]=0;
-        auto value=std::string(buf);
+        const auto n=cfg.read(cfg.context,uint32_t(layer),id,key,buf,sizeof(buf));
+        if (n<0 || size_t(n)>=sizeof(buf)-1 || buf[n] || std::memchr(buf,0,n)) {
+            invalid=true;
+            return {};
+        }
+        auto value=std::string(buf,size_t(n));
         value.erase(0,value.find_first_not_of(" \t\r\n"));
         value.erase(value.find_last_not_of(" \t\r\n")+1);
         return value;
     }
-    bool flag(const char* key,bool fallback=false) const {
-        auto s=text(key);
-        return s.empty()?fallback:std::strchr("1YyTt",s.front())!=nullptr;
+    int boolean(const char* key,int fallback) const {
+        const auto token=text(key);
+        // Retain the single-letter spellings accepted by legacy rules.
+        if (token.size()==1) {
+            if (std::strchr("YyTt",token.front())) return 1;
+            if (std::strchr("NnFf",token.front())) return 0;
+        }
+        int32_t value{};
+        return PhobosRules::Text::ParseBool(token,value) ? value : fallback;
     }
+    bool flag(const char* key,bool fallback=false) const { return boolean(key,fallback)!=0; }
     static int parse(const std::string& s,int fallback) {
-        char* e{};
-        auto n=std::strtol(s.c_str(),&e,10);
-        return e!=s.c_str() && !*e ? int(n) : fallback;
+        int32_t value{};
+        return PhobosRules::Text::ParseInt(s,value) ? value : fallback;
     }
     int integer(const char* key,int fallback=0) const { return parse(text(key),fallback); }
     double number(const char* key,double fallback=1.) const {
@@ -60,13 +76,56 @@ using Items=std::vector<YR_AttachItemV1>;
 struct Row {
     YR_AttachBindingV1 output{};
     Items add,remove,passenger,required,blocked;
+    int sourceLimit=-1;
+    bool replaceLonger=false;
+    YR_BLayerEditV1 edit{};
+    std::vector<YR_EffectItemV1> grants;
+    std::vector<YR_BLayerDropV1> drops;
 };
+struct OneShot {
+    std::string name;
+    bool hide=true;
+    void read(const Read& ini,const char* key) {
+        name=ini.text(key);
+        if (name.empty() || name.size()>=96 || !_stricmp(name.c_str(),"none") ||
+            !_stricmp(name.c_str(),"<none>")) {name.clear();return;}
+        const auto setting=Read{ini.cfg,ini.has,name.c_str()}.text("DetachOnCloak",YR_INI_ART);
+        int32_t detach=1;
+        hide=!PhobosRules::Text::ParseBool(setting,detach) || detach!=0;
+    }
+};
+unsigned Triggers(const Read& ini,const char* key) {
+    auto text=ini.text(key);
+    if (text.empty()) return 1u<<YR_B_EXPIRE_LAYER;
+    unsigned mask=0;
+    // Parse the configured tokens once in the binding buffer. Missing and
+    // explicit none differ: the latter disables even the default expiry.
+    char* context=nullptr;
+    for (auto* word=strtok_s(text.data(),", \t",&context);word;word=strtok_s(nullptr,", \t",&context)) {
+        if (!_stricmp(word,"all")) return 0x3c;
+        if (!_stricmp(word,"expire")) mask|=1u<<YR_B_EXPIRE_LAYER;
+        else if (!_stricmp(word,"discard")) mask|=1u<<YR_B_DISCARD_LAYER;
+        else if (!_stricmp(word,"remove")) mask|=1u<<YR_B_REMOVE_LAYER;
+        else if (!_stricmp(word,"death")) mask|=1u<<YR_B_DEATH_LAYER;
+    }
+    return mask;
+}
 struct GroupedRule {
+    OneShot first,stack,finish;
+    PhobosAttach::IconRange icons;
+    double scale=1.;
+    int transition=15;
+    std::string successor;
+    unsigned endMask{},nextMask{};
+    bool endOnce{},nextOnce{};
+    int duration{};
     YR_AttachTransferRuleV1 output{};
     std::vector<std::string> allow,deny;
     std::vector<const char*> accepted,rejected;
     std::vector<const char*> names;
 };
+std::map<std::string,PhobosTaunt::Rule,Less> auras;
+bool anyScale=false;
 std::map<std::string,GroupedRule,Less> definitions;
 std::map<std::string,Items,Less> groups;
 std::map<std::string,int,Less> interceptors;
@@ -85,7 +144,13 @@ int32_t __cdecl interceptor(const char* id) noexcept {
     return it==interceptors.end() ? -1 : it->second;
 }
 std::map<std::string,Row,Less> rows[3];
+// Original descriptors only. A command-synthesized temporary is never
+// indexed or retained. The host's candidate and live actors are borrowed.
+std::map<const YR_AttachBindingV1*,const Row*> policies;
 void __cdecl reset() noexcept {
+    auras.clear();
+    anyScale=false;
+    policies.clear();
     for (auto& table:rows) table.clear();
     groups.clear();
     definitions.clear();
@@ -100,17 +165,52 @@ const YR_AttachBindingV1* __cdecl binding(const char* id,uint32_t kind) noexcept
     if (!id || kind>YR_AE_WEAPON || rows[kind].empty()) return nullptr;
     auto& table=rows[kind];
     const auto it=table.find(id);
-    return it==table.end() ? nullptr : &it->second.output;
+    return it==table.end() || !it->second.output.struct_size ? nullptr : &it->second.output;
 }
 void register_type(const Read& ini) {
     if (!*ini.id || std::strlen(ini.id)>=64) return;
     auto [it,inserted]=definitions.try_emplace(ini.id);
     if (!inserted) return;
     auto& data=it->second;
+    const bool aura=!ini.text("Taunt.Warhead").empty();
+    auto& icons=data.icons;
+    // The old range rule clamps a negative multiplier but permits
+    // signed additive range. Read both once at registry bind.
+    const auto signedNumber=[&](const char* key,double fallback) {
+        auto v=ini.text(key);
+        char* end{};
+        double n=std::strtod(v.c_str(),&end);
+        if (end==v.c_str() || !std::isfinite(n)) return fallback;
+        if (*end=='%') {n*=.01;++end;}
+        return *end ? fallback : n;
+    };
+    icons.factor=(std::max)(0.,signedNumber("WeaponRange.Multiplier",1.));
+    icons.extra=signedNumber("WeaponRange.ExtraRange",0.);
+    icons.delayedArmor=ini.integer("ArmorMultiplier.Delay")>0;
+    if (icons.factor!=1. || icons.extra!=0.) {
+        for (auto& name:ini.list("WeaponRange.AllowWeapons")) icons.allow.emplace(std::move(name));
+        for (auto& name:ini.list("WeaponRange.DisallowWeapons")) icons.deny.emplace(std::move(name));
+    }
+    data.scale=ini.number("VoxelScale.Multiplier");
+    if (data.scale<=0.) data.scale=1.;
+    data.transition=(std::max)(0,ini.integer("VoxelScale.Transition",15));
+    data.first.read(ini,"ActiveAnim");
+    data.stack.read(ini,"ActiveAnim.Cumulative");
+    data.finish.read(ini,"ExpireAnim");
+    data.endMask=Triggers(ini,"ExpireAnim.TriggerOn");
+    data.endOnce=ini.flag("ExpireAnim.CumulativeOnlyOnce");
+    data.nextMask=Triggers(ini,"NextAttachEffect.TriggerOn");
+    data.nextOnce=ini.flag("NextAttachEffect.CumulativeOnlyOnce");
+    data.successor=ini.text("NextAttachEffect");
+    // Mix ApplyNextAttachEffects: all negative durations are indefinite.
+    // The public LAYER_CHANGE reply encodes that case as exactly -1.
+    int32_t duration{};
+    if (PhobosRules::Text::ParseInt(ini.text("NextAttachEffect.DurationOverride"),duration))
+        data.duration=(std::max)(-1,duration);
     auto& r=data.output.prefix.base;
     r.struct_size=sizeof(data.output);
     r.name=it->first.c_str();
-    data.output.transfer=ini.text("AllowTransfer").empty() ? -1 : int(ini.flag("AllowTransfer"));
+    data.output.transfer=ini.boolean("AllowTransfer",-1);
     data.allow=ini.list("AffectTypes");
     data.deny=ini.list("IgnoreTypes");
     for (const auto& id:data.allow) data.accepted.push_back(id.c_str());
@@ -143,8 +243,17 @@ void register_type(const Read& ini) {
         {"invokerdie",YR_AE_INVOKER_DIE},{"selling",YR_AE_SELL},{"ammo",YR_AE_AMMO},{"health",YR_AE_HEALTH}};
     for (const auto& word:ini.list("DiscardOn"))
         if (const auto found=reasons.find(word);found!=reasons.end()) r.discard|=found->second;
-    for (const auto& group:ini.list("Groups")) {
+    const auto memberships=ini.list("Groups");
+    // Only publish references after every definition read succeeded.
+    // A later erase would leave dangling names in the group index.
+    if (ini.invalid) { definitions.erase(it); return; }
+    if (aura) auras.try_emplace(ini.id);
+    anyScale|=data.scale!=1.;
+    for (const auto& group:memberships) {
         auto pos=groups.try_emplace(group).first;
+        // One definition is registered atomically. A second occurrence of
+        // this group can only repeat its last canonical member.
+        if (!pos->second.empty() && pos->second.back().name==r.name) continue;
         pos->second.push_back({r.name,0,0,-1,-1});
         data.names.push_back(pos->first.c_str());
     }
@@ -176,14 +285,77 @@ void __cdecl begin(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,YR_ListEntri
                 register_type({*cfg,has,id.c_str()});
             }
         }
+        // Visit only declared emitters, once after all layers, so required
+        // marker names can resolve forward references. No per-tick INI reads.
+        for (auto it=auras.begin();it!=auras.end();) {
+            const Read ini{*cfg,has,it->first.c_str()};
+            if (!it->second.bind(ini,[](const char* id){return definitions.contains(id);}) || ini.invalid)
+                it=auras.erase(it);
+            else ++it;
+        }
     } catch (...) { reset(); }
+}
+// Prepare one immutable edit per configured weapon / infiltrated building.
+// Each source list is expanded only during bind. No group search, borrowed
+// INI, scratch allocation or lookup of individual effects on each shot.
+void bindEdit(Row& row,const Read& ini,bool spy) {
+    const std::string prefix=spy ? "SpyEffect.AttachEffect." : "AttachEffect.";
+    const auto list=[&](const char* suffix){return ini.list((prefix+suffix).c_str());};
+    const auto add=list("AttachTypes"),remove=list("RemoveTypes"),sets=list("RemoveGroups");
+    if (add.empty() && remove.empty() && sets.empty()) return;
+    const auto durations=list("DurationOverrides"),low=list("CumulativeRemoveMinCounts"),
+        high=list("CumulativeRemoveMaxCounts");
+    const auto at=[](const auto& v,size_t i) {
+        return v.empty() ? 0 : Read::parse(v[(std::min)(i,v.size()-1)],0);
+    };
+    for (size_t i=0;i<add.size();++i) {
+        if (const auto* r=rule(add[i].c_str()))
+            row.grants.push_back({r->name,(std::max)(-1,at(durations,i)),0,-1,-1,0});
+    }
+    // ABI requires unique removal names. An explicit entry takes precedence
+    // over an overlapping group, and group expansion retains registry order.
+    // Both paths use the same registry-owned name pointer. The value
+    // tracks first membership in the group list, whose count indices
+    // restart at zero independently of explicit RemoveTypes.
+    std::map<const char*,bool> seen;
+    const auto drop=[&](const char* name,size_t i) {
+        row.drops.push_back({name,uint32_t((std::max)(0,at(low,i))),uint32_t((std::max)(0,at(high,i)))});
+    };
+    for (size_t i=0;i<remove.size();++i) {
+        const auto* r=rule(remove[i].c_str());
+        if (r && seen.try_emplace(r->name,false).second) drop(r->name,i);
+    }
+    size_t pos=0;
+    for (const auto& name:sets) {
+        const auto it=groups.find(name);
+        if (it==groups.end()) continue;
+        for (const auto& item:it->second) {
+            const auto [slot,fresh]=seen.try_emplace(item.name,false);
+            if (slot->second) continue;
+            slot->second=true;
+            if (fresh) drop(item.name,pos);
+            ++pos;
+        }
+    }
+    if (row.grants.size()+row.drops.size()>YR_EFFECT_MAX_ITEMS ||
+        (row.grants.empty() && row.drops.empty())) return;
+    auto& edit=row.edit;
+    edit.struct_size=sizeof(edit);
+    if (ini.flag((prefix+"CumulativeRefreshAll").c_str())) edit.flags|=YR_B_REFRESH_ALL;
+    if (ini.flag((prefix+"CumulativeRefreshAll.OnAttach").c_str())) edit.flags|=YR_B_REFRESH_ATTACH;
+    if (ini.flag((prefix+"CumulativeRefreshSameSourceOnly").c_str(),true)) edit.flags|=YR_B_SAME_SOURCE;
+    edit.add_count=uint32_t(row.grants.size());edit.add=row.grants.data();
+    edit.remove_count=uint32_t(row.drops.size());edit.remove=row.drops.data();
 }
 void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* id,uint32_t kind) noexcept {
     if (!id || !*id || kind>YR_AE_WEAPON || definitions.empty() || !cfg || !cfg->read || !has) return;
     try {
         const Read ini{*cfg,has,id};
         auto& table=rows[kind];
-        if (auto it=table.find(id);it!=table.end()) table.erase(it);
+        if (auto it=table.find(id);it!=table.end()) {
+            policies.erase(&it->second.output);
+            table.erase(it);
+        }
         Row row;
         auto& b=row.output;
         b.struct_size=sizeof(b);
@@ -217,22 +389,167 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
                     row.add.push_back({r->name,at(durations,0),(std::max)(0,at(initial,0)),
                         kind==YR_AE_UNIT ? at(delays,0) : -1,kind==YR_AE_UNIT ? at(recreate,-1) : -1});
                 }
+                if (kind==YR_AE_WARHEAD) {
+                    row.sourceLimit=ini.integer("AttachEffect.CumulativeSourceMaxCount",-1);
+                    const Read general{*cfg,has,"General"};
+                    row.replaceLonger=ini.flag("AttachEffect.ReplaceLongerDuration",
+                        general.flag("AttachEffect.ReplaceLongerDuration"));
+                    if (general.invalid && !has(cfg->context,YR_INI_MAP,id,"AttachEffect.ReplaceLongerDuration") &&
+                        !has(cfg->context,YR_INI_RULES,id,"AttachEffect.ReplaceLongerDuration")) return;
+                }
                 b.refresh_all=ini.flag("AttachEffect.CumulativeRefreshAll");
                 b.refresh_on_attach=ini.flag("AttachEffect.CumulativeRefreshAll.OnAttach");
                 b.same_source=ini.flag("AttachEffect.CumulativeRefreshSameSourceOnly",true);
             }
         }
-        if (row.add.empty() && row.remove.empty() && row.passenger.empty() && row.required.empty() && row.blocked.empty()) return;
+        if (kind==YR_AE_UNIT || kind==YR_AE_WEAPON) bindEdit(row,ini,kind==YR_AE_UNIT);
+        // The previous binding has already been retired. Do not publish a
+        // partial edit if even one list, including passenger edits, was cut.
+        if (ini.invalid) return;
+        if (row.add.empty() && row.remove.empty() && row.passenger.empty() && row.required.empty() && row.blocked.empty()) {
+            if (!row.edit.struct_size) return;
+            b.struct_size=0;
+        }
         const auto view=[](const Items& v){return YR_AttachListV1{v.data(),uint32_t(v.size())};};
         b.add=view(row.add); b.remove=view(row.remove); b.passenger=view(row.passenger);
         b.required=view(row.required); b.blocked=view(row.blocked);
-        table.emplace(id,std::move(row));
+        const auto& stored=table.emplace(id,std::move(row)).first->second;
+        if (!stored.add.empty()) policies.emplace(&stored.output,&stored);
     } catch (...) {}
 }
 }
+namespace {
+// The host already excluded passenger-owned leases and mismatched sources
+// when reporting a candidate. A full stack with no eligible lease cannot
+// refresh. Normal insertion retains the binding's RefreshAll behavior.
+int32_t __cdecl InsertEffect(const char* name,int32_t count,int32_t limit,int32_t duration,
+    int32_t candidate,int32_t) noexcept {
+    if (!name || !*name || count<0 || limit< -1) return -1;
+    if (!duration || !limit) return 0;
+    if (limit<0 || count<limit) return 1;
+    if (!candidate) return 0;
+    const auto* type=rule(name);
+    if (!type) return -1;
+    return type->cumulative ? 1 : 2;
+}
+int32_t __cdecl DecideEffect(const YR_AttachCandidateV1* c) noexcept {
+    if (!c || c->struct_size<sizeof(*c) || !c->effect || !*c->effect ||
+        !c->binding || !c->item || c->count<0 || c->limit< -1 ||
+        c->source_count<0 || c->source_count>c->count ||
+        c->eligible_count<0 || c->eligible_count>c->count || c->remaining< -1 ||
+        ((c->eligible_count==0)!=(c->remaining==0))) return -1;
+    const auto found=policies.find(c->binding);
+    if (found==policies.end()) return -1;
+    // Validate the item address without dereferencing a foreign descriptor.
+    const auto& p=*found->second;
+    const auto first=reinterpret_cast<uintptr_t>(p.add.data());
+    const auto offset=reinterpret_cast<uintptr_t>(c->item)-first;
+    if (offset%sizeof(YR_AttachItemV1) || offset/sizeof(YR_AttachItemV1)>=p.add.size()) return -1;
+    const auto& item=p.add[offset/sizeof(YR_AttachItemV1)];
+    if (_stricmp(item.name,c->effect)) return -1;
+    const auto* type=rule(item.name);
+    if (!type || type->limit!=c->limit) return -1;
+    if (!c->duration || !c->limit) return 0;
+    const bool full=c->limit>0 && c->count>=c->limit;
+    const bool capped=type->cumulative && p.sourceLimit>=0 && c->source_count>=p.sourceLimit;
+    if (!full && !capped) return 1;
+    if (!c->eligible_count) return 0;
+    if (type->cumulative && p.output.refresh_all) return 3;
+    // Match CreateAndAttach's signed comparison, including permanent -1.
+    auto remaining=c->remaining;
+    if (remaining>0 && c->struct_size>=sizeof(YR_AttachTimingV1)) {
+        const auto wait=reinterpret_cast<const YR_AttachTimingV1*>(c)->pending;
+        if (wait<0 || wait>=remaining) return -1;
+        remaining-=wait;
+    }
+    return p.replaceLonger || c->duration>=remaining ? 2 : 0;
+}
+// Mix Techno/Hooks.cpp GetExperienceMultiplier. The engine supplies the
+// same active effects in both preview and commit, so no second walk here.
+double __cdecl Experience(const char* name,double accumulated,double factor) noexcept {
+    if (!name || !*name || !std::isfinite(accumulated) || !std::isfinite(factor) ||
+        accumulated<0 || factor<0) return -1.;
+    if (!factor || !accumulated) return 0.;
+    if (factor==1.) return accumulated;
+    const auto maximum=(std::numeric_limits<double>::max)();
+    return factor>1. && accumulated>maximum/factor ? maximum : accumulated*factor;
+}
+}
+const PhobosTaunt::Rule* PhobosAttach::Aura(const char* id) noexcept {
+    if (!id) return nullptr;
+    auto it=auras.find(id);
+    return it!=auras.end() && !it->second.required.empty() ? &it->second : nullptr;
+}
+const PhobosAttach::IconRange* PhobosAttach::IconPolicy(const char* id) noexcept {
+    const auto it=definitions.find(id);
+    return it==definitions.end() ? nullptr : &it->second.icons;
+}
+bool PhobosAttach::Taunting() noexcept {return !auras.empty();}
+bool PhobosAttach::Scaling() noexcept {return anyScale;}
+void PhobosAttach::Scale(const char* id,double& product,int& frames) noexcept {
+    const auto it=definitions.find(id);
+    if (it!=definitions.end() && it->second.scale!=1.) {
+        product*=it->second.scale;
+        frames=(std::max)(frames,it->second.transition);
+    }
+}
+int PhobosAttach::Input(const YR_BEventV1& event,YR_BReplyV1& out) noexcept {
+    if (!event.data.edit.name || (event.kind!=1 && event.kind!=2)) return YR_B_PASS;
+    const auto& table=rows[event.kind==1 ? YR_AE_WEAPON : YR_AE_UNIT];
+    const auto it=table.find(event.data.edit.name);
+    if (it==table.end() || !it->second.edit.struct_size) return YR_B_PASS;
+    out.value=1;
+    out.edits=&it->second.edit;
+    return YR_B_SET;
+}
+int PhobosAttach::Change(const YR_BEventV1& event,YR_BReplyV1& out,const YR_BOperationsV1* ops) noexcept {
+    const auto& c=event.data.change;
+    if (event.kind<YR_B_ACTIVATE_LAYER || event.kind>YR_B_DEATH_LAYER ||
+        unsigned(c.first)>1 || unsigned(c.last)>1 || unsigned(c.cloaked)>1 ||
+        (event.actor.generation && event.owner.generation && event.actor.generation!=event.owner.generation) ||
+        !c.layer || c.layer->struct_size<sizeof(*c.layer) ||
+        !std::memchr(c.layer->name,0,sizeof(c.layer->name))) return YR_B_PASS;
+    // A dying recipient can already have lost its live registration.
+    // Only its one-shot can still use the committed position and house.
+    const auto& actor=event.actor;
+    if (event.instance<=0 || (!actor.generation && !event.owner.generation) ||
+        (actor.registration ? (!actor.generation || actor.id!=event.instance ||
+            unsigned(actor.kind)>YR_TECHNO_BUILDING) : event.kind!=YR_B_DEATH_LAYER) ||
+        (c.first && (event.kind!=YR_B_ACTIVATE_LAYER || !c.layer->count)) ||
+        (c.last && (event.kind==YR_B_ACTIVATE_LAYER || c.layer->count))) return YR_B_PASS;
+    const auto it=definitions.find(c.layer->name);
+    if (it==definitions.end()) return YR_B_PASS;
+    const auto& d=it->second;
+    const bool cumulative=d.output.prefix.base.cumulative!=0;
+    const OneShot* fx=nullptr;
+    const char* next=nullptr;
+    if (event.kind==YR_B_ACTIVATE_LAYER) {
+        fx=cumulative && !c.first ? &d.stack : &d.first;
+    } else {
+        const unsigned bit=1u<<event.kind;
+        if ((d.endMask&bit) && (!cumulative || !d.endOnce || c.last)) fx=&d.finish;
+        if (event.kind!=YR_B_DEATH_LAYER && (d.nextMask&bit) &&
+            (!cumulative || !d.nextOnce || c.last) && !d.successor.empty()) {
+            if (const auto* target=rule(d.successor.c_str())) next=target->name;
+        }
+    }
+    int anim=-1;
+    const auto generation=event.owner.generation ? event.owner.generation : event.actor.generation;
+    if (fx && !fx->name.empty() && !(c.cloaked && fx->hide) && ops &&
+        ops->struct_size>=offsetof(YR_BOperationsV1,asset)+sizeof(ops->asset) && ops->asset && generation)
+        anim=ops->asset(generation,YR_TYPE_ANIM,fx->name.c_str(),-1);
+    if (anim==INT_MAX) anim=-1;
+    if (anim<0 && !next) return YR_B_PASS;
+    out.value=1;
+    out.dx=anim<0 ? 0 : anim+1;
+    out.next_layer=next;
+    out.dy=next ? d.duration : 0;
+    return YR_B_SET;
+}
 extern "C" const YR_AttachEffectV1* PhobosAttachAPI() {
-    static const YR_AttachEffectV1 api{sizeof(api),reset,begin,bind,rule,binding,enabled};
-    return &api;
+    static const YR_AttachDecisionsV1 api{{{sizeof(api),reset,begin,bind,rule,binding,enabled},
+        InsertEffect,Experience},DecideEffect};
+    return &api.base.base;
 }
 extern "C" const YR_InterceptorV1* PhobosInterceptorAPI() {
     static const YR_InterceptorV1 api{sizeof(api),clear_interceptors,configure_interceptor,interceptor};

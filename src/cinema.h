@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <cinema.h>
+#include "yrpp_services.hpp"
 
 // Phobos-Mix Ext/TAction/Body.cpp: native message processing runs whenever
 // the optional cinematic service declines the subtitle.
@@ -21,9 +22,6 @@ inline int32_t Publish(Bridge& bridge, const YR_ServicesV1* registry)
 }
 inline void Connect(Bridge& bridge, const YR_ServicesV1* registry)
 {
-    auto& peer = bridge.peer;
-    peer = static_cast<const YR_CinemaV1*>(registry->find(
-        registry->context, YR_CINEMA_SERVICE, 1, sizeof(YR_CinemaV1)));
-    if (peer && peer->struct_size < sizeof(*peer)) peer = nullptr;
+    bridge.peer = YRpp::FindV1<YR_CinemaV1>(registry, YR_CINEMA_SERVICE);
 }
 }

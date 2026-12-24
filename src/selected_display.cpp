@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rule_views.h"
+#include "phase3_rule_text.h"
 // Local-only policy for Phobos-Mix SelectedButton/SelectedInfoClass.
-#include "../sdk/selected_display.h"
+#include "p11_metric.h"
 #include "../sdk/factory_bars.h"
 #include <string_view>
 #include <algorithm>
@@ -15,12 +16,13 @@
 namespace {
 struct Reader {
     const YR_SidebarConfigV2* cfg;
-    char tmp[128]{};
+    char tmp[129]{};
     const char* Get(uint32_t source, const char* section, const char* key) {
         tmp[0] = 0;
-        if (cfg && cfg->read && section && *section)
-            cfg->read(cfg->context, source, section, key, tmp, sizeof tmp);
-        tmp[sizeof tmp - 1] = 0;
+        if (cfg && cfg->read && section && *section) {
+            const int n=cfg->read(cfg->context,source,section,key,tmp,sizeof tmp);
+            if (n<=0 || size_t(n)>=sizeof(tmp)-1 || tmp[n] || std::memchr(tmp,0,n)) tmp[0]=0;
+        }
         return !_stricmp(tmp, "<none>") || !_stricmp(tmp, "none") ? "" : tmp;
     }
     void Art(const char* key, char (&out)[128], bool ui = false) {
@@ -34,9 +36,8 @@ int Yes(const char* value)
 }
 int Number(const char* value, int fallback)
 {
-    char* end{};
-    long parsed = strtol(value, &end, 10);
-    return end != value && !*end ? int(parsed) : fallback;
+    int32_t parsed{};
+    return PhobosRules::Text::ParseInt(value,parsed) ? parsed : fallback;
 }
 int FactoryNumber(const char* value, int fallback)
 {
@@ -111,9 +112,8 @@ void __cdecl FactoryStyle(const YR_SidebarConfigV2* cfg, YR_FactoryStyleV1* out)
         char buf[512]{};
         auto get = [&](const char* key) {
             buf[0] = 0;
-            cfg->read(cfg->context,layer,"AudioVisual",key,buf,sizeof buf);
-            buf[sizeof(buf)-1] = 0;
-            return *buf != 0;
+            const auto n=cfg->read(cfg->context,layer,"AudioVisual",key,buf,sizeof buf);
+            return n>0 && size_t(n)<sizeof(buf)-1 && !buf[n] && !std::memchr(buf,0,n);
         };
         if (get("FactoryProgressDisplay")) {
             const int enabled = FactoryBool(buf);
@@ -140,6 +140,56 @@ void __cdecl FactoryStyle(const YR_SidebarConfigV2* cfg, YR_FactoryStyleV1* out)
     }
 }
 
+// Configuration only. The renderer supplies eligibility, current counters
+// and denominators. Never advance timers or retain the borrowed INI.
+void __cdecl ProgressStyle(const YR_SidebarConfigV2* cfg,int32_t kind,YR_FactoryStyleV1* out) noexcept
+{
+    if (!out) return;
+    *out={};
+    if (kind<YR_PROGRESS_SUPER || kind>YR_PROGRESS_BUILDING_TEMPORAL) return;
+    const bool sw=kind==YR_PROGRESS_SUPER;
+    const bool building=sw || kind==YR_PROGRESS_BUILDING_FORCE ||
+        kind==YR_PROGRESS_BUILDING_IRON || kind==YR_PROGRESS_BUILDING_TEMPORAL;
+    const bool pair=!sw && kind<=YR_PROGRESS_BUILDING_IRON;
+    const bool iron=kind==YR_PROGRESS_UNIT_IRON || kind==YR_PROGRESS_BUILDING_IRON;
+    const auto key=sw ? "MainSWProgressDisplay" : pair ? "InvulnerableDisplay" : "TemporalLifeDisplay";
+    const auto part=sw ? "" : building ? ".Buildings" : ".Others";
+    char offset[80],pips[80];
+    sprintf_s(offset,"%s%s.Offset",key,part);
+    sprintf_s(pips,"%s%s.Pips",key,part);
+    out->frame=building ? (iron ? 4 : 5) : (iron ? 18 : 17);
+    out->visibility=7;
+    strcpy_s(out->shape,"pips.shp");
+    if (!cfg || !cfg->read) return;
+    for (auto layer : {YR_INI_RULES,YR_INI_MAP}) {
+        char text[512]{};
+        const auto read=[&](const char* tag) {
+            text[0]=0;
+            int n=cfg->read(cfg->context,layer,"AudioVisual",tag,text,sizeof(text));
+            return n>0 && size_t(n)<sizeof(text)-1 && !text[n] && !std::memchr(text,0,n);
+        };
+        if (read(key)) {
+            int value=FactoryBool(text);
+            if (value>=0) out->enabled=value;
+        }
+        int x{},y{};
+        if (read(offset) && FactoryPoint(text,x,y)) {out->x=x;out->y=y;}
+        if (read(pips)) {
+            if (!pair) out->frame=FactoryNumber(text,out->frame);
+            else if (FactoryPoint(text,x,y)) out->frame=iron ? y : x;
+        }
+        if (read(building ? "ProgressDisplay.Buildings.PipsShape" : "ProgressDisplay.Others.PipsShape")) {
+            const size_t n=std::strlen(text);
+            const bool suffix=n>=4 && !_stricmp(text+n-4,".shp");
+            if (!_stricmp(text,"none") || !_stricmp(text,"<none>")) strcpy_s(out->shape,"pips.shp");
+            else if (n+(suffix ? 0 : 4)<sizeof(out->shape)) {
+                strcpy_s(out->shape,text);
+                if (!suffix) strcat_s(out->shape,".shp");
+            }
+        }
+    }
+}
+
 void __cdecl Configure(const YR_SidebarConfigV2* cfg, PhobosSelectedOptions* out)
 {
     Reader r{cfg};
@@ -158,29 +208,7 @@ void __cdecl Configure(const YR_SidebarConfigV2* cfg, PhobosSelectedOptions* out
     r.Art("SelectedDisplay.ProtocolButtonPalette", out->protocolPalette, true);
 }
 
-int ValueKind(const char* key, int fallback)
-{
-    if (!*key) return fallback;
-    if (!_stricmp(key,"Health")) return PH_VALUE_HP;
-    if (!_stricmp(key,"Ammo")) return PH_VALUE_AMMO;
-    if (!_stricmp(key,"Passengers")) return PH_VALUE_PASSENGERS;
-    if (!_stricmp(key,"Tiberium") || !_stricmp(key,"Storage")) return PH_VALUE_STORAGE;
-    if (!_stricmp(key,"MindControl")) return PH_VALUE_MIND_CONTROL;
-    if (!_stricmp(key,"Spawns")) return PH_VALUE_SPAWNS;
-    if (!_stricmp(key,"Experience")) return PH_VALUE_EXPERIENCE;
-    if (!_stricmp(key,"Occupants")) return PH_VALUE_OCCUPANTS;
-    if (!_stricmp(key,"GattlingStage")) return PH_VALUE_GATTLING_STAGE;
-    if (!_stricmp(key,"ROF")) return PH_VALUE_ROF;
-    if (!_stricmp(key,"Reload")) return PH_VALUE_RELOAD;
-    if (!_stricmp(key,"SpawnTimer")) return PH_VALUE_SPAWN_TIMER;
-    if (!_stricmp(key,"GattlingTimer")) return PH_VALUE_GATTLING_TIMER;
-    if (!_stricmp(key,"ProduceCash")) return PH_VALUE_CASH;
-    if (!_stricmp(key,"SuperWeapon")) return PH_VALUE_SUPER;
-    if (!_stricmp(key,"IronCurtain")) return PH_VALUE_IRON;
-    if (!_stricmp(key,"TemporalLife")) return PH_VALUE_TEMPORAL;
-    if (!_stricmp(key,"FactoryProcess")) return PH_VALUE_FACTORY;
-    return PH_VALUE_NONE;
-}
+using PhobosDisplay::ValueKind;
 
 void __cdecl Type(const YR_SidebarConfigV2* cfg, const char* section, PhobosSelectedType* out)
 {
@@ -225,11 +253,12 @@ void __cdecl Details(const YR_SidebarConfigV2* cfg, const char* section, const c
 
 void __cdecl Layout(const PhobosSelectedOptions* opt, const PhobosSelectedView* v, PhobosSelectedLayout* result)
 {
+    if (!result) return;
     auto& l = *result;
     l = {};
     l.protocolX = -1;
+    if (!opt || !v || v->width<403 || v->height<132 || v->selected<0) return;
     const int available = v->width - 150;
-    if (available < 253 || v->height < 132) return;
     const bool enabled = opt->enabled != 0;
     l.multi = enabled && v->selected > 1;
     const int controls = l.multi ? 36 : 0;
@@ -260,14 +289,17 @@ void __cdecl Layout(const PhobosSelectedOptions* opt, const PhobosSelectedView* 
 
 int32_t __cdecl Hit(const PhobosSelectedView* v, const PhobosSelectedLayout* pos, int32_t x, int32_t y)
 {
+    if (!v || !pos) return PH_OUTSIDE;
     const auto& l = *pos;
     if (x < 0 || x >= l.width || y < l.bottom - l.height || y >= l.bottom) return PH_OUTSIDE;
     if (y < l.bottom - 21) {
         if (l.panel) return x < l.footer ? PH_BACKGROUND : PH_OUTSIDE;
         return x < l.visible * 60 ? PH_CAMEO + x / 60 : PH_OUTSIDE;
     }
-    if (l.protocolX >= 0 && x >= l.protocolX && x < l.protocolX + v->protocolWidth &&
-        y >= l.protocolY && y < l.protocolY + v->protocolHeight) return PH_PROTOCOL;
+    if (l.protocolX>=0 && !v->observer && v->protocolWidth>=24 && v->protocolWidth<=80 &&
+        v->protocolHeight>=13 && v->protocolHeight<=21 &&
+        x>=l.protocolX && x-l.protocolX<v->protocolWidth &&
+        y>=l.protocolY && y-l.protocolY<v->protocolHeight) return PH_PROTOCOL;
     const int dx = x - l.toggleX;
     if (v->hasToggle && dx >= 0 && dx < (l.multi ? 48 : 10) && dx % 12 < 10 &&
         y >= l.bottom - 17 && y < l.bottom - 3) return PH_TOGGLE + dx / 12;
@@ -287,6 +319,6 @@ extern "C" const void* PhobosSelectedAPI()
 extern "C" uint32_t PhobosSelectedAPISize() { return sizeof(PhobosEntryRulesV1); }
 extern "C" const YR_FactoryBarsV1* PhobosFactoryBarsAPI()
 {
-    static const YR_FactoryBarsV1 api{sizeof(api), FactoryStyle};
-    return &api;
+    static const YR_ProgressBarsV1 api{{sizeof(api),FactoryStyle},ProgressStyle};
+    return &api.base;
 }

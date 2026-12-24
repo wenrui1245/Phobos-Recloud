@@ -1,16 +1,80 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rule_views.h"
+#include "simulation_rules.h"
+#include "client_plans.h"
+#include "phase3_rule_text.h"
+#include "type_values.h"
+#include "yrpp_ini.hpp"
 // Native implementation of Phobos-Mix sidebar options (Phobos.INI.cpp,
 // Ext/Side/Body.cpp and Misc/Hooks.UI.cpp). No engine C++ objects cross the ABI.
 #include "extension.h"
+#include "yrpp_services.hpp"
+#include "yrpp_b3_plans.h"
+const YR_UnitOverrideV1* PhobosUnitOverride() noexcept;
+void PhobosClearDeathRules() noexcept;
 #ifdef YRPP_S1_PROBE
-#include "yrpp_read.hpp"
-namespace { YRpp::Reader s1_reader; }
+#include "yrpp_sdk.hpp"
+namespace {
+YRpp::Runtime s1_runtime;
+const auto& s1_reader=s1_runtime.Objects();
+}
+extern "C" __declspec(dllexport) uint64_t __cdecl YRPP_ControlProbe(uint64_t close)
+{
+    const auto* ui=s1_runtime.Controls();
+    if (!ui) return 0;
+    if (close) return ui->close(ui->context,close);
+    const YR_ControlDescV1 button{sizeof(button),YR_UI_BUTTON,0,0,28,14,L"SDK"};
+    auto id=ui->create(ui->context,&button);
+    if (!id || ui->open(ui->context,id,YR_UI_PASS)) return id;
+    ui->close(ui->context,id);
+    return 0;
+}
+extern "C" __declspec(dllexport) int32_t __cdecl YRPP_ReadPose(
+    const YR_TechnoRefV1* ref,int32_t expected,YR_ObjectPoseV1* out)
+{
+    if (!out) return YR_TECHNO_INVALID;
+    *out={};
+    if (!ref) return YR_TECHNO_INVALID;
+    YRpp::PoseView view;
+    const auto status=s1_reader.ReadPose(*ref,view,expected);
+    if (status==YR_TECHNO_OK) *out=view.value;
+    return status;
+}
 extern "C" __declspec(dllexport) int32_t __cdecl YRPP_S1_Read(const YR_TechnoRefV1* ref, int32_t expected, YR_FootSnapshotV1* out) {
     return YRpp::InspectFoot(s1_reader, ref, expected, out);
 }
+extern "C" __declspec(dllexport) int32_t __cdecl YRPP_ReadArea(
+    const YR_TechnoRefV1* observer, int32_t x, int32_t y, int32_t radius, int32_t layer, YR_AreaSnapshotV1* out)
+{
+    if (!out) return YR_TECHNO_INVALID;
+    return s1_reader.ReadArea({x,y},radius,layer,observer,*out);
+}
+extern "C" __declspec(dllexport) int32_t __cdecl YRPP_ReadStatus(
+    const YR_TechnoRefV1* ref,int32_t expected,int32_t slot,YR_ActorStatusV1* out)
+{
+    if (!out) return YR_TECHNO_INVALID;
+    *out={};
+    if (!ref) return YR_TECHNO_INVALID;
+    YRpp::StatusView view;
+    const auto status=s1_reader.ReadStatus(*ref,view,slot,expected);
+    if (status==YR_TECHNO_OK) *out=view.value;
+    return status;
+}
+// Test-only. Keep the project's own legacy house mask and bridge semantics.
+extern "C" __declspec(dllexport) int32_t __cdecl YRPP_CellEligible(
+    const YR_TechnoRefV1* observer, int32_t x, int32_t y, uint8_t targets, uint8_t houses, int32_t* out)
+{
+    if (!out) return YR_TECHNO_INVALID;
+    bool eligible = false;
+    const auto status = YRpp::EnumFunctions::AreCellAndObjectsEligible(s1_reader, {x,y},
+        static_cast<YRpp::AffectedTarget>(targets), static_cast<YRpp::AffectedHouse>(houses),
+        observer, true, true, true, eligible);
+    *out = eligible ? 1 : 0;
+    return status;
+}
 #endif
-#include "phase3_rules_api.h"
+#include "phase3_services.h"
+#include "yrpp_b2_plans.h"
 #include "power_enhancer.h"
 #include "directional_armor.h"
 #include "shield_policy.h"
@@ -70,6 +134,7 @@ extern "C" const PhobosAdjacencyV1* PhobosAdjacencyAPI();
 extern "C" const YR_RangeExtrasV1* PhobosRangeExtrasAPI();
 extern "C" const YR_RangeFilterV1* PhobosProvidersAPI();
 extern "C" const YR_QueuePolicyV1* PhobosQueuePolicyAPI();
+const YR_BuildingPolicyV1* BuildingPolicyAPI();
 extern "C" const PhobosTechnoPolicyV1* PhobosTechnoPolicyAPI();
 
 extern "C" const PhobosTooltipV1* PhobosTooltipAPI();
@@ -90,6 +155,8 @@ extern "C" uint32_t PhobosSWBarAPISize();
 #include <new>
 
 namespace {
+#include "save_policy.inc"
+#include "debug_session.inc"
 // Ext/Sidebar/SelectedButton/SelectedInfoClass.cpp, SelectFactoryProductionTab.
 // Explicit pages 4 and 5 do not select the mixed tab on a four-page HUD.
 int32_t __cdecl FactoryPage(int32_t kind, int32_t configured, int32_t active, int32_t six) noexcept
@@ -105,9 +172,27 @@ int32_t __cdecl FactoryPage(int32_t kind, int32_t configured, int32_t active, in
     }
 }
 
+int32_t __cdecl BindInput(const YR_SidebarConfigV2* cfg,const char* section,PH_InputOptionsV1* out,uint32_t n);
+int32_t __cdecl BindSaveShot(const YR_SidebarConfigV2* cfg,YR_SaveShotPlanV1* out,uint32_t n) noexcept {
+    if (!cfg || !cfg->read || !out || n<sizeof(*out)) return 0;
+    YR_SaveShotPlanV1 plan{1,320,200};
+    const auto option=[&](const char* key,int32_t& value,bool flag=false) {
+        return YRpp::Ini::Read<80>(*cfg,"Phobos.SaveShot",key,YR_INI_PLAYER,YR_INI_PLAYER,[&](auto v) {
+            return flag ? PhobosRules::Text::ParseBool(v,value) : YRpp::Ini::Integer(v,value);
+        })!=YRpp::Ini::Result::Invalid;
+    };
+    if (!option("Enable",plan.enabled,true) || !option("Width",plan.width) ||
+        !option("PreviewWidth",plan.preview)) return 0;
+    plan.width=std::clamp(plan.width,96,640);
+    plan.preview=std::clamp(plan.preview,120,420);
+    *out=plan;
+    return 1;
+}
 struct Sidebar {
-    PhobosHudRulesV1 hud{{{sizeof(PhobosHudRulesV1), nullptr}, FactoryPage},
-        PhobosRules::display_options, PhobosRules::input_options};
+    PhobosSimulation::State simulation;
+    YR_ExtensionHostV1 logger{};
+    YR_ClientFactoryV1 hud{{{{sizeof(YR_ClientFactoryV1), nullptr}, FactoryPage},
+        PhobosRules::display_options, BindInput},nullptr,BindSaveShot};
     PhobosCinema::Bridge cinema{};
     bool hideTotal = false, onlyTotal = false, percentage = false;
     double harvestYellow = 0.99, harvestRed = 0.50;
@@ -195,19 +280,78 @@ int32_t __cdecl Start(const YR_ExtensionHostV1* host, void** state)
     if (!host || host->struct_size < sizeof(*host) || host->abi_version != YR_EXTENSION_ABI_V2 || !state) return 1;
     *state = new (std::nothrow) Sidebar;
     if (!*state) return 1;
+    static_cast<Sidebar*>(*state)->logger=*host;
     if (host->log) host->log(host->log_context, "Phobos-x64 native extensions ready (ABI 2)");
     return 0;
 }
 
-void __cdecl Stop(void* state) { delete static_cast<Sidebar*>(state); }
+int32_t __cdecl BindInput(const YR_SidebarConfigV2* cfg,const char* section,PH_InputOptionsV1* out,uint32_t n) {
+    if (!cfg) {
+        const auto next=PhobosSimulation::local.damageRevision+1;
+        PhobosSimulation::local={};
+        DebugSession::settings={};
+        PhobosSimulation::local.damageRevision=next;
+    }
+    const auto result=PhobosRules::input_options(cfg,section,out,n);
+    if (result>=0 && cfg && cfg->read && section && !_stricmp(section,"Phobos")) {
+        Options ini{*cfg};
+        auto& preferences=PhobosSimulation::local;
+        // Optional local WWKey mapping. The host still dispatches native commands first.
+        auto binding=[&](const char* name)->uint32_t {
+            return PhobosClient::binding(*cfg,name);
+        };
+        DebugSession::Bind(*cfg,binding);
+        const char* delay=ini.Read(YR_INI_PLAYER,"Phobos","SkipFrameDelay");
+        int32_t period{};
+        preferences.skip=delay && YRpp::Ini::Integer(delay,period) && period>=2 ? period : 0;
+        preferences.reload=binding("Manual Reload Ammo");
+        preferences.display.bind(*cfg);
+        preferences.damage=(preferences.display.defaults&PhobosClient::Damage)!=0;
+        ++preferences.damageRevision;
+        preferences.noMove.bind(*cfg,(out->present&32) && out->switch_no_move);
+        const bool deselect=PhobosClient::allowed(*cfg,"DeselectObjectKeysEnabled");
+        preferences.one=deselect ? binding("DeselectOne") : 0;
+        preferences.five=deselect ? binding("DeselectFive") : 0;
+        preferences.idle=PhobosClient::allowed(*cfg,"NextIdleHarvesterKeyEnabled") ? binding("Next Idle Harvester") : 0;
+        preferences.captured=(out->present&16) && out->select_captured ? binding("Select Captured Units") : 0;
+        preferences.clock.bind(*cfg);
+        preferences.hideEffects.bind(*cfg);
+        preferences.subtitles.bind(*cfg,binding("Toggle Message Label"));
+        preferences.digital=Boolean(ini.Read(YR_INI_PLAYER,"Phobos","DigitalDisplay.Enable"),0)!=0;
+        preferences.selectBox=Boolean(ini.Read(YR_INI_PLAYER,"Phobos","EnableSelectBox"),0)!=0;
+        preferences.showBriefing=Boolean(ini.Read(YR_INI_PLAYER,"Phobos","ShowBriefing"),1)!=0;
+        preferences.hideTrails=Boolean(ini.Read(YR_INI_PLAYER,"Phobos","HideLaserTrailEffects"),0)!=0;
+    preferences.icons=Boolean(ini.Read(YR_INI_PLAYER,"Phobos","AE.StatusIcons"),0)!=0;
+        preferences.selected=Boolean(ini.Read(YR_INI_PLAYER,"Phobos","AE.StatusIcons.OnlySelected"),0)!=0;
+        const char* point=ini.Read(YR_INI_PLAYER,"Phobos","AE.StatusIcons.Offset");
+        int x=0,y=-6;
+        if (!point || !Number(point,x,true) || !Number(point,y)) {x=0;y=-6;}
+        preferences.x=x;preferences.y=y;
+        PhobosSimulation::local.playerSplit=Boolean(ini.Read(YR_INI_PLAYER,"Phobos","TypeSelectUseIFVMode"),1)!=0;
+        PhobosSimulation::local.debugPaths=Boolean(ini.Read(YR_INI_RULES,"GlobalControls","DebugPlanningPaths"),0)!=0;
+    }
+    return result;
+}
+
+void __cdecl Stop(void* state) {
+    if (state && DebugSession::active==&static_cast<Sidebar*>(state)->logger) {
+        DebugSession::active=nullptr;DebugSession::settings={};
+    }
+    delete static_cast<Sidebar*>(state);
+}
 
 uint32_t __cdecl Configure(void* state, const YR_SidebarConfigV2* config)
 {
     auto& s = *static_cast<Sidebar*>(state);
     const auto bridge = s.hud;
+    const auto logger=s.logger;
     const auto cinema = s.cinema;
+    auto rules=std::move(s.simulation);
     s = Sidebar{};
+    s.simulation=std::move(rules);
     s.hud = bridge;
+    s.simulation.notifications.translate(config);
+    s.logger=logger;
     s.cinema = cinema;
     if (!config || !config->read) return 0;
     Options ini{*config};
@@ -254,6 +398,8 @@ uint32_t __cdecl Configure(void* state, const YR_SidebarConfigV2* config)
     if (ini.Enabled("ProducingProgress.Show")) {
         inputs |= YR_UI_PROGRESS;
         s.gdi = Boolean(ini.Side("Sidebar.GDIPositions"), -1);
+        if (config->context)
+            s.gdi = Boolean(ini.Read(YR_INI_MAP,config->side,"Sidebar.GDIPositions"),s.gdi);
         Offset(ini.Side("Sidebar.ProducingProgress.Offset"), s.offsetX, s.offsetY);
     }
     return inputs;
@@ -363,11 +509,20 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
             auto& hud = static_cast<Sidebar*>(state)->hud;
             const auto* placing = PhobosPlacingAPI();
             auto publish = registry->publish;
-            return publish(registry->context, YR_ATTACH_EFFECT_SERVICE, 1, PhobosAttachAPI(), sizeof(YR_AttachEffectV1))
+            static constexpr YR_GroupOrderV1 group{sizeof(group),
+        [](uint32_t stage,uint32_t count,int32_t type,int32_t owned,int32_t airborne)->int32_t {
+            // Both own and allied transports qualify. The host enforces
+            // force keys, available seats and the member-specific command.
+            return (stage==YR_GROUP_HOVER || stage==YR_GROUP_CLICK) && count>=2 &&
+                type>=0 && unsigned(owned)<=1 && unsigned(airborne)<=1;
+        }};
+    return publish(registry->context,YR_GROUP_ORDER_SERVICE,1,&group,sizeof(group))
+        || publish(registry->context,YR_UNIT_OVERRIDE_SERVICE,1,PhobosUnitOverride(),sizeof(YR_UnitOverrideV1))
+                || publish(registry->context, YR_ATTACH_EFFECT_SERVICE, 1, PhobosAttachAPI(), sizeof(YR_AttachDecisionsV1))
                 || publish(registry->context,YR_INTERCEPTOR_SERVICE,1,PhobosInterceptorAPI(),sizeof(YR_InterceptorV1))
                 || publish(registry->context, PH_AIRPORT_EXIT_SERVICE, 1, &AirportExitAPI, sizeof(AirportExitAPI))
                 || publish(registry->context, "Phobos.SelectedDisplay", 1, PhobosSelectedAPI(), PhobosSelectedAPISize())
-                || publish(registry->context, YR_FACTORY_BARS_SERVICE, 1, PhobosFactoryBarsAPI(), sizeof(YR_FactoryBarsV1))
+                || publish(registry->context, YR_FACTORY_BARS_SERVICE, 1, PhobosFactoryBarsAPI(), sizeof(YR_ProgressBarsV1))
                 || publish(registry->context, "Phobos.SWSidebar", 1, PhobosSWBarAPI(), PhobosSWBarAPISize())
                 || publish(registry->context, "Phobos.Tooltips", 1, PhobosTooltipAPI(), sizeof(PhobosTooltipV1))
                 || publish(registry->context, "Phobos.CameoOrder", 1, PhobosCameoOrderAPI(), PhobosCameoOrderAPISize())
@@ -388,46 +543,51 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
                 || publish(registry->context, PH_STRIKE_SERVICE, 1, PhobosMapStrikeAPI(), sizeof(PhobosMapStrikeV1))
                 || publish(registry->context, PH_MAP_EVENTS_SERVICE, 1, PhobosMapEventsAPI(), sizeof(PhobosMapEventsV1))
                 || publish(registry->context, PH_MAP_ACTIONS_SERVICE, 1, PhobosMapActionsAPI(), sizeof(PhobosMapActionsV1))
-                || publish(registry->context,YR_SHIELD_POLICY_SERVICE,1,PhobosShieldAPI(),sizeof(PhobosShieldRulesV1))
+                || publish(registry->context,YR_SHIELD_POLICY_SERVICE,1,PhobosShieldAPI(),sizeof(PH_ShieldSignedV1))
                 || publish(registry->context,YR_DIRECTIONAL_ARMOR_SERVICE,1,PhobosArmorAPI(),sizeof(YR_DirectionalArmorV1))
                 || publish(registry->context,YR_POWER_ENHANCER_SERVICE,1,PhobosEnhancerAPI(),sizeof(YR_PowerEnhancerV1))
-                || publish(registry->context, PH_TECHNO_POLICY_SERVICE, 1, PhobosTechnoPolicyAPI(), sizeof(PhobosTypeRulesV1))
+                || publish(registry->context, PH_TECHNO_POLICY_SERVICE, 1, PhobosTechnoPolicyAPI(), sizeof(PH_TypePlanRulesV1))
                 || publish(registry->context, YR_QUEUE_POLICY_SERVICE, 1, PhobosQueuePolicyAPI(), sizeof(YR_QueuePolicyV1))
                 || publish(registry->context, PH_PLACING_SERVICE, 1, placing, placing->struct_size)
                 || publish(registry->context, PH_ADJACENCY_SERVICE, 1, PhobosAdjacencyAPI(), sizeof(PhobosAdjacencyV1))
-                || publish(registry->context, YR_RANGE_FILTER_SERVICE, 1, PhobosProvidersAPI(), sizeof(YR_RangeFilterV1))
+                || publish(registry->context,YR_DISGUISE_VIEW_SERVICE,1,&PhobosSimulation::disguiseView,sizeof(YR_DisguiseViewV1))
+        || publish(registry->context, YR_RANGE_FILTER_SERVICE, 1, PhobosProvidersAPI(), sizeof(YR_RangeFilterV1))
                 || publish(registry->context, YR_RANGE_EXTRAS_SERVICE, 1, PhobosRangeExtrasAPI(), sizeof(YR_RangeExtrasV1))
                 || publish(registry->context,YR_PROJECTILE_RULES_SERVICE,1,PhobosProjectileRulesAPI(),sizeof(*PhobosProjectileRulesAPI()))
-                || publish(registry->context,YR_SUPER_RULES_SERVICE,1,PhobosSuperRulesAPI(),sizeof(*PhobosSuperRulesAPI()))
-                || publish(registry->context,YR_WORLD_RULES_SERVICE,1,PhobosWorldRulesAPI(),sizeof(*PhobosWorldRulesAPI()))
-                || publish(registry->context,YR_AI_PLANNING_SERVICE,1,PhobosAIPlanningAPI(),sizeof(*PhobosAIPlanningAPI()))
+                || publish(registry->context,YR_SUPER_RULES_SERVICE,1,PhobosSuperRulesAPI(),PhobosSuperRulesAPI()->struct_size)
+                || publish(registry->context,YR_WORLD_RULES_SERVICE,1,&WorldWithSavePlans(),sizeof(YR_MapPlansV1))
+                || publish(registry->context,YR_AI_ROUTES_SERVICE,1,PhobosAIRoutesAPI(),sizeof(YR_TeamPlansV1))
+                || publish(registry->context,YR_AI_PLANNING_SERVICE,1,PhobosAIPlanningAPI(),PhobosAIPlanningAPI()->struct_size)
                 || publish(registry->context,YR_ART_RULES_SERVICE,1,PhobosArtRulesAPI(),sizeof(*PhobosArtRulesAPI()))
+                || publish(registry->context,YR_LOCAL_SESSION_SERVICE,1,&DebugSession::api,sizeof(DebugSession::api))
                 || publish(registry->context, "Phobos.HUD", 1, &hud, sizeof(hud));
         },
         [](void* state, const YR_ServicesV1* registry) -> int32_t {
-            if (!registry || registry->struct_size < sizeof(*registry) || !registry->find ||
-                registry->abi_version != YR_SERVICES_ABI_V1) return 1;
-            if (!state) return 1;
+            if (!YRpp::CanQuery(registry) || !state) return 1;
 #ifdef YRPP_S1_PROBE
-            s1_reader.Connect(registry);
+            s1_runtime.Connect(registry);
 #endif
+            if (!PhobosSimulation::Connect(static_cast<Sidebar*>(state)->simulation,registry)) return 1;
+            DebugSession::active=&static_cast<Sidebar*>(state)->logger;
             PhobosCinema::Connect(static_cast<Sidebar*>(state)->cinema, registry);
-            auto& peer = static_cast<Sidebar*>(state)->hud.base.base.companion;
-            peer = static_cast<const KaleidoscopeHudV1*>(registry->find(
-                registry->context, "Kaleidoscope.HUD", 1, sizeof(KaleidoscopeHudV1)));
-            if (peer && peer->struct_size < sizeof(*peer)) peer = nullptr;
+            auto& peer = static_cast<Sidebar*>(state)->hud.base.base.base.companion;
+            peer = YRpp::FindV1<KaleidoscopeHudV1>(registry, "Kaleidoscope.HUD");
             return 0;
         },
         [](void* state) {
 #ifdef YRPP_S1_PROBE
-            s1_reader.Disconnect();
+            s1_runtime.Disconnect();
 #endif
             if (!state) return;
-            static_cast<Sidebar*>(state)->hud.base.base.companion = nullptr;
+            static_cast<Sidebar*>(state)->hud.base.base.base.companion = nullptr;
             static_cast<Sidebar*>(state)->cinema.peer = nullptr;
+            DebugSession::active=nullptr;DebugSession::settings={};
+            PhobosSimulation::Disconnect(static_cast<Sidebar*>(state)->simulation);
+            BuildingPolicyAPI()->reset();
             PhobosEnhancerAPI()->reset();
             PhobosArmorAPI()->begin(nullptr);
             PhobosShieldAPI()->begin(nullptr,nullptr);
+            PhobosClearDeathRules();
             PhobosAttachAPI()->reset();
             PhobosInterceptorAPI()->reset();
         }
