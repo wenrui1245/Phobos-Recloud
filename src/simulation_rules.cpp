@@ -20,10 +20,10 @@
 namespace PhobosSimulation {
 namespace {
 using namespace PhobosRules;
-constexpr uint64_t provider=0x50484F424F533634ull;
+constexpr uint64_t provider=PhobosAttach::moduleKey;
 // Bump with simulation semantics. The host separately hashes the exact
 // layers and text read during configure, in deterministic provider order.
-constexpr uint64_t config=0x0006003400000074ull;
+constexpr uint64_t config=PhobosAttach::moduleConfig;
 constexpr uint32_t ParamBit(unsigned id) {return 1u<<(id-1);}
 constexpr auto warpParameters=ParamBit(YR_PARAM_WARP_TRIGGER)|ParamBit(YR_PARAM_WARP_FACTOR)|
     ParamBit(YR_PARAM_WARP_MIN_TICKS)|ParamBit(YR_PARAM_WARP_MIN_DISTANCE)|

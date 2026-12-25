@@ -582,9 +582,9 @@ int PhobosAttach::Change(const YR_BEventV1& event,YR_BReplyV1& out,const YR_BOpe
     return YR_B_SET;
 }
 extern "C" const YR_AttachEffectV1* PhobosAttachAPI() {
-    static const YR_AttachDecisionsV1 api{{{sizeof(api),reset,begin,bind,rule,binding,enabled},
-        InsertEffect,Experience},DecideEffect};
-    return &api.base.base;
+    static const YR_AttachSyncV1 api{{{{sizeof(api),reset,begin,bind,rule,binding,enabled},
+        InsertEffect,Experience},DecideEffect},PhobosAttach::moduleKey,PhobosAttach::moduleConfig};
+    return &api.base.base.base;
 }
 extern "C" const YR_InterceptorV1* PhobosInterceptorAPI() {
     static const YR_InterceptorV1 api{sizeof(api),clear_interceptors,configure_interceptor,interceptor};
