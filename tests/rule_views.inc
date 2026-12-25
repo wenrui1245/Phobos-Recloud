@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "client_plans.h"
 #include "phobos_rule_views.h"
 #include <cstring>
 
