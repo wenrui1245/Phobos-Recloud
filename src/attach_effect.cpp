@@ -169,7 +169,7 @@ int32_t __cdecl interceptor(const char* id) noexcept {
     const auto it=interceptors.find(id);
     return it==interceptors.end() ? -1 : it->second;
 }
-std::map<std::string,Row,Less> rows[3];
+std::map<std::string,Row,Less> rows[4];
 // Original descriptors only. A command-synthesized temporary is never
 // indexed or retained. The host's candidate and live actors are borrowed.
 std::map<const YR_AttachBindingV1*,const Row*> policies;
@@ -188,7 +188,7 @@ const YR_AttachRuleV1* __cdecl rule(const char* id) noexcept {
     return it==definitions.end() ? nullptr : &it->second.tint.base.base.base.base.prefix.prefix.prefix.base;
 }
 const YR_AttachBindingV1* __cdecl binding(const char* id,uint32_t kind) noexcept {
-    if (!id || kind>YR_AE_WEAPON || rows[kind].empty()) return nullptr;
+    if (!id || kind>YR_AE_HOUSE || rows[kind].empty()) return nullptr;
     auto& table=rows[kind];
     const auto it=table.find(id);
     return it==table.end() || !it->second.output.struct_size ? nullptr : &it->second.output;
@@ -429,7 +429,7 @@ void bindEdit(Row& row,const Read& ini,bool spy) {
     edit.remove_count=uint32_t(row.drops.size());edit.remove=row.drops.data();
 }
 void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* id,uint32_t kind) noexcept {
-    if (!id || !*id || kind>YR_AE_WEAPON || definitions.empty() || !cfg || !cfg->read || !has) return;
+    if (!id || !*id || kind>YR_AE_HOUSE || definitions.empty() || !cfg || !cfg->read || !has) return;
     try {
         const Read ini{*cfg,has,id};
         auto& table=rows[kind];
@@ -471,6 +471,12 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
             row.blkMax=counts("AttachEffect.DisallowedMaxCounts");
             reqHouses=int(HouseMask(ini,"AttachEffect.Required.Houses"));
             blkHouses=int(HouseMask(ini,"AttachEffect.Disallowed.Houses"));
+        } else if (kind==YR_AE_HOUSE) {
+            // AttachOnOwnerChange gate. The country section decides; the
+            // General section supplies the default. Nothing publishes for
+            // a closed gate or an empty list.
+            if (!ini.flag("AttachEffect.AttachOnOwnerChange",
+                Read{*cfg,has,"General"}.flag("AttachEffects.AttachOnOwnerChange"))) return;
         } else {
             if (kind==YR_AE_UNIT) select(row.passenger,"Passenger.AttachEffect.AttachTypes");
             else {
@@ -504,8 +510,8 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
                         return values.empty() ? def : Read::parse(values[(std::min)(n,values.size()-1)],def);
                     };
                     row.add.push_back({r->name,at(durations,0),(std::max)(0,at(initial,0)),
-                        kind==YR_AE_UNIT ? at(delays,r->struct_size>=sizeof(YR_AttachUnifiedRuleV1) && reinterpret_cast<const YR_AttachUnifiedRuleV1*>(r)->unified ? -1 : 0) : -1,
-                        kind==YR_AE_UNIT ? at(recreate,-1) : -1});
+                        kind==YR_AE_UNIT || kind==YR_AE_HOUSE ? at(delays,r->struct_size>=sizeof(YR_AttachUnifiedRuleV1) && reinterpret_cast<const YR_AttachUnifiedRuleV1*>(r)->unified ? -1 : 0) : -1,
+                        kind==YR_AE_UNIT || kind==YR_AE_HOUSE ? at(recreate,-1) : -1});
                 }
                 if (kind==YR_AE_WARHEAD) {
                     row.sourceLimit=ini.integer("AttachEffect.CumulativeSourceMaxCount",-1);
