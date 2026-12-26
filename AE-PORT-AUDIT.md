@@ -2,7 +2,7 @@
 
 对照 [官方 develop 45f9dc17](https://github.com/Phobos-developers/Phobos/tree/45f9dc1718f9c507d0f5fc23b813b3c47a53e387/src) 和本地 Mix c88edc51。x64 以含本轮修复的工作区源码为准，未做游戏回归。
 
-官方核心和直接相关标签共 119 项，已接入 57 项，部分 9 项，缺失 53 项。已接入表示存在解析和对应的运行逻辑，未验证也计入。部分表示只能走某些入口或只影响显示。缺失表示未定位到对应的 AE 实现。每个标签算一项，编号偏移按模板计，同名多入口合算，兼容别名不重复计数。数量不代表工作量。
+官方核心和直接相关标签共 119 项，已接入 61 项，部分 5 项，缺失 53 项。已接入表示存在解析和对应的运行逻辑，未验证也计入。部分表示只能走某些入口或只影响显示。缺失表示未定位到对应的 AE 实现。每个标签算一项，编号偏移按模板计，同名多入口合算，兼容别名不重复计数。数量不代表工作量。
 
 从 New/Type/AttachEffectTypeClass.cpp、New/Type/Affiliated/TintTypeClass.cpp、Ext/WeaponType/Body.cpp、Ext/HouseType/Body.cpp 和 Ext/Rules/Body.cpp 取项。未把注册段名、脚本事件、其他系统的反伤抑制等间接联动计入。x64 主要核查 src/attach_effect.cpp、src/status_icons.h 及宿主 modern/game/extensions 下的 attach_runtime.inc、effect_commands.inc 和 observation_runtime.inc。
 
@@ -44,12 +44,12 @@
 | 效果定义 | `DiscardOn.OwnerChange.HumanToComputer` | 缺失 |  |
 | 效果定义 | `DiscardOn.OwnerChange.ComputerToHuman` | 缺失 |  |
 | 效果定义 | `DiscardOn.OwnerChange.IgnoreRevertOnExit` | 缺失 |  |
-| 效果定义 | `AllowTransfer` | 部分 | effect_commands.inc 的转移路径有判定，常规附加和转换路径未完全对齐 |
-| 效果定义 | `AllowTransfer.Convert` | 缺失 |  |
+| 效果定义 | `AllowTransfer` | 已接入 | 常规附加、转移和类型转换路径均消费 |
+| 效果定义 | `AllowTransfer.Convert` | 已接入 | 转换路径覆盖 AllowTransfer 链 |
 | 效果定义 | `PenetratesIronCurtain` | 已接入 |  |
 | 效果定义 | `PenetratesForceShield` | 已接入 |  |
-| 效果定义 | `AffectTypes` | 部分 | effect_commands.inc 的转移路径有判定，常规附加和转换路径未完全对齐 |
-| 效果定义 | `IgnoreTypes` | 部分 | effect_commands.inc 的转移路径有判定，常规附加和转换路径未完全对齐 |
+| 效果定义 | `AffectTypes` | 已接入 | 常规附加、转移和类型转换路径均消费 |
+| 效果定义 | `IgnoreTypes` | 已接入 | 常规附加、转移和类型转换路径均消费 |
 | 效果定义 | `AffectsTarget` | 缺失 |  |
 | 效果定义 | `Animation` | 已接入 |  |
 | 效果定义 | `CumulativeAnimations` | 缺失 |  |
