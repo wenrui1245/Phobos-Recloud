@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "attach_effect.h"
 #include "attach_events.h"
+#include "passenger_rules.h"
 #include "phase3_rule_text.h"
 #include "taunt_rules.h"
 #include "yrpp_a_refs_api.h"
@@ -95,6 +96,8 @@ struct Row {
     YR_BLayerEditV1 edit{};
     std::vector<YR_EffectItemV1> grants;
     std::vector<YR_BLayerDropV1> drops;
+    std::vector<int32_t> reqMin,reqMax,blkMin,blkMax;
+    YR_AttachWeaponFilterV1 filter{};
 };
 struct OneShot {
     std::string name;
@@ -133,7 +136,8 @@ struct GroupedRule {
     unsigned endMask{},nextMask{};
     bool endOnce{},nextOnce{};
     int duration{};
-    YR_AttachUnifiedRuleV1 output{};
+    YR_AttachTintRuleV1 tint{};
+    std::string idleAnimation;
     std::vector<std::string> animations;
     std::vector<const char*> art;
     std::vector<std::string> allow,deny;
@@ -175,7 +179,7 @@ uint32_t __cdecl enabled() noexcept { return uint32_t(definitions.size()); }
 const YR_AttachRuleV1* __cdecl rule(const char* id) noexcept {
     if (!id || definitions.empty()) return nullptr;
     const auto it=definitions.find(id);
-    return it==definitions.end() ? nullptr : &it->second.output.prefix.prefix.prefix.base;
+    return it==definitions.end() ? nullptr : &it->second.tint.base.base.prefix.prefix.prefix.base;
 }
 const YR_AttachBindingV1* __cdecl binding(const char* id,uint32_t kind) noexcept {
     if (!id || kind>YR_AE_WEAPON || rows[kind].empty()) return nullptr;
@@ -226,29 +230,50 @@ void register_type(const Read& ini,bool unified) {
     // Mix AttachEffectTypeClass reads these on the effect itself. A unit's
     // AutoDeath triggers must never gate a counter or a protocol reward.
     const auto mode=ini.text("AutoDeath.Behavior");
-    data.output.prefix.behavior=!_stricmp(mode.c_str(),"vanish") ? YR_AE_DEATH_VANISH :
+    auto& output=data.tint.base;
+    const bool iron=ini.flag("PenetratesIronCurtain");
+    data.tint.penetrates=(iron?1u:0u)|(ini.flag("PenetratesForceShield",iron)?2u:0u);
+    int32_t rgb[3]{};
+    if (PhobosRules::Text::ParseRGB(ini.text("Tint.Color"),rgb))
+        data.tint.rgb=(rgb[0]<<16)|(rgb[1]<<8)|rgb[2];
+    data.tint.intensity=int(1000.*std::clamp(signedNumber("Tint.Intensity",0.),-4.,4.));
+    if (data.tint.rgb || data.tint.intensity) {
+        unsigned mask=15;
+        if (PhobosCargo::Houses({ini.cfg,ini.id},"Tint.VisibleToHouses",mask)) data.tint.visible=mask;
+        data.tint.cumulative=ini.flag("Tint.Cumulative",true);
+    }
+    output.base.prefix.behavior=!_stricmp(mode.c_str(),"vanish") ? YR_AE_DEATH_VANISH :
         !_stricmp(mode.c_str(),"kill") ? YR_AE_DEATH_KILL : !_stricmp(mode.c_str(),"sell") ? YR_AE_DEATH_SELL : 0;
-    if (data.output.prefix.behavior==YR_AE_DEATH_VANISH) {
+    if (output.base.prefix.behavior==YR_AE_DEATH_VANISH) {
         data.animations=ini.list("AutoDeath.VanishAnimation");
         data.art.reserve(data.animations.size());
         for (const auto& id:data.animations) data.art.push_back(id.c_str());
-        data.output.prefix.animation_count=uint32_t(data.art.size());
-        data.output.prefix.animations=data.art.data();
+        output.base.prefix.animation_count=uint32_t(data.art.size());
+        output.base.prefix.animations=data.art.data();
     }
-    auto& r=data.output.prefix.prefix.prefix.base;
-    r.struct_size=unified ? sizeof(data.output) : sizeof(data.output.prefix);
-    data.output.unified=unified;
-    if (unified) data.output.initial=(std::max)(0,ini.integer("Delay.Init"));
+    auto& r=output.base.prefix.prefix.prefix.base;
+    r.struct_size=sizeof(data.tint);
+    data.idleAnimation=ini.text("Animation");
+    if (data.idleAnimation.size()>=128 || !_stricmp(data.idleAnimation.c_str(),"none") ||
+        !_stricmp(data.idleAnimation.c_str(),"<none>")) data.idleAnimation.clear();
+    output.animation=data.idleAnimation.c_str();
+    output.reset_on_reapply=ini.flag("Animation.ResetOnReapply");
+    const auto temporal=ini.text("Animation.TemporalAction");
+    output.temporal_action=!_stricmp(temporal.c_str(),"hides") ? 1 :
+        !_stricmp(temporal.c_str(),"temporal") ? 2 : !_stricmp(temporal.c_str(),"paused") ? 3 :
+        !_stricmp(temporal.c_str(),"pausedtemporal") ? 4 : 0;
+    output.base.unified=unified;
+    if (unified) output.base.initial=(std::max)(0,ini.integer("Delay.Init"));
     r.name=it->first.c_str();
-    data.output.prefix.prefix.transfer=ini.boolean("AllowTransfer",-1);
+    output.base.prefix.prefix.transfer=ini.boolean("AllowTransfer",-1);
     data.allow=ini.list("AffectTypes");
     data.deny=ini.list("IgnoreTypes");
     for (const auto& id:data.allow) data.accepted.push_back(id.c_str());
     for (const auto& id:data.deny) data.rejected.push_back(id.c_str());
-    data.output.prefix.prefix.allow_count=uint32_t(data.accepted.size());
-    data.output.prefix.prefix.deny_count=uint32_t(data.rejected.size());
-    data.output.prefix.prefix.allow=data.accepted.data();
-    data.output.prefix.prefix.deny=data.rejected.data();
+    output.base.prefix.prefix.allow_count=uint32_t(data.accepted.size());
+    output.base.prefix.prefix.deny_count=uint32_t(data.rejected.size());
+    output.base.prefix.prefix.allow=data.accepted.data();
+    output.base.prefix.prefix.deny=data.rejected.data();
     r.duration=ini.integer("Duration",unified ? -1 : 0);
     r.cumulative=ini.flag("Cumulative");
     r.limit=r.cumulative ? ini.integer("Cumulative.MaxCount",-1) : 1;
@@ -289,8 +314,8 @@ void register_type(const Read& ini,bool unified) {
         pos->second.push_back({r.name,0,0,-1,-1});
         data.names.push_back(pos->first.c_str());
     }
-    data.output.prefix.prefix.prefix.groups=data.names.data();
-    data.output.prefix.prefix.prefix.group_count=uint32_t(data.names.size());
+    output.base.prefix.prefix.prefix.groups=data.names.data();
+    output.base.prefix.prefix.prefix.group_count=uint32_t(data.names.size());
 }
 struct Keys {
     bool failed=false;
@@ -393,18 +418,49 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
         Row row;
         auto& b=row.output;
         b.struct_size=sizeof(b);
-        const auto select=[&](Items& out,const char* key,const char* grouping=nullptr) {
+        uint32_t reqPlain=0,blkPlain=0;
+        int reqHouses=0,blkHouses=0;
+        const auto select=[&](Items& out,const char* key,const char* grouping=nullptr) -> uint32_t {
             for (const auto& name:ini.list(key))
                 if (auto* r=rule(name.c_str())) out.push_back({r->name,0,0,-1,-1});
+            // Original passes index their counts per list, so the plain
+            // names before group expansions need their own split point.
+            const uint32_t plain=uint32_t(out.size());
             if (grouping) for (const auto& group:ini.list(grouping)) {
                 const auto found=groups.find(group);
                 if (found!=groups.end()) out.insert(out.end(),found->second.begin(),found->second.end());
             }
+            return plain;
+        };
+        // The shared tint visibility bitmask: owner 1, allies 2, enemies 4,
+        // neutral 8, all 15. none is already dropped by the list reader.
+        const auto houses=[&](const char* key) {
+            unsigned mask=0;
+            for (const auto& t:ini.list(key)) {
+                const char* word=t.c_str();
+                if (!_stricmp(word,"owner") || !_stricmp(word,"self")) mask|=1;
+                else if (!_stricmp(word,"allies") || !_stricmp(word,"ally") || !_stricmp(word,"team")) mask|=3;
+                else if (!_stricmp(word,"enemies") || !_stricmp(word,"enemy")) mask|=4;
+                else if (!_stricmp(word,"neutral")) mask|=8;
+                else if (!_stricmp(word,"all")) mask|=15;
+            }
+            return int(mask);
+        };
+        const auto counts=[&](const char* key) {
+            std::vector<int32_t> out;
+            for (const auto& s:ini.list(key)) out.push_back(Read::parse(s,0));
+            return out;
         };
         if (kind==YR_AE_WEAPON) {
-            select(row.required,"AttachEffect.RequiredTypes","AttachEffect.RequiredGroups");
-            select(row.blocked,"AttachEffect.DisallowedTypes","AttachEffect.DisallowedGroups");
+            reqPlain=select(row.required,"AttachEffect.RequiredTypes","AttachEffect.RequiredGroups");
+            blkPlain=select(row.blocked,"AttachEffect.DisallowedTypes","AttachEffect.DisallowedGroups");
             b.self=ini.flag("AttachEffect.CheckOnFirer");
+            row.reqMin=counts("AttachEffect.RequiredMinCounts");
+            row.reqMax=counts("AttachEffect.RequiredMaxCounts");
+            row.blkMin=counts("AttachEffect.DisallowedMinCounts");
+            row.blkMax=counts("AttachEffect.DisallowedMaxCounts");
+            reqHouses=houses("AttachEffect.Required.Houses");
+            blkHouses=houses("AttachEffect.Disallowed.Houses");
         } else {
             if (kind==YR_AE_UNIT) select(row.passenger,"Passenger.AttachEffect.AttachTypes");
             else select(row.remove,"AttachEffect.RemoveTypes","AttachEffect.RemoveGroups");
@@ -421,7 +477,7 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
                         return values.empty() ? def : Read::parse(values[(std::min)(n,values.size()-1)],def);
                     };
                     row.add.push_back({r->name,at(durations,0),(std::max)(0,at(initial,0)),
-                        kind==YR_AE_UNIT ? at(delays,r->struct_size>=sizeof(YR_AttachUnifiedRuleV1) ? -1 : 0) : -1,
+                        kind==YR_AE_UNIT ? at(delays,r->struct_size>=sizeof(YR_AttachUnifiedRuleV1) && reinterpret_cast<const YR_AttachUnifiedRuleV1*>(r)->unified ? -1 : 0) : -1,
                         kind==YR_AE_UNIT ? at(recreate,-1) : -1});
                 }
                 if (kind==YR_AE_WARHEAD) {
@@ -448,6 +504,33 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
         const auto view=[](const Items& v){return YR_AttachListV1{v.data(),uint32_t(v.size())};};
         b.add=view(row.add); b.remove=view(row.remove); b.passenger=view(row.passenger);
         b.required=view(row.required); b.blocked=view(row.blocked);
+        // Count arrays without names are a no-op in the original, so the
+        // tail only publishes alongside a non-empty name list.
+        if (kind==YR_AE_WEAPON && (row.required.size() || row.blocked.size())) {
+            auto& f=row.filter;
+            f.base=b;
+            f.required_min_count=uint32_t(row.reqMin.size());
+            f.required_max_count=uint32_t(row.reqMax.size());
+            f.blocked_min_count=uint32_t(row.blkMin.size());
+            f.blocked_max_count=uint32_t(row.blkMax.size());
+            f.required_types=reqPlain;
+            f.blocked_types=blkPlain;
+            f.required_min=row.reqMin.data();
+            f.required_max=row.reqMax.data();
+            f.blocked_min=row.blkMin.data();
+            f.blocked_max=row.blkMax.data();
+            f.required_any=ini.flag("AttachEffect.Required.Any");
+            f.blocked_any=ini.flag("AttachEffect.Disallowed.Any");
+            f.required_houses=reqHouses;
+            f.blocked_houses=blkHouses;
+            f.ignore_same_source=ini.flag("AttachEffect.IgnoreFromSameSource");
+            f.same_source_only=ini.flag("AttachEffect.SameSourceOnly");
+            if (f.required_min_count || f.required_max_count || f.blocked_min_count ||
+                f.blocked_max_count || f.required_any || f.blocked_any ||
+                f.required_houses || f.blocked_houses ||
+                f.ignore_same_source || f.same_source_only)
+                b.struct_size=sizeof(YR_AttachWeaponFilterV1);
+        }
         const auto& stored=table.emplace(id,std::move(row)).first->second;
         if (!stored.add.empty()) policies.emplace(&stored.output,&stored);
     } catch (...) {}
@@ -555,7 +638,7 @@ int PhobosAttach::Change(const YR_BEventV1& event,YR_BReplyV1& out,const YR_BOpe
     const auto it=definitions.find(c.layer->name);
     if (it==definitions.end()) return YR_B_PASS;
     const auto& d=it->second;
-    const bool cumulative=d.output.prefix.prefix.prefix.base.cumulative!=0;
+    const bool cumulative=d.tint.base.base.prefix.prefix.prefix.base.cumulative!=0;
     const OneShot* fx=nullptr;
     const char* next=nullptr;
     if (event.kind==YR_B_ACTIVATE_LAYER) {
