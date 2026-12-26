@@ -2,7 +2,7 @@
 
 对照 [官方 develop 45f9dc17](https://github.com/Phobos-developers/Phobos/tree/45f9dc1718f9c507d0f5fc23b813b3c47a53e387/src) 和本地 Mix c88edc51。x64 以含本轮修复的工作区源码为准，未做游戏回归。
 
-官方核心和直接相关标签共 119 项，已接入 63 项，部分 5 项，缺失 51 项。已接入表示存在解析和对应的运行逻辑，未验证也计入。部分表示只能走某些入口或只影响显示。缺失表示未定位到对应的 AE 实现。每个标签算一项，编号偏移按模板计，同名多入口合算，兼容别名不重复计数。数量不代表工作量。
+官方核心和直接相关标签共 119 项，已接入 67 项，部分 6 项，缺失 46 项。已接入表示存在解析和对应的运行逻辑，未验证也计入。部分表示只能走某些入口或只影响显示。缺失表示未定位到对应的 AE 实现。每个标签算一项，编号偏移按模板计，同名多入口合算，兼容别名不重复计数。数量不代表工作量。
 
 从 New/Type/AttachEffectTypeClass.cpp、New/Type/Affiliated/TintTypeClass.cpp、Ext/WeaponType/Body.cpp、Ext/HouseType/Body.cpp 和 Ext/Rules/Body.cpp 取项。未把注册段名、脚本事件、其他系统的反伤抑制等间接联动计入。x64 主要核查 src/attach_effect.cpp、src/status_icons.h 及宿主 modern/game/extensions 下的 attach_runtime.inc、effect_commands.inc 和 observation_runtime.inc。
 
@@ -15,7 +15,7 @@
 
 ## 官方
 
-119 项，已接入 44 项，部分 11 项，缺失 64 项。
+119 项，已接入 67 项，部分 6 项，缺失 46 项。
 
 | 范围 | 标签 | 状态 | 备注 |
 |---|---|---|---|
@@ -60,10 +60,10 @@
 | 效果定义 | `Animation.TemporalAction` | 已接入 |  |
 | 效果定义 | `Animation.UseInvokerAsOwner` | 缺失 |  |
 | 效果定义 | `Animation.HideIfAttachedWith` | 缺失 |  |
-| 效果定义 | `ExpireWeapon` | 缺失 |  |
-| 效果定义 | `ExpireWeapon.TriggerOn` | 缺失 |  |
-| 效果定义 | `ExpireWeapon.CumulativeOnlyOnce` | 缺失 |  |
-| 效果定义 | `ExpireWeapon.UseInvokerAsOwner` | 缺失 |  |
+| 效果定义 | `ExpireWeapon` | 已接入 | 到期/丢弃/移除/死亡四层触发，受作用者坐标引爆 |
+| 效果定义 | `ExpireWeapon.TriggerOn` | 已接入 | 复用宿主层位掩码 |
+| 效果定义 | `ExpireWeapon.CumulativeOnlyOnce` | 已接入 | 仅同类型最后一条 lease 触发 |
+| 效果定义 | `ExpireWeapon.UseInvokerAsOwner` | 已接入 | invoker 消失后回退记录的来源国家 |
 | 效果定义 | `FirepowerMultiplier` | 已接入 |  |
 | 效果定义 | `ArmorMultiplier` | 已接入 |  |
 | 效果定义 | `ArmorMultiplier.AllowWarheads` | 缺失 |  |
