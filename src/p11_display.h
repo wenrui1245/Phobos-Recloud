@@ -102,6 +102,13 @@ struct Art {
         if (!e || e->struct_size<sizeof(*e) || e->stage!=YR_B_CAMEO ||
             !r || r->struct_size<sizeof(*r) || e->original || e->current || e->type_index<0)
             return YR_B_PASS;
+        // The two file pointers are aliases in YR_BReplyV1. The host copies
+        // the SHP before requesting its palette. Older hosts skip custom PALs.
+        if (e->kind==6) {
+            if (e->position.z<2 || e->position.z>4 || !customPalette || !*overlayPalette || !*overlay) return YR_B_PASS;
+            r->value=1;r->palette_file=overlayPalette;r->count=0;
+            return YR_B_SET;
+        }
         // Optional selected-panel PCX. The host still tries the global
         // fallback if the requested surface cannot actually be loaded.
         if (e->kind==5) {
@@ -159,8 +166,9 @@ struct Art {
             } else return YR_B_PASS;
         }
         if (!*file || frame<0) return YR_B_PASS;
-        r->value=1;r->shape_file=file;r->count=uint32_t(frame);
-        if (e->kind>=2 && customPalette && *overlayPalette) r->palette_file=overlayPalette;
+        const bool palette=e->kind>=2 && customPalette && *overlayPalette;
+        if (palette && e->position.z!=1) return YR_B_PASS;
+        r->value=1;r->shape_file=file;r->count=uint32_t(frame);r->dx=palette;
         return YR_B_SET;
     }
 };

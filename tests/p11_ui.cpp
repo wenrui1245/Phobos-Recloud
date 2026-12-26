@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <cwchar>
 
@@ -340,6 +341,12 @@ void Cards() {
     Verify(ask(2)==YR_B_SET && !r.count,"X105 zero is a valid frame");
     data={"XXICON.SHP","1,2,3,4","foreign.pal"};art.bind(cfg);
     Verify(!ask(0) && !ask(2),"U047 native and X105 unavailable palette");
+    e.position.z=1;
+    Verify(ask(2)==YR_B_SET && r.dx==1 && r.count==4 && !strcmp(r.shape_file,"cover.shp"),"X105 retain overlay file");
+    Verify(ask(6)==YR_B_PASS,"X105 no palette for a PCX layer");
+    e.position.z=2;
+    Verify(ask(6)==YR_B_SET && !r.count && !strcmp(r.palette_file,"foreign.pal"),"X105 palette reply");
+    e.position.z=0;
     e.struct_size--;
     Verify(!ask(0) && !art.answer(nullptr,nullptr),"U047 short event");
     e.struct_size++;
@@ -745,7 +752,12 @@ void Input() {
         "U042 independent modifiers, malformed Alt keeps default");
 }
 }
-int main() {
+int main(int argc,char** argv) {
+    if (argc==2 && !std::strcmp(argv[1],"--cards")) {
+        Cards();
+        std::printf("P11 cameo: %d checks passed\n",checks);
+        return 0;
+    }
     CheckIncomeNotice(Verify);
     Income();
     ReceiptLabels();
