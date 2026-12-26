@@ -89,7 +89,13 @@ struct Read {
 };
 using Items=std::vector<YR_AttachItemV1>;
 struct Row {
-    YR_AttachBindingV1 output{};
+    // The host reinterprets the binding pointer as the published tail, so
+    // every tail overlays the binding's storage. Only one tail is live.
+    union {
+        YR_AttachBindingV1 output{};
+        YR_AttachWeaponFilterV1 filter;
+        YR_AttachCumulativeRemoveV1 cumrem;
+    };
     Items add,remove,passenger,required,blocked;
     int sourceLimit=-1;
     bool replaceLonger=false;
@@ -97,7 +103,7 @@ struct Row {
     std::vector<YR_EffectItemV1> grants;
     std::vector<YR_BLayerDropV1> drops;
     std::vector<int32_t> reqMin,reqMax,blkMin,blkMax;
-    YR_AttachWeaponFilterV1 filter{};
+    std::vector<int32_t> remMin,remMax;
 };
 struct OneShot {
     std::string name;
@@ -466,7 +472,24 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
             blkHouses=int(HouseMask(ini,"AttachEffect.Disallowed.Houses"));
         } else {
             if (kind==YR_AE_UNIT) select(row.passenger,"Passenger.AttachEffect.AttachTypes");
-            else select(row.remove,"AttachEffect.RemoveTypes","AttachEffect.RemoveGroups");
+            else {
+                const uint32_t remPlain=select(row.remove,"AttachEffect.RemoveTypes","AttachEffect.RemoveGroups");
+                // Plain RemoveTypes index their own count list and group
+                // members restart at zero, as the edit path does. The
+                // pre-expanded arrays line up with the merged remove list.
+                const auto low=counts("AttachEffect.CumulativeRemoveMinCounts"),
+                    high=counts("AttachEffect.CumulativeRemoveMaxCounts");
+                if (!low.empty() || !high.empty()) {
+                    const auto at=[&](const std::vector<int32_t>& v,size_t i) {
+                        return v.empty() ? 0 : uint32_t((std::max)(0,v[(std::min)(i,v.size()-1)]));
+                    };
+                    for (size_t i=0;i<row.remove.size();++i) {
+                        const size_t k=i<remPlain ? i : i-remPlain;
+                        row.remMin.push_back(int32_t(at(low,k)));
+                        row.remMax.push_back(int32_t(at(high,k)));
+                    }
+                }
+            }
             const auto add=ini.list("AttachEffect.AttachTypes");
             if (!add.empty()) {
                 const auto durations=ini.list("AttachEffect.DurationOverrides");
@@ -511,7 +534,6 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
         // tail only publishes alongside a non-empty name list.
         if (kind==YR_AE_WEAPON && (row.required.size() || row.blocked.size())) {
             auto& f=row.filter;
-            f.base=b;
             f.required_min_count=uint32_t(row.reqMin.size());
             f.required_max_count=uint32_t(row.reqMax.size());
             f.blocked_min_count=uint32_t(row.blkMin.size());
@@ -533,6 +555,15 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
                 f.required_houses || f.blocked_houses ||
                 f.ignore_same_source || f.same_source_only)
                 b.struct_size=sizeof(YR_AttachWeaponFilterV1);
+        }
+        if (kind==YR_AE_WARHEAD && row.remove.size() &&
+            (row.remMin.size() || row.remMax.size())) {
+            auto& t=row.cumrem;
+            t.remove_min_count=uint32_t(row.remMin.size());
+            t.remove_max_count=uint32_t(row.remMax.size());
+            t.remove_min=row.remMin.data();
+            t.remove_max=row.remMax.data();
+            b.struct_size=sizeof(YR_AttachCumulativeRemoveV1);
         }
         const auto& stored=table.emplace(id,std::move(row)).first->second;
         if (!stored.add.empty()) policies.emplace(&stored.output,&stored);
