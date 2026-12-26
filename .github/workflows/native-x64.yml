@@ -1,4 +1,4 @@
-name: Native x64 build and tests
+name: Phobos x64 Release
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   release:
-    if: github.event.deleted != true
+    if: github.event.deleted != true && (github.event_name == 'pull_request' || github.ref == 'refs/heads/phobos-x64')
     runs-on: windows-2025-vs2026
     timeout-minutes: 30
     defaults:
@@ -29,3 +29,16 @@ jobs:
         run: cmake --build --preset v145-x64 --parallel 4
       - name: Test Release
         run: ctest --preset v145-x64 --no-tests=error --output-on-failure
+      - name: Collect verified x64 DLL
+        shell: pwsh
+        run: |
+          $package = New-Item -ItemType Directory -Force -Path build/package
+          Copy-Item -LiteralPath build/v145-x64/Release/Phobos-x64.dll, LICENSE.md -Destination $package.FullName
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath build/package/Phobos-x64.dll).Hash
+          "$hash  Phobos-x64.dll" | Set-Content -Encoding ascii -LiteralPath build/package/SHA256SUMS
+      - name: Upload Phobos x64 Release
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Phobos-x64-Release
+          path: build/package/
+          if-no-files-found: error

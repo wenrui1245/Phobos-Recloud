@@ -12,7 +12,7 @@
 
 [YRpp-x64 SDK 协作入口](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/YRPP-X64-ECS-PLAN.md#协作入口) · [本地 SDK](sdk) · [已接入的通用工具](#s4-通用-sdk)
 
-本轮联动版使用存档版本 86、布局 `0x64000085`。不能混用旧档或模拟配置不同的录像。下文早期批次的版本号只记录当时的验证环境。配置按主题汇总在联动包的《万花镜与 Phobos 配置手册》。
+本轮附加效果与弹头暴击使用模拟配置 `0x000600360000007B`，配套引擎存档版本 95、布局 `0x6400008E`，联机与回放协议 `0x640700B1`。不能混用旧档或模拟配置不同的录像。下文早期批次的版本号只记录当时的验证环境。配置按主题汇总在联动包的《万花镜与 Phobos 配置手册》。
 
 ## 构建和运行
 
@@ -25,6 +25,8 @@ ctest --preset v145-x64
 ```
 
 DLL 输出到 `build/v145-x64/Release/Phobos-x64.dll`。独立编译使用 [SDK 快照](sdk/extension.h)，无需引擎源码。运行需要支持 V2 及可选显示接口的 gamemd_x64.exe。禁止用它替换 Win32 游戏的 Phobos.dll。
+
+`phobos-x64` 分支的推送与面向它的拉取请求共用[一条工作流](.github/workflows/native-x64.yml)。独立测试通过后可在该次运行中下载 `Phobos-x64-Release`，内含 DLL、SHA-256 校验值与许可证。引擎和万花镜的联合验证保留在本地。
 
 如果引擎位于同级 ra2-decomp，先构建对应的 Release 引擎，再从本仓库执行下面的路径检查。换成独立游戏数据目录后去掉 `-CheckOnly` 可以启动。
 
@@ -148,9 +150,43 @@ AE.AttachTypes=Fast,FrostArmor
 
 配合 R6 宿主时，结算死亡的单位立即停止提供共享 AE 倍率和生效类型数。坠落动画不会延长效果。活乘客装入运输机时保留效果，离舱时无需重复授予。需要基地供电的效果在停电期间暂停加成，持续期继续计算，恢复供电后只恢复尚未到期的层。
 
-目前已接单位自带、乘客赋予、弹头增删、武器要求和排斥列表，支持按组展开、持续时间、延迟、叠加上限和刷新、供电、部分丢弃条件、隐形、禁用武器及速度、火力、装甲、射速和经验倍率。动画、着色、到期武器、反伤、暴击、射程及完整条件筛选仍待移植。
+支持单位自带、乘客赋予、弹头增删、武器条件和叠加控制。生效期间可改变火力、条件护甲、实际武器射程与暴击概率，也可触发反伤、吸血、死亡报复及到期武器。挂载动画、着色、尾迹和缩放随实例更新。详见 [AE 标签核对表](AE-PORT-AUDIT.md)。
 
 加载规则时分别枚举规则和地图中的注册键一次，建立效果及分组索引。成员批量转移时只核对变动载具的乘客，防止漏掉同一批中的来源更换。属性读取使用对象本身的合计值，静态效果在挂摘、到期或读档后重算。供电或动态丢弃条件依赖当前帧状态，只核对有这些条件的对象自身的效果，不扫描地图。未持有效果且没有低血规则的对象无需分配效果表。
+
+### 弹头暴击与附加效果
+
+弹头可以独立暴击。下面的 `MyWarhead` 有 20% 概率额外造成 13 点基础伤害。攻击者持有 `MyFocus` 时变为 `20% × 1.5 + 10% = 40%`。额外伤害仍经过所用弹头的伤害结算。示例中的单位、弹头换成已有 ID，将各键并入 `rulesmd.ini` 中的对应段，注册表使用空闲编号。
+
+```ini
+[MyWarhead]
+Crit.Chance=20%
+Crit.ExtraDamage=13
+Crit.AffectsHouse=enemies
+Crit.ApplyChancePerTarget=no
+ApplyPerTargetEffectsOnDetonate=yes
+
+[AttachEffectTypes]
+1003=MyFocus
+
+[MyFocus]
+Duration=150
+Crit.Multiplier=1.5
+Crit.ExtraChance=10%
+Crit.AllowWarheads=MyWarhead
+
+[MyUnit]
+AttachEffect.AttachTypes=MyFocus
+```
+
+- `Crit.Chance` 默认 0。保留额外伤害、二次弹头或动画定义时，AE 仍可把零概率提高。`Crit.AllowWarheads`、`Crit.DisallowWarheads` 都匹配原弹头，排除列表优先。对拥有 `CritChance` 升级能力的射手先应用 `VeteranCritChance`，然后乘各层非负倍率，最后加各层 `Crit.ExtraChance`。
+- `ApplyPerTargetEffectsOnDetonate=yes` 在爆炸阶段处理。`Crit.ApplyChancePerTarget=no` 让同一次爆炸共用一次概率抽样，设为 `yes` 则每个目标独立抽样。`ApplyPerTargetEffectsOnDetonate=no` 改走直接受击入口，同一击不重复触发。`Crit.SuppressWhenIntercepted=yes` 可在弹体被拦截时抑制爆炸暴击。
+- `Crit.AffectsHouse` 和 `Crit.AffectsTarget` 过滤阵营、地形和目标类别。沿用 Mix 的非独立飞机分类，`units` 包含飞机。生命比例须大于 `Crit.AffectsAbovePercent`、小于等于 `Crit.AffectsBelowPercent`，默认范围为 `(0%, 100%]`。单位 `ImmuneToCrit=yes`、生效的 `CritImmune` 升级能力或免疫暴击的活动护盾可阻止暴击。
+- `Crit.ExtraDamage.ApplyFirepowerMult=yes` 将发射时的火力倍率用于额外伤害。省略 `Crit.Warhead` 时用原弹头直接结算。指定其他弹头后，`Crit.Warhead.FullDetonation=yes` 默认走完整引爆，`no` 走范围伤害。引擎拦截同一暴击链中的自引用和循环引用。
+- `Crit.AnimList` 选择暴击动画，可用 `Crit.AnimList.PickRandom`、`Crit.AnimList.CreateAll` 控制随机或全部播放。`Crit.AnimOnAffectedTargets=yes` 改在受影响目标处播放。`Crit.ActiveChanceAnims` 由有效概率大于零触发，播放该动画不代表暴击成功。
+- 兼容 `Crit.Affects`、`Crit.AffectsHouses`、`Crit.AffectAbovePercent`、`Crit.AffectBelowPercent`，同段以现行拼写优先。
+
+本批配套引擎的存档格式为 95，布局为 `0x6400008E`，联机与回放协议为 `0x640700B1`。请使用同批构建开新局。旧存档无法直接载入。
 
 ## P05 地图与小队脚本共用变量
 
