@@ -52,7 +52,11 @@
     e.target.id=9;
     draw=.25;health=10;Verify(ask()==YR_B_PASS,"critical lower health limit excluded");
     health=21;Verify(ask()==YR_B_PASS,"critical over upper limit");
-    health=20;shield=5;Verify(ask()==YR_B_PASS,"no assumption on shield immunity");
+    health=20;shield=5;
+    Verify(ask()==YR_B_SET && a.count==1 && a.actions->damage==19,"ordinary shield retains critical hit");
+    p.flags|=YR_B_CRIT_SHIELDED;
+    Verify(ask()==YR_B_PASS && !a.count,"immune shield blocks critical hit");
+    p.flags&=~YR_B_CRIT_SHIELDED;
     shield=0;p.samples=nullptr;Verify(ask()==YR_B_PASS,"no dereference on short sample");
     p.samples=&draw;e.target.id=19;rank=2;Verify(ask()==YR_B_PASS,"veteran critical immunity persists at elite");
     rank=1;e.target.id=9;e.actor.id=19;

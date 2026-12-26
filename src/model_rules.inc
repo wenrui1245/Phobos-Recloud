@@ -122,7 +122,7 @@ void bind(State& state,const Rules& c,int kind,int index) {
     };
     r.voxel=scale("Voxel.Scale",1);r.maxVoxel=scale("Voxel.Scale.Max",0);
     r.shp=scale("SHP.Scale",1);
-    if (double cap=scale("SHP.Scale.Max",0)) r.shp=std::min(r.shp,cap);
+    r.maxShp=scale("SHP.Scale.Max",0);
     int turret=m.turret;
     YRpp::Ini::Read<48>(c.ini,art.section,"TurretShadow",YR_INI_ART,YR_INI_ART,
         [&](auto v){return Text::ParseBool(v,turret);});
@@ -145,7 +145,7 @@ void bind(State& state,const Rules& c,int kind,int index) {
         images(state,c,kind,r);
     }
     if (r.offsetSet || r.turret || r.suppressTurret || r.height>=0 || r.voxel!=1 || r.maxVoxel ||
-        r.shp!=1 || r.singleShadowFrame || !r.layers.empty() || r.red || r.yellow || r.waterRed || r.waterYellow || r.mode)
+        r.shp!=1 || r.maxShp || r.singleShadowFrame || !r.layers.empty() || r.red || r.yellow || r.waterRed || r.waterYellow || r.mode)
         m.rows.emplace(key,std::move(r));
 }
 const Row* row(const Models& m,const YR_BEventV1& e) {

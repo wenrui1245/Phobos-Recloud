@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "attach_effect.h"
 #include "attach_events.h"
+#include "laser_trail.h"
 #include "passenger_rules.h"
 #include "phase3_rule_text.h"
 #include "taunt_rules.h"
 #include "yrpp_a_refs_api.h"
 #include <climits>
+#include <cstdio>
 #include "interceptor_policy.h"
 #include <algorithm>
 #include <cmath>
@@ -95,6 +97,7 @@ struct Row {
         YR_AttachBindingV1 output{};
         YR_AttachWeaponFilterV1 filter;
         YR_AttachCumulativeRemoveV1 cumrem;
+        YR_AttachResponseBindingV1 response;
     };
     Items add,remove,passenger,required,blocked;
     int sourceLimit=-1;
@@ -104,6 +107,8 @@ struct Row {
     std::vector<YR_BLayerDropV1> drops;
     std::vector<int32_t> reqMin,reqMax,blkMin,blkMax;
     std::vector<int32_t> remMin,remMax;
+    std::vector<std::string> revengeTypes,reflectGroups;
+    std::vector<const char*> revengeNames,reflectNames,reflectGroupNames;
 };
 struct OneShot {
     std::string name;
@@ -133,7 +138,20 @@ unsigned Triggers(const Read& ini,const char* key) {
     }
     return mask;
 }
+struct RuleNames {
+    std::vector<std::string> owned;
+    std::vector<const char*> view;
+    void read(const Read& ini,const char* key) {
+        owned=ini.list(key);
+        for (const auto& name:owned) if (name.size()<96) view.push_back(name.c_str());
+    }
+};
 struct GroupedRule {
+    GroupedRule()=default;
+    GroupedRule(const GroupedRule&)=delete;
+    GroupedRule(GroupedRule&&)=delete;
+    GroupedRule& operator=(const GroupedRule&)=delete;
+    GroupedRule& operator=(GroupedRule&&)=delete;
     OneShot first,stack,finish;
     PhobosAttach::IconRange icons;
     double scale=1.;
@@ -142,7 +160,18 @@ struct GroupedRule {
     unsigned endMask{},nextMask{};
     bool endOnce{},nextOnce{};
     int duration{};
-    YR_AttachExpireWeaponRuleV1 tint{};
+    YR_AttachAnimationVisibilityRuleV1 visibility{};
+    YR_AttachLifecycleRuleV1& lifecycle=visibility.base;
+    std::vector<int32_t> cumulativeDetach;
+    YR_AttachModifiersRuleV1& modifiers=lifecycle.base;
+    std::vector<int32_t> missions,aiMissions,sequences;
+    RuleNames cumulativeAnimations,hideAnimations;
+    std::vector<RuleNames> offsetRequirements;
+    std::vector<YR_AttachDrawOffsetV1> offsets;
+    // Alias preserves the historical tail paths; the appended storage owns it.
+    YR_AttachExpireWeaponRuleV1& tint=modifiers.base.base;
+    std::string revengeWeapon,reflectWarhead,vampireWarhead;
+    RuleNames critAllow,critDeny,armorAllow,armorDeny,armorHitAnims,rangeAllow,rangeDeny;
     std::string idleAnimation;
     std::string expireWeapon;
     std::vector<std::string> animations;
@@ -152,8 +181,11 @@ struct GroupedRule {
     std::vector<const char*> names;
 };
 std::map<std::string,PhobosTaunt::Rule,Less> auras;
-bool anyScale=false;
+bool anyScale=false,anyTrails=false;
+struct TrailDefinition {PhobosTrails::Style style;bool ready=false;};
+std::map<std::string,TrailDefinition,Less> trailTypes;
 std::map<std::string,GroupedRule,Less> definitions;
+std::vector<GroupedRule*> deferredVisualNames;
 std::map<std::string,Items,Less> groups;
 std::map<std::string,int,Less> interceptors;
 void __cdecl clear_interceptors() noexcept { interceptors.clear(); }
@@ -176,10 +208,12 @@ std::map<std::string,Row,Less> rows[4];
 std::map<const YR_AttachBindingV1*,const Row*> policies;
 void __cdecl reset() noexcept {
     auras.clear();
-    anyScale=false;
+    anyScale=anyTrails=false;
+    trailTypes.clear();
     policies.clear();
     for (auto& table:rows) table.clear();
     groups.clear();
+    deferredVisualNames.clear();
     definitions.clear();
 }
 uint32_t __cdecl enabled() noexcept { return uint32_t(definitions.size()); }
@@ -207,6 +241,210 @@ unsigned HouseMask(const Read& ini,const char* key) {
         else if (!_stricmp(word,"all")) mask|=15;
     }
     return mask;
+}
+// Mix defaults combat and received-damage house filters to All.
+unsigned CombatHouses(const Read& ini,const char* key,const char* old=nullptr) {
+    const auto parse=[&](const char* setting,unsigned fallback) {
+        if (ini.text(setting).empty()) return fallback;
+        unsigned mask=0;
+        for (const auto& t:ini.list(setting)) {
+            const char* word=t.c_str();
+            if (!_stricmp(word,"owner") || !_stricmp(word,"self")) mask|=1;
+            else if (!_stricmp(word,"allies") || !_stricmp(word,"ally")) mask|=2;
+            else if (!_stricmp(word,"team")) mask|=3;
+            else if (!_stricmp(word,"enemies") || !_stricmp(word,"enemy")) mask|=4;
+            else if (!_stricmp(word,"neutral")) mask|=8;
+            else if (!_stricmp(word,"others")) mask|=14;
+            else if (!_stricmp(word,"all")) mask|=15;
+            else return fallback;
+        }
+        return mask;
+    };
+    return parse(key,old ? parse(old,15) : 15);
+}
+unsigned TargetMask(const Read& ini,const char* key,unsigned fallback=255) {
+    if (ini.text(key).empty()) return fallback;
+    unsigned mask=0;
+    // A bad enum token leaves the original default, as Mix's parser does.
+    for (const auto& word:ini.list(key)) {
+        if (!_stricmp(word.c_str(),"land")) mask|=1;
+        else if (!_stricmp(word.c_str(),"water")) mask|=2;
+        else if (!_stricmp(word.c_str(),"empty")) mask|=4;
+        else if (!_stricmp(word.c_str(),"infantry")) mask|=8;
+        else if (!_stricmp(word.c_str(),"units")) mask|=16;
+        else if (!_stricmp(word.c_str(),"buildings")) mask|=32;
+        else if (!_stricmp(word.c_str(),"aircraft")) mask|=64;
+        else if (!_stricmp(word.c_str(),"all")) mask|=255;
+        else return fallback;
+    }
+    return mask;
+}
+void CombatRules(GroupedRule& data,const Read& ini) {
+    auto& c=data.modifiers.base;
+    auto& m=data.modifiers;
+    const auto asset=[&](std::string& out,const char* key) -> const char* {
+        out=ini.text(key);
+        if (out.size()>=96 || !_stricmp(out.c_str(),"none") || !_stricmp(out.c_str(),"<none>")) out.clear();
+        return out.empty() ? nullptr : out.c_str();
+    };
+    const auto signedNumber=[&](const char* key,double fallback) {
+        const auto text=ini.text(key);char* end{};
+        double value=std::strtod(text.c_str(),&end);
+        if (end==text.c_str() || !std::isfinite(value)) return fallback;
+        if (*end=='%') {value*=.01;++end;}
+        return *end || !std::isfinite(value) ? fallback : value;
+    };
+    const auto names=[&](RuleNames& list,const char* key,uint32_t& count,const char* const*& ptr) {
+        list.read(ini,key);count=uint32_t(list.view.size());ptr=list.view.data();
+    };
+    c.revenge_weapon=asset(data.revengeWeapon,"RevengeWeapon");
+    c.revenge_houses=CombatHouses(ini,"RevengeWeapon.AffectsHouse","RevengeWeapon.AffectsHouses");
+    c.revenge_use_invoker=ini.flag("RevengeWeapon.UseInvokerAsOwner");
+    c.reflect_enabled=ini.flag("ReflectDamage");
+    c.reflect_warhead=asset(data.reflectWarhead,"ReflectDamage.Warhead");
+    c.reflect_detonate=ini.flag("ReflectDamage.Warhead.Detonate");
+    c.reflect_multiplier=signedNumber("ReflectDamage.Multiplier",1.);
+    c.reflect_chance=std::clamp(signedNumber("ReflectDamage.Chance",1.),0.,1.);
+    c.reflect_delay=(std::max)(0,ini.integer("ReflectDamage.Delay"));
+    c.reflect_has_override=PhobosRules::Text::ParseInt(ini.text("ReflectDamage.Override"),c.reflect_override);
+    c.reflect_houses=CombatHouses(ini,"ReflectDamage.AffectsHouse","ReflectDamage.AffectsHouses");
+    c.reflect_use_invoker=ini.flag("ReflectDamage.UseInvokerAsOwner");
+    c.vampire_enabled=ini.flag("Vampire");
+    c.vampire_warhead=asset(data.vampireWarhead,"Vampire.Warhead");
+    c.vampire_detonate=ini.flag("Vampire.Warhead.Detonate");
+    c.vampire_multiplier=signedNumber("Vampire.Multiplier",1.);
+    c.vampire_chance=std::clamp(signedNumber("Vampire.Chance",1.),0.,1.);
+    c.vampire_delay=(std::max)(0,ini.integer("Vampire.Delay"));
+    c.vampire_has_override=PhobosRules::Text::ParseInt(ini.text("Vampire.Override"),c.vampire_override);
+    c.vampire_houses=CombatHouses(ini,"Vampire.AffectsHouse");
+    c.vampire_targets=TargetMask(ini,"Vampire.AffectsTarget");
+    c.vampire_use_invoker=ini.flag("Vampire.UseInvokerAsOwner");
+    c.crit_multiplier=(std::max)(0.,signedNumber("Crit.Multiplier",1.));
+    c.crit_extra_chance=signedNumber("Crit.ExtraChance",0.);
+    names(data.critAllow,"Crit.AllowWarheads",c.crit_allow_count,c.crit_allow);
+    names(data.critDeny,"Crit.DisallowWarheads",c.crit_deny_count,c.crit_deny);
+    c.unkillable=ini.flag("Unkillable");
+    names(data.armorAllow,"ArmorMultiplier.AllowWarheads",m.armor_allow_count,m.armor_allow);
+    names(data.armorDeny,"ArmorMultiplier.DisallowWarheads",m.armor_deny_count,m.armor_deny);
+    m.armor_chance=std::clamp(signedNumber("ArmorMultiplier.Chance",1.),0.,1.);
+    m.armor_delay=(std::max)(0,ini.integer("ArmorMultiplier.Delay"));
+    m.armor_houses=CombatHouses(ini,"ArmorMultiplier.AffectsHouse");
+    names(data.armorHitAnims,"ArmorMultiplier.HitAnim",m.armor_hit_anim_count,m.armor_hit_anims);
+    m.affects_targets=TargetMask(ini,"AffectsTarget",TargetMask(ini,"AffectTargets"));
+    m.force_decloak=ini.flag("ForceDecloak");
+    m.duration_firepower=ini.flag("Duration.ApplyFirepowerMult");
+    m.duration_target_armor=ini.flag("Duration.ApplyArmorMultOnTarget");
+    m.range_multiplier=(std::max)(0.,signedNumber("WeaponRange.Multiplier",1.));
+    m.range_extra=signedNumber("WeaponRange.ExtraRange",0.);
+    names(data.rangeAllow,"WeaponRange.AllowWeapons",m.range_allow_count,m.range_allow);
+    names(data.rangeDeny,"WeaponRange.DisallowWeapons",m.range_deny_count,m.range_deny);
+}
+// Registry-time parsing only: enum and draw-offset walks are necessary to
+// publish immutable borrowed arrays once; runtime callers do no INI scans.
+std::vector<std::string> CommaList(const Read& ini,const char* key) {
+    auto text=ini.text(key);std::vector<std::string> out;
+    size_t start=0;
+    while (start<text.size()) {
+        const auto end=text.find(',',start);
+        auto value=PhobosRules::Text::trim(std::string_view(text).substr(start,end==std::string::npos ? text.size()-start : end-start));
+        if (!value.empty()) out.emplace_back(value);
+        if (end==std::string::npos) break;
+        start=end+1;
+    }
+    return out;
+}
+void LifecycleRules(GroupedRule& data,const Read& ini) {
+    auto& l=data.lifecycle;
+    static const char* const missionNames[]={"Sleep","Attack","Move","QMove","Retreat","Guard","Sticky","Enter","Capture","Eaten","Harvest","Area Guard","Return","Stop","Ambush","Hunt","Unload","Sabotage","Construction","Selling","Repair","Rescue","Missile","Harmless","Open","Patrol","Paradrop Approach","Paradrop Overfly","Wait","Attack Move","Spyplane Approach","Spyplane Overfly"};
+    static const char* const sequenceNames[]={"Ready","Guard","Prone","Walk","FireUp","Down","Crawl","Up","FireProne","Idle1","Idle2","Die1","Die2","Die3","Die4","Die5","Tread","Swim","WetIdle1","WetIdle2","WetDie1","WetDie2","WetAttack","Hover","Fly","Tumble","FireFly","Deploy","Deployed","DeployedFire","DeployedIdle","Undeploy","Cheer","Paradrop","AirDeathStart","AirDeathFalling","AirDeathFinish","Panic","Shovel","Carry","SecondaryFire","SecondaryProne"};
+    static const char* const landNames[]={"Clear","Road","Water","Rock","Wall","Tiberium","Beach","Rough","Ice","Railroad","Tunnel","Weeds"};
+    const auto enums=[&](const char* key,const auto& names,std::vector<int32_t>& out) {
+        for (const auto& word:CommaList(ini,key)) {
+            for (size_t i=0;i<sizeof(names)/sizeof(names[0]);++i)
+                if (!_stricmp(word.c_str(),names[i])) {out.push_back(int32_t(i));break;}
+        }
+    };
+    enums("DiscardOn.Missions",missionNames,data.missions);
+    enums("DiscardOn.AIMissions",missionNames,data.aiMissions);
+    enums("DiscardOn.Sequences",sequenceNames,data.sequences);
+    l.mission_count=uint32_t(data.missions.size());l.missions=data.missions.data();
+    l.ai_mission_count=uint32_t(data.aiMissions.size());l.ai_missions=data.aiMissions.data();
+    l.sequence_count=uint32_t(data.sequences.size());l.sequences=data.sequences.data();
+    // NullableVector is set by a nonempty textual value, including explicit none.
+    const auto aiText=ini.text("DiscardOn.AIMissions");
+    l.ai_missions_set=!aiText.empty() && _stricmp(aiText.c_str(),"<default>")!=0;
+    for (const auto& word:CommaList(ini,"DiscardOn.LandTypes")) {
+        if (!_stricmp(word.c_str(),"none")) continue;
+        bool valid=false;
+        for (unsigned i=0;i<12;++i) if (!_stricmp(word.c_str(),landNames[i])) {l.land_types|=1u<<i;valid=true;break;}
+        if (!valid) {l.land_types=0;break;}
+    }
+    static const std::map<std::string,unsigned,Less> extra={{"inrange",YR_AE_IN_RANGE},{"outofrange",YR_AE_OUT_OF_RANGE},{"undeploying",YR_AE_UNDEPLOYING},{"harvesting",YR_AE_HARVESTING},{"mission",YR_AE_MISSION},{"landtype",YR_AE_LAND},{"sequence",YR_AE_SEQUENCE},{"ownerchange",YR_AE_OWNER_CHANGE}};
+    for (const auto& word:ini.list("DiscardOn"))
+        if (const auto it=extra.find(word);it!=extra.end()) l.discard_extra|=it->second;
+    const Read general{ini.cfg,ini.has,"General"};
+    l.sequence_immediate=ini.flag("DiscardOn.Sequences.Immediate",general.flag("DiscardOn.Sequences.Immediate",true));
+    l.move_by_destination=ini.flag("DiscardOn.MoveBasedOnDestination",general.flag("DiscardOn.MoveBasedOnDestination"));
+    l.harvesting_stationary=ini.flag("DiscardOn.ConsiderHarvestingAsStationary",general.flag("DiscardOn.ConsiderHarvestingAsStationary",true));
+    if (general.invalid) ini.invalid=true;
+    const auto range=ini.text("DiscardOn.RangeOverride");char* end{};
+    const double cells=std::strtod(range.c_str(),&end);
+    if (end!=range.c_str() && !*end && std::isfinite(cells) && cells>=double(INT_MIN)/256. && cells<=double(INT_MAX)/256.) {
+        l.has_range_override=1;l.range_override_cells=cells;
+    }
+    l.owner_human_to_computer=ini.flag("DiscardOn.OwnerChange.HumanToComputer",true);
+    l.owner_computer_to_human=ini.flag("DiscardOn.OwnerChange.ComputerToHuman",true);
+    l.owner_ignore_revert=ini.flag("DiscardOn.OwnerChange.IgnoreRevertOnExit");
+    const auto action=ini.text("Animation.OfflineAction");
+    l.animation_offline_action=!_stricmp(action.c_str(),"none") ? 0 : !_stricmp(action.c_str(),"temporal") ? 2 : !_stricmp(action.c_str(),"paused") ? 3 : !_stricmp(action.c_str(),"pausedtemporal") ? 4 : 1;
+    l.animation_use_invoker=ini.flag("Animation.UseInvokerAsOwner");
+    data.cumulativeAnimations.read(ini,"CumulativeAnimations");
+    l.cumulative_animation_count=uint32_t(data.cumulativeAnimations.view.size());l.cumulative_animations=data.cumulativeAnimations.view.data();
+    const auto detach=[&](const char* name) {
+        if (!name || !*name) return int32_t(1);
+        const Read art{ini.cfg,ini.has,name};
+        const auto setting=art.text("DetachOnCloak",YR_INI_ART);
+        if (art.invalid) ini.invalid=true;
+        if (setting.size()==1) {
+            if (std::strchr("YyTt",setting.front())) return int32_t(1);
+            if (std::strchr("NnFf",setting.front())) return int32_t(0);
+        }
+        int32_t value=1;
+        if (!PhobosRules::Text::ParseBool(setting,value)) value=1;
+        return value;
+    };
+    data.visibility.animation_detach_on_cloak=detach(data.idleAnimation.c_str());
+    for (const auto* name:data.cumulativeAnimations.view) data.cumulativeDetach.push_back(detach(name));
+    data.visibility.cumulative_detach_count=uint32_t(data.cumulativeDetach.size());
+    data.visibility.cumulative_detach_on_cloak=data.cumulativeDetach.data();
+    l.cumulative_restart=ini.flag("CumulativeAnimations.RestartOnChange",true);
+    l.cumulative_increment=(std::max)(1,ini.integer("CumulativeAnimations.CountIncrement",1));
+    data.hideAnimations.read(ini,"Animation.HideIfAttachedWith");
+    l.animation_hide_count=uint32_t(data.hideAnimations.view.size());l.animation_hide=data.hideAnimations.view.data();
+    // The source terminates its contiguous offset catalog on a missing,
+    // malformed or zero offset. Each list owns a separate stable vector.
+    for (int index=0;index<INT_MAX;++index) {
+        char key[64]{};std::snprintf(key,sizeof(key),"Animation.DrawOffset%d",index);
+        const auto value=CommaList(ini,key);int32_t dx{},dy{};
+        if (value.size()!=2 || !PhobosRules::Text::ParseInt(value[0],dx) || !PhobosRules::Text::ParseInt(value[1],dy) || (!dx && !dy)) break;
+        std::snprintf(key,sizeof(key),"Animation.DrawOffset%d.RequiredTypes",index);
+        data.offsetRequirements.emplace_back();data.offsetRequirements.back().read(ini,key);
+        data.offsets.push_back({dx,dy,0,nullptr});
+    }
+    for (size_t i=0;i<data.offsets.size();++i) {
+        auto& offset=data.offsets[i];const auto& names=data.offsetRequirements[i].view;
+        offset.required_count=uint32_t(names.size());offset.required=names.data();
+    }
+    l.draw_offset_count=uint32_t(data.offsets.size());l.draw_offsets=data.offsets.data();
+    // Mix ValueableIdx<LaserTrailTypeClass> resolves a registered name,
+    // never a numeric position in [LaserTrailTypes].
+    const auto trail=ini.text("LaserTrail.Type");
+    if (const auto it=trailTypes.find(trail);it!=trailTypes.end()) {
+        l.laser_trail_name=it->first.c_str();
+    }
+    l.shp_scale_multiplier=ini.number("SHPScale.Multiplier");
+    if (l.shp_scale_multiplier<=0.) l.shp_scale_multiplier=1.;
+    l.shp_scale_transition=(std::max)(0,ini.integer("SHPScale.Transition",15));
 }
 void register_type(const Read& ini,bool unified) {
     if (!*ini.id || std::strlen(ini.id)>=64) return;
@@ -273,7 +511,7 @@ void register_type(const Read& ini,bool unified) {
         output.base.prefix.animations=data.art.data();
     }
     auto& r=output.base.prefix.prefix.prefix.base;
-    r.struct_size=sizeof(data.tint);
+    r.struct_size=sizeof(data.visibility);
     data.idleAnimation=ini.text("Animation");
     if (data.idleAnimation.size()>=128 || !_stricmp(data.idleAnimation.c_str(),"none") ||
         !_stricmp(data.idleAnimation.c_str(),"<none>")) data.idleAnimation.clear();
@@ -319,7 +557,7 @@ void register_type(const Read& ini,bool unified) {
     r.experience=ini.number("ExperienceMultiplier");
     r.fire_count=(std::max)(1,ini.integer("DiscardOn.Firing.Count",1));
     r.damage_count=(std::max)(1,ini.integer("DiscardOn.ReceivedDamage.Count",1));
-    data.tint.base.base.damage_house=HouseMask(ini,"DiscardOn.ReceivedDamage.AffectsHouse");
+    data.tint.base.base.damage_house=CombatHouses(ini,"DiscardOn.ReceivedDamage.AffectsHouse");
     r.ammo_min=ini.integer("DiscardOn.Ammo.MinimumAmount",-1);
     r.ammo_max=ini.integer("DiscardOn.Ammo.MaximumAmount",-1);
     r.health_min=ini.number("DiscardOn.Health.AbovePercent",-1);
@@ -332,10 +570,15 @@ void register_type(const Read& ini,bool unified) {
         if (const auto found=reasons.find(word);found!=reasons.end()) r.discard|=found->second;
     if (unified && r.cumulative && r.limit<0) r.limit=-1;
     if (unified && ini.integer("DiscardOn.ReceivedDamage.Count")>0) r.discard|=YR_AE_DAMAGE;
+    CombatRules(data,ini);
+    LifecycleRules(data,ini);
     const auto memberships=ini.list("Groups");
     // Only publish references after every definition read succeeded.
     // A later erase would leave dangling names in the group index.
     if (ini.invalid) { definitions.erase(it); return; }
+    if (data.lifecycle.laser_trail_name)
+        anyTrails|=trailTypes.find(data.lifecycle.laser_trail_name)->second.ready;
+    if (!data.hideAnimations.view.empty() || !data.offsetRequirements.empty()) deferredVisualNames.push_back(&data);
     if (aura) auras.try_emplace(ini.id);
     anyScale|=data.scale!=1.;
     for (const auto& group:memberships) {
@@ -362,6 +605,21 @@ void __cdecl begin(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,YR_ListEntri
     reset();
     if (!cfg || !cfg->read || !has || !keys) return;
     try {
+        // LaserTrailTypeClass is an art registry. Read it once before AE
+        // definitions so publication owns canonical names and parsed styles.
+        {
+            Keys list;
+            keys(cfg->context,YR_INI_ART,"LaserTrailTypes",Keys::add,&list);
+            if (list.failed) {reset();return;}
+            const Read catalog{*cfg,has,"LaserTrailTypes"};
+            for (const auto& key:list.names) {
+                const auto name=catalog.text(key.c_str(),YR_INI_ART);
+                if (name.empty() || name.size()>=96 || !_stricmp(name.c_str(),"none") || !_stricmp(name.c_str(),"<none>")) continue;
+                auto [it,fresh]=trailTypes.try_emplace(name);
+                if (fresh) it->second.ready=PhobosTrails::parse(PhobosRules::Rules{*cfg,it->first.c_str()},it->second.style,nullptr,true);
+            }
+            if (catalog.invalid) {reset();return;}
+        }
         // Shared registration explicitly opts this ID into one lifecycle.
         // Process it first so an old redundant registration cannot mask it.
         // One registry walk per layer. Copy keys first, because read() may
@@ -376,6 +634,26 @@ void __cdecl begin(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,YR_ListEntri
                 register_type({*cfg,has,id.c_str()},!_stricmp(section,"AETypes"));
             }
         }
+        // These two fields are AE pointer vectors in Mix. Resolve only the
+        // definitions that actually own such lists after the full catalog is
+        // available, preserving forward references and dropping unknown IDs.
+        // This once-per-configuration fixup avoids scans/case folding at runtime.
+        for (auto* data:deferredVisualNames) {
+            const auto resolve=[&](RuleNames& names) {
+                names.view.clear();
+                for (const auto& id:names.owned)
+                    if (const auto found=definitions.find(id);found!=definitions.end()) names.view.push_back(found->first.c_str());
+            };
+            resolve(data->hideAnimations);
+            data->lifecycle.animation_hide_count=uint32_t(data->hideAnimations.view.size());
+            data->lifecycle.animation_hide=data->hideAnimations.view.data();
+            for (size_t i=0;i<data->offsetRequirements.size();++i) {
+                auto& names=data->offsetRequirements[i];resolve(names);
+                data->offsets[i].required_count=uint32_t(names.view.size());
+                data->offsets[i].required=names.view.data();
+            }
+        }
+        deferredVisualNames.clear();
         // Visit only declared emitters, once after all layers, so required
         // marker names can resolve forward references. No per-tick INI reads.
         for (auto it=auras.begin();it!=auras.end();) {
@@ -438,8 +716,44 @@ void bindEdit(Row& row,const Read& ini,bool spy) {
     edit.add_count=uint32_t(row.grants.size());edit.add=row.grants.data();
     edit.remove_count=uint32_t(row.drops.size());edit.remove=row.drops.data();
 }
+void bindResponse(Row& row,const Read& ini) {
+    auto& out=row.response;
+    const auto present=[&](const char* key,uint32_t bit) {
+        const bool exists=ini.has(ini.cfg.context,YR_INI_MAP,ini.id,key) ||
+            ini.has(ini.cfg.context,YR_INI_RULES,ini.id,key);
+        if (exists) out.response_set|=bit;
+    };
+    present("SuppressRevengeWeapons",YR_AE_RESPONSE_REVENGE);
+    present("SuppressReflectDamage",YR_AE_RESPONSE_REFLECT);
+    present("SuppressRevengeWeapons.Types",YR_AE_RESPONSE_REVENGE_TYPES);
+    present("SuppressReflectDamage.Types",YR_AE_RESPONSE_REFLECT_TYPES);
+    present("SuppressReflectDamage.Groups",YR_AE_RESPONSE_REFLECT_GROUPS);
+    if (!out.response_set) return;
+    out.suppress_revenge=ini.flag("SuppressRevengeWeapons");
+    out.suppress_reflect=ini.flag("SuppressReflectDamage");
+    row.revengeTypes=CommaList(ini,"SuppressRevengeWeapons.Types");
+    std::erase_if(row.revengeTypes,[](const std::string& name) {
+        return !_stricmp(name.c_str(),"none") || !_stricmp(name.c_str(),"<none>");
+    });
+    // ParseStringList in Mix preserves literal none/<none> group names.
+    row.reflectGroups=CommaList(ini,"SuppressReflectDamage.Groups");
+    // Own all text before publishing pointers. A too-long entry rejects the
+    // row atomically: dropping a filter could accidentally suppress everything.
+    for (const auto& name:row.revengeTypes) {
+        if (name.size()>=96) {ini.invalid=true;return;}
+        row.revengeNames.push_back(name.c_str());
+    }
+    for (const auto& name:row.reflectGroups) row.reflectGroupNames.push_back(name.c_str());
+    // Mix's AE pointer vector keeps only registered types; weapon vectors use
+    // FindOrAllocate, so Revenge.Types intentionally retains weapon names.
+    for (const auto& name:CommaList(ini,"SuppressReflectDamage.Types"))
+        if (const auto* effect=rule(name.c_str())) row.reflectNames.push_back(effect->name);
+    out.revenge_type_count=uint32_t(row.revengeNames.size());out.revenge_types=row.revengeNames.data();
+    out.reflect_type_count=uint32_t(row.reflectNames.size());out.reflect_types=row.reflectNames.data();
+    out.reflect_group_count=uint32_t(row.reflectGroupNames.size());out.reflect_groups=row.reflectGroupNames.data();
+}
 void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* id,uint32_t kind) noexcept {
-    if (!id || !*id || kind>YR_AE_HOUSE || definitions.empty() || !cfg || !cfg->read || !has) return;
+    if (!id || !*id || kind>YR_AE_HOUSE || (definitions.empty() && kind!=YR_AE_WARHEAD) || !cfg || !cfg->read || !has) return;
     try {
         const Read ini{*cfg,has,id};
         auto& table=rows[kind];
@@ -448,6 +762,9 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
             table.erase(it);
         }
         Row row;
+        // WH response storage extends the old cumulative-removal prefix. Zero
+        // that whole union member before filling the shared binding fields.
+        if (kind==YR_AE_WARHEAD) row.response={};
         auto& b=row.output;
         b.struct_size=sizeof(b);
         uint32_t reqPlain=0,blkPlain=0;
@@ -537,12 +854,15 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
             }
         }
         if (kind==YR_AE_UNIT || kind==YR_AE_WEAPON) bindEdit(row,ini,kind==YR_AE_UNIT);
+        if (kind==YR_AE_WARHEAD) bindResponse(row,ini);
         // The previous binding has already been retired. Do not publish a
         // partial edit if even one list, including passenger edits, was cut.
         if (ini.invalid) return;
         if (row.add.empty() && row.remove.empty() && row.passenger.empty() && row.required.empty() && row.blocked.empty()) {
-            if (!row.edit.struct_size) return;
-            b.struct_size=0;
+            if (!(kind==YR_AE_WARHEAD && row.response.response_set)) {
+                if (!row.edit.struct_size) return;
+                b.struct_size=0;
+            }
         }
         const auto view=[](const Items& v){return YR_AttachListV1{v.data(),uint32_t(v.size())};};
         b.add=view(row.add); b.remove=view(row.remove); b.passenger=view(row.passenger);
@@ -582,6 +902,8 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
             t.remove_max=row.remMax.data();
             b.struct_size=sizeof(YR_AttachCumulativeRemoveV1);
         }
+        if (kind==YR_AE_WARHEAD && row.response.response_set)
+            b.struct_size=sizeof(YR_AttachResponseBindingV1);
         const auto& stored=table.emplace(id,std::move(row)).first->second;
         if (!stored.add.empty()) policies.emplace(&stored.output,&stored);
     } catch (...) {}
@@ -655,6 +977,14 @@ const PhobosAttach::IconRange* PhobosAttach::IconPolicy(const char* id) noexcept
 }
 bool PhobosAttach::Taunting() noexcept {return !auras.empty();}
 bool PhobosAttach::Scaling() noexcept {return anyScale;}
+bool PhobosAttach::Trails() noexcept {return anyTrails;}
+const PhobosTrails::Style* PhobosAttach::Trail(const char* id) noexcept {
+    if (!id || !anyTrails) return nullptr;
+    const auto effect=definitions.find(id);
+    if (effect==definitions.end() || !effect->second.lifecycle.laser_trail_name) return nullptr;
+    const auto trail=trailTypes.find(effect->second.lifecycle.laser_trail_name);
+    return trail!=trailTypes.end() && trail->second.ready ? &trail->second.style : nullptr;
+}
 void PhobosAttach::Scale(const char* id,double& product,int& frames) noexcept {
     const auto it=definitions.find(id);
     if (it!=definitions.end() && it->second.scale!=1.) {

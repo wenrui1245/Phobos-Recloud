@@ -21,11 +21,17 @@ void BindHitOrders(State& s,const Rules& c,int index) {
     r.pack=!r.sell && c.flag("BuildingUndeploy",0) && !c.flag("BuildingUndeploy.Leave",0);
     r.attack=c.flag("Taunt",0)!=0;
     CriticalHit::bind(h,c,index);
-    if ((r.sell || r.pack || r.attack || h.crits.count(index)) && (!c.flag("ApplyPerTargetEffectsOnDetonate",
-        Rules{c.ini,"CombatDamage"}.flag("ApplyPerTargetEffectsOnDetonate",1)) || !ReadAffect(c,r.filter)))
-        {r.sell=r.pack=r.attack=false;h.crits.erase(index);}
+    if (r.sell || r.pack || r.attack || h.crits.count(index)) {
+        if (!ReadAffect(c,r.filter)) {r.sell=r.pack=r.attack=false;h.crits.erase(index);}
+        else if (!c.flag("ApplyPerTargetEffectsOnDetonate",Rules{c.ini,"CombatDamage"}.flag("ApplyPerTargetEffectsOnDetonate",1)))
+            r.sell=r.pack=r.attack=false;
+    }
     BindReturnWarhead(c,r);
     BindKillWeapons(h,c,index);
+    if (h.criticalRules) {
+        const auto crit=h.crits.find(index);
+        h.criticalRules(h.handler,index,crit==h.crits.end() ? 0u : (crit->second.detonate ? 1u : 2u)|(crit->second.power && crit->second.detonate ? 4u : 0u));
+    }
     if (r.sell || r.pack || r.attack || !r.launch.empty() || h.crits.count(index) || !r.bounce.name.empty()) h.rules.emplace(index,std::move(r));
 }
 int32_t __cdecl HitOrderDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept try {
@@ -64,6 +70,19 @@ int32_t __cdecl HitOrderDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* ou
         auto& a=h.actions[n++];
         a={sizeof(a),action};return a;
     };
+    if (s.critOps && (p.flags&YR_B_CRIT_BEGIN)) {
+        const auto crit=h.crits.find(id);
+        if (crit==h.crits.end()) return YR_B_PASS;
+        HitOrders::Samples rolls{!crit->second.perTarget};
+        CriticalHit::begin(s,*e,id,crit->second,rolls,n);
+        if (n && !(p.flags&YR_B_CRIT_ONLY) && it!=h.rules.end() && !it->second.bounce.name.empty() && it->second.bounce.shared)
+            rolls.hit(*e,false,true,it->second.bounce.chance);
+        if (rolls.count && e->current!=YR_B_ROLLS_READY) {
+            out->value=YR_B_REQUEST_ROLLS;out->count=rolls.count;out->dx=(1u<<rolls.shared)-1;return YR_B_STOP;
+        }
+        if (!n) return YR_B_PASS;
+        out->actions=h.actions;out->count=n;return YR_B_SET;
+    }
     if (e->kind==YR_B_AFTER_IMPACT) {
         if (!e->owner.generation || e->owner.id<0 || e->owner.slot<0) return YR_B_PASS;
         // Each listed launch is a distinct command. Preserve duplicates,
@@ -77,10 +96,12 @@ int32_t __cdecl HitOrderDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* ou
     } else {
         if (it==h.rules.end()) return YR_B_PASS;
         const auto& r=it->second;
-        const bool site=e->target.kind==YR_TECHNO_BUILDING && (r.sell || r.pack);
-        const bool bounce=!r.bounce.name.empty() && e->actor.registration;
-        const auto crit=h.crits.find(id);
-        if (!site && !r.attack && !bounce && crit==h.crits.end()) return YR_B_PASS;
+        const bool only=s.critOps && (p.flags&(YR_B_CRIT_ONLY|YR_B_CRIT_RECEIVE));
+        const bool site=!only && e->target.kind==YR_TECHNO_BUILDING && (r.sell || r.pack);
+        const bool bounce=!only && !r.bounce.name.empty() && e->actor.registration;
+        auto crit=h.crits.find(id);
+        if (crit!=h.crits.end() && s.critOps && crit->second.detonate==bool(p.flags&YR_B_CRIT_RECEIVE)) crit=h.crits.end();
+        if (!site && (only || !r.attack) && !bounce && crit==h.crits.end()) return YR_B_PASS;
         YR_BActorStateV1 live{};
         YR_BTargetFactsV1 facts{};
         if (!AcceptEffect(s,*e,id,r.filter,p.victim_owner,live,(site && r.pack) || bounce || crit!=h.crits.end() ? &facts : nullptr)) return YR_B_PASS;
@@ -92,12 +113,17 @@ int32_t __cdecl HitOrderDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* ou
                 if (facts.width>2 || facts.height>2) {a.destination.x+=256;a.destination.y+=256;}
             }
         }
-        HitOrders::Samples rolls{crit!=h.crits.end() && !crit->second.perTarget};
+        HitOrders::Samples rolls{crit!=h.crits.end() && crit->second.detonate && !crit->second.perTarget};
+        if (s.critOps && crit!=h.crits.end()) {
+            double captured=0.;
+            if (s.critOps->critical_context(0,&captured)==1 && !std::isnan(captured))
+                rolls.capture(captured,crit->second.detonate && !crit->second.perTarget);
+        }
         if (bounce) {
             const auto result=ReturnPayload(s,*e,r.bounce,id,facts,h.actions[n],rolls);
             if (result==ReturnResult::Ready) ++n;
         }
-        if (r.attack && !live.launcher.base.driver_killed && e->actor.registration &&
+        if (!only && r.attack && !live.launcher.base.driver_killed && e->actor.registration &&
             e->actor.id!=e->target.id && e->owner.generation) {
             auto& a=append(YR_B_ORDER_ATTACK);
             a.source=e->actor;a.target=e->target;a.owner=e->owner;

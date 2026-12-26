@@ -218,7 +218,7 @@ struct InputState {
 };
 struct Models {
     struct Row {
-        double voxel=1,maxVoxel{},shp=1;
+        double voxel=1,maxVoxel{},shp=1,maxShp{};
         YR_BPointV1 offset{};
         bool offsetSet{},turret{},suppressTurret{};
         int height=-1,maxFrame=-1,yellow{},red{},waterYellow{},waterRed{},mode{};
@@ -845,6 +845,7 @@ struct State {
     std::unordered_map<int,ChutePlan> chutes;
     const YR_BEventsV1* events{};
     const YR_BOperationsV1* ops{};
+    const YR_BCritOperationsV1* critOps{};
     const YR_BBounceV1* bounce{};
     struct Signals {
         struct Cue {char name[96]{};};

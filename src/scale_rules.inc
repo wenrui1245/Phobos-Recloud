@@ -105,28 +105,48 @@ void HitScale(State& s,const YR_BEventV1& e) {
     }
     s.scales.hit(e.target,target.type_index,e.tick,p);
 }
+namespace MotionArt { void PublishAttached(State&,const YR_BEventV1&,const PhobosTrails::Runtime::List&); }
 void PublishScale(State& s,const YR_BEventV1& e) {
     if (e.tick<0 || e.actor.id<=0 || e.instance<0 || !(e.instance&YR_B_TIMING_FACTS) ||
-        !(e.instance&YR_B_TIMING_VOXEL) || !HasScaleWatch(s,e.actor,e.type_index) ||
         !s.ops || !s.ops->effect_layer) return;
+    const bool scaling=(e.instance&YR_B_TIMING_VOXEL) && HasScaleWatch(s,e.actor,e.type_index);
+    const bool trails=PhobosAttach::Trails() || (!s.trails.attached.empty() && s.trails.attached.count(uint32_t(e.actor.id))) || s.motionArt.needsAttached(e.actor.id);
+    if (!scaling && !trails) return;
     double product=1.;
     int transition=0;
+    PhobosTrails::Runtime::List mounts,animated;
     YR_BLayerV1 list{sizeof(list)};
     bool valid=s.ops->effect_layer(&e.actor,-1,&list)==1 &&
         list.struct_size>=sizeof(list) && list.count<=1048576;
-    // One ordered walk on committed changes only. Per-effect products and
-    // longest transitions cannot be reconstructed from the aggregate stats.
+    // One ordered walk on committed changes only. Reuse it for AE trail
+    // mounts rather than query a recipient's leases again on each motion tick.
     for (unsigned i=0;valid && i<list.count;++i) {
-        YR_BLayerInfoV1 info{};
-        info.base.struct_size=sizeof(info);
+        YR_BLayerIdentityV1 identity{};
+        auto& info=identity.base.base;
+        info.base.struct_size=sizeof(identity);
         valid=s.ops->effect_layer(&e.actor,int(i),&info.base)==1 &&
             info.base.struct_size>=sizeof(info) && info.base.count==list.count &&
             info.state>YR_B_UNKNOWN_LAYER && info.state<=YR_B_RESTART_LAYER &&
             info.base.name[0] && std::memchr(info.base.name,0,sizeof(info.base.name));
-        if (valid && info.state==YR_B_LIVE_LAYER)
+        if (valid && scaling && info.state==YR_B_LIVE_LAYER)
             PhobosAttach::Scale(info.base.name,product,transition);
+        // Mix constructs the extra trail with the lease and removes it in
+        // its destructor: waiting, recreating and powered-off leases keep it.
+        if (valid && trails && info.state!=YR_B_ENDED_LAYER)
+            if (const auto* style=PhobosAttach::Trail(info.base.name)) {
+                auto mount=*style;
+                mount.lease=info.base.struct_size>=sizeof(identity) ? identity.serial : 0;
+                if (mount.animation) animated.push_back(std::move(mount));
+                else mounts.push_back(std::move(mount));
+            }
     }
-    // A failed read invalidates the entire AE factor, never the warhead.
+    // A failed read invalidates every borrowed AE-derived mount/factor.
+    if (trails) {
+        s.trails.setAttached(e.actor,valid ? std::move(mounts) : PhobosTrails::Runtime::List{});
+        if (!valid) animated.clear();
+        MotionArt::PublishAttached(s,e,animated);
+    }
+    if (!scaling) return;
     if (!valid) {s.scales.invalidate(e.actor,e.type_index,e.tick);return;}
     product=std::clamp(product,double((std::numeric_limits<float>::denorm_min)()),
         double((std::numeric_limits<float>::max)()));
@@ -145,6 +165,18 @@ int32_t __cdecl ScaleEvent(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noe
     const bool shadow=part || e->stage==YR_B_SHADOW;
     if (shp && !model) return YR_B_PASS;
     double factor=shp ? model->shp : s.scales.scale(e->actor,e->type_index,e->tick)/1000.;
+    // ART caps apply to the complete product, including the live transition.
+    // A clamped 1.0 is still a deliberate replacement of a non-neutral AE.
+    bool replaceSHP=false;
+    if (shp) {
+        const auto& v=e->data.shp_view;
+        if (v.size>=sizeof(v) && (v.flags&YR_B_SHP_AE) && !(v.flags&YR_B_VOXEL_ART) &&
+            e->actor.kind==YR_TECHNO_UNIT && v.effect>0. && std::isfinite(v.effect)) {
+            factor*=v.effect;
+            replaceSHP=v.effect!=1.;
+        }
+        if (model->maxShp) factor=std::min(factor,model->maxShp);
+    }
     // PartShadow is opt-in. Static scaling alone must not create a
     // turret silhouette. Preserve an older active dynamic-scale reply.
     if (part && ((model && model->suppressTurret) || (factor==1 && (!model || !model->turret))))
@@ -155,7 +187,7 @@ int32_t __cdecl ScaleEvent(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noe
     }
     if (shadow) factor*=Model::air(s.models,model,*e);
     const int scale=int(std::clamp(1000.*factor,1.,8000.)+0.5);
-    if (scale==1000 && !pivot && !(part && model && model->turret)) return YR_B_PASS;
+    if (scale==1000 && !replaceSHP && !pivot && !(part && model && model->turret)) return YR_B_PASS;
     if (e->stage==YR_B_PIVOT && e->kind>=1 && e->kind<=5) {
         out->value=1;out->dx=scale;
         const auto& v=pivot ? model->offset : e->position;

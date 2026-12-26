@@ -846,8 +846,12 @@ int32_t __cdecl TrailEvent(void* user,const YR_BEventV1* e,YR_BReplyV1*) noexcep
     } else if (e->stage==YR_B_MOTION && !trails.types.empty()) {
         if (e->data.motion.removed || !e->actor.registration || e->actor.generation!=e->owner.generation ||
             e->actor.id!=e->instance || e->type_index<0 || unsigned(e->actor.kind)>YR_TECHNO_BUILDING) {
-            if (!trails.active.empty()) trails.active.erase(uint32_t(e->instance));
-        } else trails.observe(*e,uint64_t(e->type_index)*4+e->actor.kind,local.hideTrails);
+            trails.retire(uint32_t(e->instance));
+        } else {
+            trails.observe(*e,uint64_t(e->type_index)*4+e->actor.kind,local.hideTrails);
+            if (PhobosAttach::Trails()) trails.observeAttached(*e,local.hideTrails);
+            else trails.detach(uint32_t(e->instance));
+        }
     } else if (e->stage==YR_B_PATH_RESULT && trails.hasShots && e->kind==YR_B_PROJECTILE) {
         const int ordinal=CombatOrdinal(state,*e,YR_TYPE_BULLET,e->type_index);
         trails.observe(*e,PhobosTrails::Runtime::bullet|uint32_t(ordinal),local.hideTrails);
@@ -991,7 +995,7 @@ PhobosCargo::Runtime& Cargo(void* user) noexcept { return static_cast<State*>(us
 void __cdecl Retired(void* user,int32_t id) noexcept {
     if (!user || id<=0) return;
     auto& s=*static_cast<State*>(user);
-    if (!s.trails.active.empty()) s.trails.active.erase(uint32_t(id));
+    s.trails.retire(uint32_t(id));
     if (!s.meals.labels.empty()) s.meals.labels.erase(id);
     if (!s.meals.last.empty()) s.meals.last.erase(id);
     s.scales.retire(id);
@@ -1005,7 +1009,7 @@ void __cdecl Retired(void* user,int32_t id) noexcept {
     Falling::Remove(s.descent,id);
     s.impacts.counters.retire(id);
     s.meals.clocks.retire(id);
-    if (!s.motionArt.actors.empty()) s.motionArt.retire(id);
+    if (!s.motionArt.actors.empty() || !s.motionArt.attached.empty()) s.motionArt.forget(id);
     if (!s.control.links.empty()) s.control.retire(id);
     if (!s.grindBook.live.empty()) s.grindBook.retire(id);
     s.models.effectImages.erase(id);
@@ -1259,7 +1263,7 @@ void __cdecl Configure(void* user,const YR_SidebarConfigV2* cfg,int kind,int ind
         state.pods.clear();state.chutes.clear();state.chutesReady=false;state.runs.reset();
         state.straight.clear();state.missiles.clear();state.virtualShots.clear();state.arcs.clear();state.launchRoll={};
         state.trails.clear();state.trails.types.clear();state.trails.hasShots=false;
-        state.motionArt.types.clear();state.motionArt.resetDisplay(); // restore may precede type configuration
+        state.motionArt.types.clear();state.motionArt.clearAttached();state.motionArt.resetDisplay(); // restore may precede type configuration
         // A type rebind can follow Restore. Keep the launch factors and
         // owned targets until their retirement or the module Clear.
         state.turnTarget={};
@@ -1931,6 +1935,10 @@ bool Connect(State& state,const YR_ServicesV1* registry) noexcept {
                 if (!state.timing || !state.pivot || !state.voxel || !state.shadow || !state.part) return false;
             }
         }
+        // Local AE laser trails need committed layer publication, independent
+        // of synchronized carrier/model scaling support or asset constructors.
+        if (!state.published && ops && ops->effect_layer)
+            state.published=events->subscribe(YR_B_LAYER_PUBLISHED,0,provider,ScaleEvent,&state);
         state.layer=events->subscribe(YR_B_LAYER_CHANGE,0,provider,LayerDecision,&state);
         state.edit=events->subscribe(YR_B_LAYER_INPUT,0,provider,LayerDecision,&state);
         if (!state.layer || !state.edit) return false;
@@ -2002,6 +2010,14 @@ bool Connect(State& state,const YR_ServicesV1* registry) noexcept {
         state.signals.sound=events->subscribe(YR_B_OVERLOAD_SOUND,0,provider,Signals::Overload,&state);
         state.voice=events->subscribe(YR_B_VOICE,0,provider,Voice,&state);
         state.ops=ops;
+        if (ops->struct_size>=sizeof(YR_BCritOperationsV1)) {
+            const auto* critOps=static_cast<const YR_BCritOperationsV1*>(
+                registry->find(registry->context,YR_B_OPERATIONS_SERVICE,1,sizeof(YR_BCritOperationsV1)));
+            if (critOps && &critOps->base.base==ops && critOps->crit_chance && critOps->set_critical_rule && critOps->critical_context) {
+                state.critOps=critOps;
+                state.hitOrders.criticalRules=critOps->set_critical_rule;
+            }
+        }
         state.mapEffects.map=events->subscribe(YR_B_MAP_IMPACT,0,provider,MapDecision,&state);
         state.mapEffects.shape=events->subscribe(YR_B_BLAST_SHAPE,0,provider,MapDecision,&state);
         state.ammoEffects.depth=events->subscribe(YR_B_BLAST_DEPTH,0,provider,AmmoDecision,&state);

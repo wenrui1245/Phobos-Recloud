@@ -20,12 +20,19 @@ struct HitOrders {
     struct Samples {
         bool critFirst;
         unsigned count{},shared{};
+        double capturedChance{};
+        bool hasCapturedChance{},reservedCritical{};
+        void capture(double value,bool reserve) noexcept {
+            capturedChance=value;hasCapturedChance=true;
+            // BEGIN has already sampled this stable shared channel. Keep
+            // it ahead of Return even when Crit is suppressed before hit().
+            if (reserve && value>0.) {reservedCritical=true;critFirst=true;++count;++shared;}
+        }
         bool hit(const YR_BEventV1& e,bool crit,bool reuse,double chance) noexcept {
-            ++count;
-            shared+=reuse;
+            if (!(crit && reservedCritical)) {++count;shared+=reuse;}
             if (e.current!=YR_B_ROLLS_READY) return false;
             const auto& p=e.data.trigger_plan;
-            const unsigned slot=p.count==2 && crit!=critFirst ? 1u : 0u;
+            const unsigned slot=crit && reservedCritical ? 0u : p.count==2 && crit!=critFirst ? 1u : 0u;
             return p.samples && slot<p.count && p.samples[slot]>=0. && p.samples[slot]<=1. &&
                 p.samples[slot]<=chance;
         }
@@ -41,7 +48,7 @@ struct HitOrders {
         double chance{},above{},below{};
         std::string warhead;
         int damage{};
-        bool full{},perTarget{},power{},suppress{},onTarget{},createAll{},pick{};
+        bool full{},perTarget{},power{},suppress{},onTarget{},createAll{},pick{},detonate=true;
         int targets{},houses{};
         std::vector<std::string> active,animations;
     };
@@ -69,9 +76,10 @@ struct HitOrders {
     std::unordered_map<uint64_t,Death> pending;
     int frame=-1;
     uint64_t handler{},killed{},generation{},extraStage{};
+    decltype(YR_BCritOperationsV1::set_critical_rule) criticalRules{};
     std::unordered_map<std::string,int> supers;
     std::unordered_map<int,Rule> rules;
     YR_BPayloadV1 actions[YR_B_MAX_ACTIONS]{};
-    void reset(){supers.clear();rules.clear();pairs.clear();suppression.clear();pending.clear();frame=-1;generation=0;detonations.clear();extras.clear();crits.clear();abilities.clear();critInvalid=hasBoost=false;}
+    void reset(){if(criticalRules && handler)criticalRules(handler,-1,0);supers.clear();rules.clear();pairs.clear();suppression.clear();pending.clear();frame=-1;generation=0;detonations.clear();extras.clear();crits.clear();abilities.clear();critInvalid=hasBoost=false;}
 };
 }

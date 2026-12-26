@@ -214,9 +214,12 @@ int32_t __cdecl MenuLayout(int32_t w,int32_t h,int32_t gx,int32_t gy,int32_t cat
 
 struct Sidebar {
     PhobosSimulation::State simulation;
-    YR_BoltTrailsV1 boltTrails{sizeof(YR_BoltTrailsV1),&simulation.trails,
+    YR_BeamTrailsV1 boltTrails{{sizeof(YR_BeamTrailsV1),&simulation.trails,
         [](const void* p,int32_t tick,void* user,YR_BoltSinkV1 sink) {
             if (p && sink) static_cast<const PhobosTrails::Runtime*>(p)->visitBolts(
+                tick,PhobosSimulation::local.hideTrails,user,sink);
+        }},[](const void* p,int32_t tick,void* user,YR_RadSinkV1 sink) {
+            if (p && sink) static_cast<const PhobosTrails::Runtime*>(p)->visitBeams(
                 tick,PhobosSimulation::local.hideTrails,user,sink);
         }};
     YR_ExtensionHostV1 logger{};
@@ -380,7 +383,7 @@ uint32_t __cdecl Configure(void* state, const YR_SidebarConfigV2* config)
     const auto cinema = s.cinema;
     auto rules=std::move(s.simulation);
     s = Sidebar{};
-    s.boltTrails.context=&s.simulation.trails;
+    s.boltTrails.base.context=&s.simulation.trails;
     s.simulation=std::move(rules);
     s.hud = bridge;
     s.simulation.notifications.translate(config);

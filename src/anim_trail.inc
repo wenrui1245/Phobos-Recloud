@@ -39,6 +39,40 @@ void Bind(State& s,const Rules& c,uint64_t key) noexcept try {
     },s.trailMotion!=0);
     if (budget && budget<=32) book.types.emplace(key,std::move(list));
 } catch (...) {s.motionArt.types.erase(key);}
+// Reuse the committed layer pass and the existing synchronized animation
+// emitter. Only actors with actual AE animation mounts get a direct cache.
+void PublishAttached(State& s,const YR_BEventV1& e,const PhobosTrails::Runtime::List& styles) {
+    Book::List list;
+    if (s.mealMotion && s.delivery && s.cargo.modules && s.cargo.modules->persist && s.ops && s.ops->asset) {
+        for (const auto& style:styles) {
+            if (!style.animation || !style.lease) continue; // old host: decline only dynamic animation addition
+            auto& cached=s.motionArt.resolved[style.animation.get()];
+            if (!cached.source || cached.generation!=e.actor.generation) {
+                cached={};cached.source=style.animation;cached.generation=e.actor.generation;
+                auto choices=std::make_shared<Book::ChoiceSet>();
+                const auto names=[&](const std::vector<std::string>& source,Book::Choices& target) {
+                    for (const auto& name:source) {
+                        const int id=s.ops->asset(e.actor.generation,YR_TYPE_ANIM,name.c_str(),-1);
+                        if (id<0 || target.size()>=256) return false;
+                        target.push_back(id);
+                    }
+                    return true;
+                };
+                cached.valid=names(style.animation->start,choices->start) && names(style.animation->step,choices->step) &&
+                    names(style.animation->stop,choices->stop);
+                if (cached.valid) {
+                    cached.mount={style.flh,style.length,style.turret,style.vertical,
+                        style.cloak && !style.detect,style.pod,style.hideable};
+                    cached.mount.shared=std::move(choices);
+                }
+            }
+            if (!cached.valid) continue;
+            auto mount=cached.mount;mount.lease=style.lease;
+            if (!mount.starts().empty() || !mount.steps().empty() || !mount.stops().empty()) list.push_back(std::move(mount));
+        }
+    }
+    s.motionArt.setAttached(e.actor,e.type_index,std::move(list));
+}
 unsigned Facing(double x,double y) noexcept {
     // DirStruct::SetRadian<65536>, GetFacing<8>. East corresponds to 2.
     const auto raw=16384+int(std::atan2(y,x)/(-6.28318530717958647692/65536.));
@@ -71,7 +105,7 @@ int32_t __cdecl Dispatch(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexc
     auto& s=*static_cast<State*>(user);
     auto& b=s.motionArt;
     b.mask=0;
-    if (!s.mealMotion || (b.types.empty() && b.actors.empty())) return YR_B_PASS;
+    if (!s.mealMotion || (b.types.empty() && b.actors.empty() && b.attached.empty())) return YR_B_PASS;
     const auto& ref=e->actor;
     const int id=e->instance;
     const auto& d=e->data.motion;
@@ -80,18 +114,39 @@ int32_t __cdecl Dispatch(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexc
     const bool same=it!=b.actors.end() && it->second.ref.registration==ref.registration &&
         it->second.ref.generation==ref.generation;
     if (d.removed) {
-        if (same) b.retire(id);
+        const auto mount=b.attached.find(id);
+        if (same || (mount!=b.attached.end() && mount->second.ref.generation==ref.generation &&
+            mount->second.ref.registration==ref.registration)) b.forget(id);
         return YR_B_PASS;
     }
     if (e->owner.generation!=ref.generation || e->owner.slot<0 || e->owner.id<0 ||
         e->tick<0 || e->type_index<0 || unsigned(ref.kind)>YR_TECHNO_BUILDING) return YR_B_PASS;
-    const auto cfg=b.types.find(uint64_t(e->type_index)*4+ref.kind);
-    if (cfg==b.types.end()) {
+    const auto addition=b.attached.find(id);
+    const Book::List* configured=nullptr;
+    bool configuredAttached=false;
+    if (addition!=b.attached.end()) {
+        const auto& extra=addition->second;
+        if (extra.ref.generation==ref.generation && extra.ref.registration==ref.registration &&
+            extra.ref.kind==ref.kind && extra.type==e->type_index) {configured=&extra.mounts;configuredAttached=true;}
+        else b.forget(id);
+    }
+    if (!configured) {
+        it=b.actors.find(id); // forget may have invalidated the original iterator
+        // Restore retains AE anchor/serial state before the host republishes
+        // its layer list. Do not reinterpret those anchors as intrinsic mounts.
+        if (it!=b.actors.end() && it->second.hasAttached) {
+            if (PhobosAttach::Trails()) return YR_B_PASS;
+            b.retire(id);it=b.actors.end();
+        }
+        const auto cfg=b.types.find(uint64_t(e->type_index)*4+ref.kind);
+        if (cfg!=b.types.end()) configured=&cfg->second;
+    }
+    if (!configured) {
         if (it!=b.actors.end()) b.retire(id);
         return YR_B_PASS;
     }
-    if (!out || out->struct_size<sizeof(*out) || !s.animsReady) return YR_B_PASS;
-    const auto& mounts=cfg->second;
+    if (!out || out->struct_size<sizeof(*out) || (!s.animsReady && !configuredAttached)) return YR_B_PASS;
+    const auto& mounts=*configured;
     const auto n=uint32_t(mounts.size());
     if (it!=b.actors.end()) {
         const auto& t=it->second;
@@ -103,7 +158,8 @@ int32_t __cdecl Dispatch(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexc
     if (it==b.actors.end()) {
         if (b.used+n>Book::limit) return YR_B_PASS;
         Book::Track t{ref,e->type_index,e->owner.slot,e->owner.id,e->tick};
-        t.anchors.resize(n);
+        t.anchors.resize(n);t.leases.reserve(n);
+        for (const auto& mount:mounts) {t.leases.push_back(mount.lease);t.hasAttached|=mount.lease!=0;}
         it=b.actors.emplace(id,std::move(t)).first;
         b.used+=n;
     }
@@ -137,14 +193,14 @@ int32_t __cdecl Dispatch(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexc
                 if (size%8) row={p,size,v.data()};
                 else row={p,1,&v[(Facing(x,y)+size/8)%size]};
             };
-            if (edge) emit(moving ? m.start : m.stop);
+            if (edge) emit(moving ? m.starts() : m.stops());
             if (!a.valid || capture || (d.uncloaking && !m.cloak)) a={p,true,moving};
             else if (x*x+y*y+z*z>double(m.length)*m.length) {
-                if (!m.vertical || std::abs(x)>16. || std::abs(y)>16.) emit(m.step);
+                if (!m.vertical || std::abs(x)>16. || std::abs(y)>16.) emit(m.steps());
                 a.last=p;
             }
         }
-        t.hash=Book::add(t.hash,a);
+        t.hash=Book::add(t.hash,a,m.lease);
     }
     b.digest^=t.hash;
     if (!count) return YR_B_PASS;

@@ -158,9 +158,12 @@ static void VerifyAttach(const YR_AttachEffectV1* a,const YR_InterceptorV1* inte
         if (src==YR_INI_RULES && (!_stricmp(section,"AETypes") || !_stricmp(section,"AttachEffectTypes"))) visit(ctx,"1");
     });
     const auto* cold=a->rule("cold");
-    Verify(cold && cold->struct_size==sizeof(YR_AttachUnifiedRuleV1) && cold->duration==-1 &&
-        cold->speed==1.5 && reinterpret_cast<const YR_AttachUnifiedRuleV1*>(cold)->initial==4 &&
-        a->rule("Legacy")->struct_size==sizeof(YR_AttachDeathRuleV1) && !a->rule("Legacy")->duration,
+    const auto* legacy=a->rule("Legacy");
+    Verify(cold && cold->struct_size>=sizeof(YR_AttachUnifiedRuleV1) && cold->duration==-1 &&
+        cold->speed==1.5 && reinterpret_cast<const YR_AttachUnifiedRuleV1*>(cold)->unified &&
+        reinterpret_cast<const YR_AttachUnifiedRuleV1*>(cold)->initial==4 &&
+        legacy && legacy->struct_size>=sizeof(YR_AttachUnifiedRuleV1) && !legacy->duration &&
+        !reinterpret_cast<const YR_AttachUnifiedRuleV1*>(legacy)->unified,
         "explicit shared marker and legacy defaults");
     a->bind(&shared,present,"Unit",YR_AE_UNIT);
     auto* mixed=a->binding("Unit",YR_AE_UNIT);

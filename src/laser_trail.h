@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <memory>
+#include <string>
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
@@ -15,15 +17,20 @@
 namespace PhobosTrails {
 using namespace PhobosRules;
 using Point=YR_BPointV1;
+struct AnimationStyle { std::vector<std::string> start,step,stop; };
 struct Style {
     Point flh{};
     int length=128,width=4,life=64;
     int32_t rgb[3]{255,0,0};
     int plots{},depth{},hidden{},colors[3]{-1,-1,-1};
-    bool alternate{};
+    bool alternate{},house{},intense{},beam{};
+    int beam_rgb=-1;
+    double amplitude=40.;
     bool turret{},vertical{},cloak{},detect{},pod{},hideable=true;
+    uint64_t lease{}; // AE-only identity; zero means an older host omitted it.
+    std::shared_ptr<const AnimationStyle> animation;
 };
-inline bool parse(const Rules& art,Style& style,bool* animated=nullptr) {
+inline bool parse(const Rules& art,Style& style,bool* animated=nullptr,bool attach=false) {
     bool valid=true;
     auto flag=[&](const char* key,bool fallback) {
         int n=fallback;
@@ -68,18 +75,57 @@ inline bool parse(const Rules& art,Style& style,bool* animated=nullptr) {
         }
         return valid && style.length>=0 && style.plots && style.hidden!=7;
     }
-    if (animated && draw==Result::Applied && !_stricmp(name,"Anim")) {
-        *animated=true;
+    if ((animated || attach) && draw==Result::Applied && !_stricmp(name,"Anim")) {
+        if (animated) *animated=true;
         number("SegmentLength",style.length);
         style.vertical=flag("IgnoreVertical",false);
         style.cloak=flag("CloakVisible",false);
         style.detect=flag("CloakVisible.DetectedOnly",false);
         style.pod=flag("DropPodOnly",false);
         style.hideable=flag("IsHideable",true);
+        if (attach) {
+            auto choices=std::make_shared<AnimationStyle>();
+            const auto names=[&](const char* key,std::vector<std::string>& out) {
+                if (YRpp::Ini::Read<32770>(art.ini,art.section,key,YR_INI_ART,YR_INI_ART,[&](std::string_view list) {
+                    for (;;) {
+                        const auto split=list.find(',');
+                        const auto token=YRpp::Ini::Trim(list.substr(0,split));
+                        if (token.empty() || token.size()>127 || out.size()>=256) return false;
+                        if (!(token.size()==4 && !_strnicmp(token.data(),"none",4)) &&
+                            !(token.size()==6 && !_strnicmp(token.data(),"<none>",6))) out.emplace_back(token);
+                        if (split==list.npos) return true;
+                        list.remove_prefix(split+1);
+                    }
+                })==Result::Invalid) valid=false;
+            };
+            names("Anim.Start",choices->start);names("Anim.While",choices->step);names("Anim.Stop",choices->stop);
+            if (choices->start.empty() && choices->step.empty() && choices->stop.empty()) return false;
+            style.animation=std::move(choices);
+        }
         return valid && style.length>=0;
     }
-    if (draw==Result::Invalid || (draw==Result::Applied && _stricmp(name,"Laser")) ||
-        flag("IsHouseColor",false) || flag("IsIntense",false)) return false;
+    if (attach && draw==Result::Applied && !_stricmp(name,"RadBeam")) {
+        style.beam=true;style.life=15;
+        number("SegmentLength",style.length);number("FadeDuration",style.life);
+        style.life=std::clamp(style.life,1,4096);
+        style.vertical=flag("IgnoreVertical",false);style.cloak=flag("CloakVisible",false);
+        style.detect=flag("CloakVisible.DetectedOnly",false);style.pod=flag("DropPodOnly",false);
+        style.hideable=flag("IsHideable",true);
+        if (YRpp::Ini::Read<80>(art.ini,art.section,"Beam.Color",YR_INI_ART,YR_INI_ART,[&](std::string_view value) {
+            int32_t rgb[3]{};if (!Text::ParseRGB(value,rgb)) return false;
+            style.beam_rgb=(rgb[0]<<16)|(rgb[1]<<8)|rgb[2];return true;
+        })==Result::Invalid) valid=false;
+        if (YRpp::Ini::Read<80>(art.ini,art.section,"Beam.Amplitude",YR_INI_ART,YR_INI_ART,[&](std::string_view value) {
+            double amplitude{};if (!Text::ParseReal(value,amplitude) || !std::isfinite(amplitude)) return false;
+            style.amplitude=std::clamp(amplitude,0.,4096.);return true;
+        })==Result::Invalid) valid=false;
+        return valid && style.length>=0;
+    }
+    if (draw==Result::Invalid || (draw==Result::Applied && _stricmp(name,"Laser"))) return false;
+    style.house=flag("IsHouseColor",false);style.intense=flag("IsIntense",false);
+    // Only the dynamic AE path requests owner color. Do not silently change
+    // the preexisting global trail catalog's accepted renderer feature set.
+    if (!attach && (style.house || style.intense)) return false;
     number("SegmentLength",style.length);number("Thickness",style.width);number("FadeDuration",style.life);
     if (style.length<0 || style.width<1 || style.width>32 || style.life<1 || style.life>4096) return false;
     style.vertical=flag("IgnoreVertical",false);
@@ -101,10 +147,72 @@ struct Runtime {
     using List=std::vector<Style>;
     std::unordered_map<uint64_t,List> types;
     std::unordered_map<uint64_t,Track> active;
-    std::deque<Segment> segments,bolts;
-    static constexpr uint64_t bullet=1ULL<<63;
+    std::deque<Segment> segments,bolts,beams;
+    static constexpr size_t beamCapacity=1024,beamDrawBudget=256;
+    static constexpr uint64_t bullet=1ULL<<63,attachment=1ULL<<62;
+    std::unordered_map<uint32_t,YR_TechnoRefV1> attached;
+    static bool same(const Style& a,const Style& b) noexcept {
+        return a.flh.x==b.flh.x && a.flh.y==b.flh.y && a.flh.z==b.flh.z &&
+            a.length==b.length && a.width==b.width && a.life==b.life &&
+            a.rgb[0]==b.rgb[0] && a.rgb[1]==b.rgb[1] && a.rgb[2]==b.rgb[2] &&
+            a.plots==b.plots && a.depth==b.depth && a.hidden==b.hidden &&
+            a.colors[0]==b.colors[0] && a.colors[1]==b.colors[1] && a.colors[2]==b.colors[2] &&
+            a.alternate==b.alternate && a.house==b.house && a.intense==b.intense && a.beam==b.beam &&
+            a.beam_rgb==b.beam_rgb && a.amplitude==b.amplitude && a.turret==b.turret && a.vertical==b.vertical &&
+            a.cloak==b.cloak && a.detect==b.detect && a.pod==b.pod && a.hideable==b.hideable &&
+            a.lease==b.lease && a.animation==b.animation;
+    }
+    void detach(uint32_t id) noexcept {
+        if (attached.empty()) return;
+        attached.erase(id);types.erase(attachment|id);active.erase(attachment|id);
+    }
+    void retire(uint32_t id) noexcept {active.erase(id);detach(id);}
+    void setAttached(const YR_TechnoRefV1& ref,List list) {
+        const uint32_t id=uint32_t(ref.id);
+        if (ref.id<=0 || !ref.generation || !ref.registration || unsigned(ref.kind)>YR_TECHNO_BUILDING || list.empty()) {detach(id);return;}
+        const uint64_t key=attachment|id;
+        const auto old=types.find(key);
+        const auto actor=attached.find(id);
+        bool changed=old==types.end() || actor==attached.end() ||
+            actor->second.generation!=ref.generation || actor->second.registration!=ref.registration || actor->second.kind!=ref.kind ||
+            old->second.size()!=list.size();
+        // Only on a committed lease-list change. Comparing the actual mounts
+        // preserves anchors across unrelated AE publications and refreshes.
+        for (size_t i=0;!changed && i<list.size();++i) changed=!list[i].lease || !same(old->second[i],list[i]);
+        if (!changed) return;
+        const auto track=active.find(key);
+        if (track!=active.end() && actor!=attached.end() && old!=types.end() &&
+            actor->second.generation==ref.generation && actor->second.registration==ref.registration && actor->second.kind==ref.kind) {
+            // Committed local changes only. Preserve surviving lease anchors,
+            // without a second per-tick walk or a world-object reverse index.
+            std::unordered_map<uint64_t,size_t> byLease;
+            for (size_t i=0;i<old->second.size();++i) if (old->second[i].lease) byLease.emplace(old->second[i].lease,i);
+            std::vector<Track::Anchor> anchors(list.size());
+            for (size_t i=0;i<list.size();++i) if (list[i].lease) {
+                const auto found=byLease.find(list[i].lease);
+                if (found!=byLease.end() && found->second<track->second.anchors.size() &&
+                    same(old->second[found->second],list[i])) anchors[i]=track->second.anchors[found->second];
+            }
+            track->second.anchors=std::move(anchors);
+        } else active.erase(key);
+        attached.insert_or_assign(id,ref);types.insert_or_assign(key,std::move(list));
+    }
+    void observeAttached(const YR_BEventV1& e,bool hide) {
+        if (attached.empty()) return;
+        const auto it=attached.find(uint32_t(e.instance));
+        if (it==attached.end()) return;
+        const auto& ref=it->second;
+        if (e.data.motion.removed || e.actor.id!=e.instance || e.actor.generation!=e.owner.generation ||
+            ref.generation!=e.actor.generation || ref.registration!=e.actor.registration || ref.kind!=e.actor.kind) {detach(uint32_t(e.instance));return;}
+        observe(e,attachment|uint32_t(e.instance),hide);
+    }
     bool hasShots{};
-    void clear() {active.clear();segments.clear();bolts.clear();}
+    void clear() {
+        // Session/restore/disconnect only: erase the indexed AE mounts while
+        // retaining immutable type mounts. No per-tick world or catalog scan.
+        for (const auto& row:attached) types.erase(attachment|row.first);
+        attached.clear();active.clear();segments.clear();bolts.clear();beams.clear();
+    }
     template<class Accept=std::nullptr_t>
     void bind(const Rules& c,uint64_t key,Accept accept=nullptr,bool keepLasers=true) {
         types.erase(key);
@@ -168,6 +276,8 @@ struct Runtime {
             segments.pop_front();
         while (!bolts.empty() && int64_t(tick)-bolts.front().tick>=bolts.front().style.life)
             bolts.pop_front();
+        while (!beams.empty() && int64_t(tick)-beams.front().tick>=beams.front().style.life)
+            beams.pop_front();
     }
     void visitBolts(int tick,bool hide,void* user,YR_BoltSinkV1 sink) const noexcept {
         for (const auto& s:bolts) {
@@ -179,10 +289,23 @@ struct Runtime {
             if (!sink(user,&data)) break;
         }
     }
+    void visitBeams(int tick,bool hide,void* user,YR_RadSinkV1 sink) const noexcept {
+        if (!sink) return;
+        size_t budget=beamDrawBudget;
+        // Local retained beams only. Host rechecks current fog/viewport;
+        // drawing cannot create simulation objects, consume RNG or advance age.
+        for (const auto& s:beams) {
+            const auto& p=s.style;const int64_t age=int64_t(tick)-s.tick;
+            if (age<0 || age>=p.life || (hide && p.hideable)) continue;
+            const YR_RadTrailV1 data{sizeof(data),s.a.x,s.a.y,s.a.z,s.b.x,s.b.y,s.b.z,
+                int(age),p.life,p.beam_rgb,p.amplitude};
+            if (!sink(user,&data) || !--budget) break;
+        }
+    }
     void observe(const YR_BEventV1& e,uint64_t key,bool hide) {
         const bool shot=(key&bullet)!=0;
         if (e.tick<0 || e.instance<=0) return;
-        const auto id=(key&bullet)|uint32_t(e.instance);
+        const auto id=(key&(bullet|attachment))|uint32_t(e.instance);
         const auto it=types.find(key);
         if (it==types.end() || !e.owner.generation) {if (!active.empty()) active.erase(id);return;}
         const auto& mounts=it->second;
@@ -202,10 +325,14 @@ struct Runtime {
             const auto& style=mounts[i];
             auto& anchor=a.anchors[i];
             Point current=e.position;
+            int ownerColor=-1;
             if (hide && style.hideable) {anchor.valid=false;continue;}
             if (!shot) {
                 const auto& m=e.data.motion;
-                YR_BMotionSampleV1 sample{sizeof(sample)};
+                YR_BMotionColorV1 colored{};colored.house_rgb=-1;
+                auto& sample=colored.base;
+                const bool wantsColor=(key&attachment) && style.house;
+                sample.struct_size=wantsColor ? sizeof(colored) : sizeof(sample);
                 if (!m.sample || !registration || (m.spawn_owner>0 && !m.airborne) ||
                     m.sample(style.flh,(style.turret ? 1u : 0u)|(style.pod ? 2u : 0u),&sample)!=1 ||
                     sample.struct_size<sizeof(sample) || sample.underground || (style.pod && !sample.drop_pod) ||
@@ -214,6 +341,8 @@ struct Runtime {
                     anchor.valid=false;continue;
                 }
                 current=sample.point;
+                if (wantsColor && sample.struct_size>=sizeof(colored) &&
+                    colored.house_rgb>=0 && colored.house_rgb<=0xffffff) ownerColor=colored.house_rgb;
                 // Mix UpdateLaserTrails rebases every uncloaking tick.
                 if (m.uncloaking && !style.cloak) {anchor={current,true};continue;}
             }
@@ -224,9 +353,14 @@ struct Runtime {
             const double x=double(current.x)-anchor.last.x,y=double(current.y)-anchor.last.y,z=double(current.z)-anchor.last.z;
             if (x*x+y*y+z*z<=double(style.length)*style.length) continue;
             if (!style.vertical || std::abs(x)>16. || std::abs(y)>16.) {
-                auto& queue=style.plots ? bolts : segments;
-                if (queue.size()==4096) queue.pop_front();
-                queue.push_back({anchor.last,current,e.tick,style});
+                auto& queue=style.beam ? beams : style.plots ? bolts : segments;
+                const size_t capacity=style.beam ? beamCapacity : 4096;
+                if (queue.size()>=capacity) queue.pop_front();
+                Style emitted=style;
+                if (ownerColor>=0) {
+                    emitted.rgb[0]=(ownerColor>>16)&255;emitted.rgb[1]=(ownerColor>>8)&255;emitted.rgb[2]=ownerColor&255;
+                }
+                queue.push_back({anchor.last,current,e.tick,std::move(emitted)});
             }
             anchor.last=current;
         }
@@ -271,7 +405,10 @@ struct Runtime {
                 unsigned(a.x)>=unsigned(r.width) || unsigned(a.y)>=unsigned(r.height) ||
                 unsigned(b.x)>=unsigned(r.width) || unsigned(b.y)>=unsigned(r.height)) continue;
             if (!e.kind && (a.z!=1 || b.z!=1 || !visibleBetween(r,s.a,s.b))) continue;
-            auto fade=[&](int v){return unsigned(v*(p.life-age)/p.life);};
+            auto fade=[&](int v){
+                if (p.intense) v=(std::min)(255,2*v);
+                return unsigned(v*(p.life-age)/p.life);
+            };
             const auto color=(fade(p.rgb[0])>>3)<<11 | (fade(p.rgb[1])>>2)<<5 | (fade(p.rgb[2])>>3);
             bool horizontal=std::abs(b.x-a.x)>=std::abs(b.y-a.y);
             for (int j=0;j<p.width && budget;++j) {

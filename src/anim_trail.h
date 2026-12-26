@@ -9,14 +9,24 @@
 namespace PhobosTrails {
 struct Animated {
     using Choices=std::vector<int32_t>;
+    struct ChoiceSet {Choices start,step,stop;};
     struct Mount {
         Point flh{};
         int length=128;
         bool turret{},vertical{},cloak{},pod{},hideable{};
         Choices start,step,stop;
+        uint64_t lease{}; // zero for intrinsic mounts, stable AE serial otherwise
+        std::shared_ptr<const ChoiceSet> shared;
+        const Choices& starts() const noexcept {return shared ? shared->start : start;}
+        const Choices& steps() const noexcept {return shared ? shared->step : step;}
+        const Choices& stops() const noexcept {return shared ? shared->stop : stop;}
     };
     using List=std::vector<Mount>;
     std::unordered_map<uint64_t,List> types;
+    struct Attachment {YR_TechnoRefV1 ref{};int type{};List mounts;};
+    std::unordered_map<int,Attachment> attached;
+    struct Resolved {std::shared_ptr<const AnimationStyle> source;uint64_t generation{};Mount mount;bool valid{};};
+    std::unordered_map<const AnimationStyle*,Resolved> resolved;
     // Only the configured mounts of a live actor exist. The host copies
     // the borrowed animation lists before calling any constructor.
     YR_BEmissionV1 output[32]{};
@@ -46,6 +56,8 @@ struct Animated {
         int32_t type{},slot{},owner{},tick{};
         std::vector<Anchor> anchors;
         uint64_t hash{};
+        std::vector<uint64_t> leases;
+        bool hasAttached{}; // derived from leases, never separately persisted
     };
     std::map<int,Track> actors;
     uint32_t used{};
@@ -55,11 +67,78 @@ struct Animated {
         int32_t type,slot,owner,tick;
         uint32_t flags;
         Point last;
+        uint64_t lease;
     };
-    static_assert(sizeof(Saved)==40);
-    static constexpr uint32_t version=1,limit=4096,bytes=8+limit*sizeof(Saved);
+    static_assert(sizeof(Saved)==48);
+    static constexpr uint32_t version=2,limit=4096,bytes=8+limit*sizeof(Saved);
     static constexpr uint32_t valid=1u<<10,moving=1u<<11;
-    void clear() noexcept {actors.clear();used=0;digest=0;resetDisplay();}
+    bool needsAttached(int id) const noexcept {
+        if (attached.contains(id)) return true;
+        const auto it=actors.find(id);return it!=actors.end() && it->second.hasAttached;
+    }
+    void clearAttached() noexcept {attached.clear();resolved.clear();}
+    void clear() noexcept {actors.clear();attached.clear();resolved.clear();used=0;digest=0;resetDisplay();}
+    void forget(int id) noexcept {attached.erase(id);retire(id);}
+    static bool same(const Mount& a,const Mount& b) noexcept {
+        return a.flh.x==b.flh.x && a.flh.y==b.flh.y && a.flh.z==b.flh.z && a.length==b.length &&
+            a.turret==b.turret && a.vertical==b.vertical && a.cloak==b.cloak && a.pod==b.pod &&
+            a.hideable==b.hideable && a.lease==b.lease && ((a.shared && a.shared==b.shared) ||
+            (a.starts()==b.starts() && a.steps()==b.steps() && a.stops()==b.stops()));
+    }
+    void setAttached(const YR_TechnoRefV1& ref,int type,List extra) {
+        auto old=actors.find(ref.id);
+        const auto previous=attached.find(ref.id);
+        if (extra.empty() && previous==attached.end() && (old==actors.end() || !old->second.hasAttached)) return;
+        const auto cfg=types.find(uint64_t(type)*4+ref.kind);
+        List mounts=cfg==types.end() ? List{} : cfg->second;
+        const size_t intrinsic=mounts.size();
+        for (auto& mount:extra) mounts.push_back(std::move(mount));
+        unsigned budget=0;
+        for (const auto& mount:mounts) budget+=unsigned(!mount.starts().empty() || !mount.stops().empty())+unsigned(!mount.steps().empty());
+        // Public replies have 32 rows and the persistent book has a global
+        // anchor budget. Decline only the AE addition, preserving native art.
+        if (mounts.size()>32 || budget>32 ||
+            (old!=actors.end() && used-old->second.anchors.size()+mounts.size()>limit)) {
+            mounts.resize(intrinsic);extra.clear();
+        }
+        std::vector<uint64_t> leases;leases.reserve(mounts.size());
+        for (const auto& mount:mounts) leases.push_back(mount.lease);
+        if (old!=actors.end() && (old->second.ref.generation!=ref.generation ||
+            old->second.ref.registration!=ref.registration || old->second.ref.kind!=ref.kind || old->second.type!=type)) {
+            retire(ref.id);old=actors.end();
+        }
+        bool changed=old!=actors.end() && old->second.leases!=leases;
+        if (old!=actors.end() && previous!=attached.end() && !changed) {
+            const auto& prior=previous->second.mounts;
+            changed=prior.size()!=mounts.size();
+            for (size_t i=0;!changed && i<mounts.size();++i) changed=!same(prior[i],mounts[i]);
+        }
+        if (old!=actors.end() && changed) {
+            auto& track=old->second;
+            // Membership changes cannot reset surviving mounts: that would
+            // replay their Start animations and lose distance since last emission.
+            // Build an index only on a committed local mount change (<=32),
+            // never scan other actors or rebuild it on motion/render ticks.
+            std::unordered_map<uint64_t,size_t> byLease;
+            for (size_t i=0;i<track.leases.size();++i) if (track.leases[i]) byLease.emplace(track.leases[i],i);
+            std::vector<Anchor> anchors(mounts.size());
+            for (size_t i=0;i<mounts.size();++i) {
+                size_t prior=track.anchors.size();
+                if (!leases[i]) {if (i<track.leases.size() && !track.leases[i]) prior=i;}
+                else if (const auto found=byLease.find(leases[i]);found!=byLease.end()) prior=found->second;
+                if (prior<track.anchors.size() && (previous==attached.end() ||
+                    (prior<previous->second.mounts.size() && same(previous->second.mounts[prior],mounts[i])))) anchors[i]=track.anchors[prior];
+            }
+            digest^=track.hash;used-=uint32_t(track.anchors.size());
+            track.anchors=std::move(anchors);track.leases=leases;track.hasAttached=!extra.empty();
+            used+=uint32_t(track.anchors.size());track.hash=begin(track);
+            for (size_t i=0;i<track.anchors.size();++i) track.hash=add(track.hash,track.anchors[i],track.leases[i]);
+            digest^=track.hash;
+            if (track.anchors.empty()) retire(ref.id);
+        }
+        if (extra.empty()) attached.erase(ref.id);
+        else attached.insert_or_assign(ref.id,Attachment{ref,type,std::move(mounts)});
+    }
     void retire(int id) noexcept {
         const auto it=actors.find(id);
         if (it==actors.end()) return;
@@ -75,7 +154,8 @@ struct Animated {
         const auto seed=(uint64_t(t.ref.id)<<32)|uint32_t(t.ref.kind);
         return mix(mix(mix(mix(seed,t.type),t.slot),t.owner),t.tick);
     }
-    static uint64_t add(uint64_t h,const Anchor& a) noexcept {
+    static uint64_t add(uint64_t h,const Anchor& a,uint64_t lease=0) noexcept {
+        h=mix(mix(h,uint32_t(lease)),uint32_t(lease>>32));
         return mix(mix(mix(mix(h,a.valid+2*a.moving),a.last.x),a.last.y),a.last.z);
     }
     bool save(uint8_t* data,const YR_ModulesV1& api) const noexcept {
@@ -87,12 +167,12 @@ struct Animated {
         for (const auto& [id,t]:actors) {
             const uint32_t n=uint32_t(t.anchors.size());
             Saved r{{},t.type,t.slot,t.owner,t.tick};
-            if (!n || n>32 || written+n>used || api.persist(&t.ref,&r.actor)!=1 ||
+            if (!n || n>32 || t.leases.size()!=n || written+n>used || api.persist(&t.ref,&r.actor)!=1 ||
                 r.actor.id!=id || r.actor.kind!=t.ref.kind) return false;
             for (uint32_t i=0;i<n;++i) {
                 const auto& a=t.anchors[i];
                 r.flags=i|((n-1)<<5)|(a.valid ? valid : 0)|(a.moving ? moving : 0);
-                r.last=a.last;
+                r.last=a.last;r.lease=t.leases[i];
                 std::memcpy(data,&r,sizeof(r));data+=sizeof(r);
             }
             written+=n;
@@ -120,18 +200,22 @@ struct Animated {
                 const auto& a=t.ref;
                 if (!bind || bind(first.actor,&t.ref)!=1 || !a.registration || !a.generation ||
                     a.id!=previous || a.kind!=first.actor.kind || (generation && generation!=a.generation)) return false;
-                generation=a.generation;t.anchors.resize(count);t.hash=begin(t);
+                generation=a.generation;t.anchors.resize(count);t.leases.resize(count);t.hash=begin(t);
             }
+            std::unordered_map<uint64_t,bool> seenLeases;
+            bool attachedSeen=false;
             for (uint32_t j=0;j<count;++j) {
                 Saved r{};
                 std::memcpy(&r,data,sizeof(r));data+=sizeof(r);
                 if (std::memcmp(&r,&first,offsetof(Saved,flags)) ||
                     (r.flags&~(valid|moving))!=(j|((count-1)<<5)) ||
-                    (!(r.flags&valid) && (r.last.x || r.last.y || r.last.z))) return false;
+                    (!(r.flags&valid) && (r.last.x || r.last.y || r.last.z)) ||
+                    (r.lease && !seenLeases.emplace(r.lease,true).second) || (!r.lease && attachedSeen)) return false;
+                attachedSeen|=r.lease!=0;
                 if (out) {
                     auto& a=t.anchors[j];
                     a={r.last,bool(r.flags&valid),bool(r.flags&moving)};
-                    t.hash=add(t.hash,a);
+                    t.leases[j]=r.lease;t.hasAttached|=r.lease!=0;t.hash=add(t.hash,a,r.lease);
                 }
             }
             if (out) {
