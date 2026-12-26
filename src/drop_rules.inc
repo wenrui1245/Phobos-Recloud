@@ -57,6 +57,7 @@ void ConfigureChutes(State& s,const Rules& general) {
             fieldBullet=fieldBullet==-1 ? i : -2;
         BindReturn(s,c,i);
         s.projectiles.bind(c,general,i);
+        BindFlightPlan(s,c,i);
         if (s.api->struct_size>=offsetof(YR_ActionsV1,initial_facing)+sizeof(s.api->initial_facing) && s.api->initial_facing)
             s.api->initial_facing(i,c.flag("VerticalInitialFacing",2));
         if (s.intercepts.contact) BindIncoming(s,c,i);
@@ -87,7 +88,17 @@ void ConfigureChutes(State& s,const Rules& general) {
         }
         if (s.initial && (!_stricmp(path,"Straight") || !_stricmp(path,"Bombard"))) {
             StraightPath plan;
-            if (plan.read(c,!_stricmp(path,"Bombard"),!_stricmp(path,"Straight"))) s.straight.emplace(i,plan);
+            const bool bombard=!_stricmp(path,"Bombard");
+            const bool accepted=plan.read(c,bombard,!bombard);
+            if (accepted) s.straight.emplace(i,plan);
+            if (bombard) {
+                auto it=s.flightPlans.find(i);
+                if (it!=s.flightPlans.end()) {
+                    auto& v=it->second.data;
+                    if (!accepted) v.bombard=v.turnCount=0;
+                    else {v.height=plan.height;v.gravity=plan.gravity;v.fall=plan.speed;}
+                }
+            }
         }
         if (s.initial && s.trailPath && s.refs && !_stricmp(path,"Missile")) {
             MissilePath plan;
@@ -95,11 +106,11 @@ void ConfigureChutes(State& s,const Rules& general) {
         }
         if (s.checkFlight && (!_stricmp(path,"Engrave") || !_stricmp(path,"Tracing"))) {
             VirtualPath plan;
-            if (plan.read(c,!_stricmp(path,"Tracing"))) s.virtualShots.emplace(i,plan);
+            if (plan.read(c,!_stricmp(path,"Tracing")) && (!plan.offset.facing || (s.bounce && s.bounce->facing))) s.virtualShots.emplace(i,plan);
         }
         if (s.initial && s.ops->surface && !_stricmp(path,"Parabola")) {
             ParabolaPath plan;
-            if (plan.read(c)) s.arcs.emplace(i,plan);
+            if (plan.read(c) && (!plan.bounces || (s.bounce && s.refs && s.shotBirth && s.shotRetire && s.trailPath))) s.arcs.emplace(i,plan);
         }
         if (!c.flag("Parachuted",0)) continue;
         char name[96]{};

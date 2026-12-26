@@ -7,6 +7,8 @@ struct VirtualOffset {
     using Point=YR_BPointV1;
     Point create{},attach{};
     bool mirror{},global{};
+    int orbit{};
+    int facing{}; // 1 body, 2 turret
     static bool xy(Point p) { return p.x || p.y; }
     static bool parse(const PhobosRules::Rules& c,const char* key,Point& v) {
         using namespace PhobosRules;
@@ -34,8 +36,10 @@ struct VirtualOffset {
             const auto result=c.text("Trajectory.Tracing.TraceMode",mode);
             if (result==Result::Invalid) return false;
             global=!_stricmp(mode,"Global");
-            if (!global && ((result==Result::Applied && _stricmp(mode,"Connection")) ||
-                (mirror && attach.y))) return false; // needs persisted launch parity
+            facing=!_stricmp(mode,"Body") ? 1 : !_stricmp(mode,"Turret") ? 2:0;
+            orbit=!_stricmp(mode,"RotateCW") ? 1 : !_stricmp(mode,"RotateCCW") ? -1 : 0;
+            if (orbit) return true;
+            if (!global && !facing && (result==Result::Applied && _stricmp(mode,"Connection"))) return false;
         }
         return true;
     }

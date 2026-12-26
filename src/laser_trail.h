@@ -2,6 +2,8 @@
 #pragma once
 #include "type_values.h"
 #include "yrpp_b_api.h"
+#include "bolt_trails_api.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -17,6 +19,8 @@ struct Style {
     Point flh{};
     int length=128,width=4,life=64;
     int32_t rgb[3]{255,0,0};
+    int plots{},depth{},hidden{},colors[3]{-1,-1,-1};
+    bool alternate{};
     bool turret{},vertical{},cloak{},detect{},pod{},hideable=true;
 };
 inline bool parse(const Rules& art,Style& style,bool* animated=nullptr) {
@@ -33,6 +37,37 @@ inline bool parse(const Rules& art,Style& style,bool* animated=nullptr) {
     };
     char name[48]{};
     const auto draw=art.text("DrawType",name,YR_INI_ART,YR_INI_ART);
+    if (draw==Result::Applied && !_stricmp(name,"EBolt")) {
+        style.life=17;
+        style.plots=8;
+        number("SegmentLength",style.length);
+        number("FadeDuration",style.life);
+        number("Bolt.Arcs",style.plots);
+        number("Bolt.ZAdjust",style.depth);
+        style.life=std::clamp(style.life,1,31);
+        style.plots=std::clamp(style.plots,0,32);
+        style.depth=std::clamp(style.depth,-4096,4096);
+        style.alternate=flag("IsAlternateColor",false);
+        style.vertical=flag("IgnoreVertical",false);
+        style.cloak=flag("CloakVisible",false);
+        style.detect=flag("CloakVisible.DetectedOnly",false);
+        style.pod=flag("DropPodOnly",false);
+        style.hideable=flag("IsHideable",true);
+        for (int i=0;i<3;++i) {
+            char field[32]{};
+            std::snprintf(field,sizeof(field),"Bolt.Disable%d",i+1);
+            if (flag(field,false)) {style.hidden|=1<<i;continue;}
+            std::snprintf(field,sizeof(field),"Bolt.Color%d",i+1);
+            if (YRpp::Ini::Read<80>(art.ini,art.section,field,YR_INI_ART,YR_INI_ART,
+                [&](std::string_view v) {
+                    int32_t color[3]{};
+                    if (!Text::ParseRGB(v,color)) return false;
+                    style.colors[i]=(color[0]<<16)|(color[1]<<8)|color[2];
+                    return true;
+                })==Result::Invalid) valid=false;
+        }
+        return valid && style.length>=0 && style.plots && style.hidden!=7;
+    }
     if (animated && draw==Result::Applied && !_stricmp(name,"Anim")) {
         *animated=true;
         number("SegmentLength",style.length);
@@ -66,10 +101,10 @@ struct Runtime {
     using List=std::vector<Style>;
     std::unordered_map<uint64_t,List> types;
     std::unordered_map<uint64_t,Track> active;
-    std::deque<Segment> segments;
+    std::deque<Segment> segments,bolts;
     static constexpr uint64_t bullet=1ULL<<63;
     bool hasShots{};
-    void clear() {active.clear();segments.clear();}
+    void clear() {active.clear();segments.clear();bolts.clear();}
     template<class Accept=std::nullptr_t>
     void bind(const Rules& c,uint64_t key,Accept accept=nullptr,bool keepLasers=true) {
         types.erase(key);
@@ -131,6 +166,18 @@ struct Runtime {
         // can delay reuse, never exceed the provider's primitive budget.
         while (!segments.empty() && int64_t(tick)-segments.front().tick>=segments.front().style.life)
             segments.pop_front();
+        while (!bolts.empty() && int64_t(tick)-bolts.front().tick>=bolts.front().style.life)
+            bolts.pop_front();
+    }
+    void visitBolts(int tick,bool hide,void* user,YR_BoltSinkV1 sink) const noexcept {
+        for (const auto& s:bolts) {
+            const auto& p=s.style;
+            const int64_t age=int64_t(tick)-s.tick;
+            if (age<0 || age>=p.life || (hide && p.hideable)) continue;
+            const YR_BoltTrailV1 data{sizeof(data),s.a.x,s.a.y,s.a.z,s.b.x,s.b.y,s.b.z,
+                int(age),p.plots,p.depth,p.alternate,p.hidden,{p.colors[0],p.colors[1],p.colors[2]}};
+            if (!sink(user,&data)) break;
+        }
     }
     void observe(const YR_BEventV1& e,uint64_t key,bool hide) {
         const bool shot=(key&bullet)!=0;
@@ -177,20 +224,44 @@ struct Runtime {
             const double x=double(current.x)-anchor.last.x,y=double(current.y)-anchor.last.y,z=double(current.z)-anchor.last.z;
             if (x*x+y*y+z*z<=double(style.length)*style.length) continue;
             if (!style.vertical || std::abs(x)>16. || std::abs(y)>16.) {
-                if (segments.size()==4096) segments.pop_front();
-                segments.push_back({anchor.last,current,e.tick,style});
+                auto& queue=style.plots ? bolts : segments;
+                if (queue.size()==4096) queue.pop_front();
+                queue.push_back({anchor.last,current,e.tick,style});
             }
             anchor.last=current;
         }
     }
+    // Endpoints were already projected. Walk only intermediate cells in
+    // boundary-crossing order. A corner crossing advances both axes.
+    static bool visibleBetween(const YR_BRenderV1& r,Point a,Point b) {
+        constexpr int cell=256;
+        int x=a.x/cell,y=a.y/cell;
+        const int tx=b.x/cell,ty=b.y/cell;
+        if (x==tx && y==ty) return true;
+        const int sx=b.x>a.x ? 1 : -1,sy=b.y>a.y ? 1 : -1;
+        const int64_t dx=std::abs(int64_t(b.x)-a.x),dy=std::abs(int64_t(b.y)-a.y);
+        int64_t u=(sx>0 ? cell-a.x%cell : a.x%cell)*dy;
+        int64_t v=(sy>0 ? cell-a.y%cell : a.y%cell)*dx;
+        // Bound work on pathological long trails. Never assume visibility.
+        for (int i=0;i<128;++i) {
+            const bool stepX=x!=tx && (y==ty || u<=v);
+            const bool stepY=y!=ty && (x==tx || v<=u);
+            if (stepX) {x+=sx;u+=cell*dy;}
+            if (stepY) {y+=sy;v+=cell*dx;}
+            if (x==tx && y==ty) return true;
+            Point test{};
+            if (r.project({x*cell+cell/2,y*cell+cell/2,a.z},&test)!=1 || test.z!=1) return false;
+        }
+        return false;
+    }
     void render(const YR_BEventV1& e,bool hide) const {
         const auto& r=e.data.render;
-        if (e.kind!=1 || !r.project || !r.draw || r.width<=0 || r.height<=0 || e.tick<0) return;
+        if (unsigned(e.kind)>1 || !r.project || !r.draw || r.width<=0 || r.height<=0 || e.tick<0) return;
         YR_BPrimitiveV1 lines[128]{};
         uint32_t n=0,budget=4096;
         // Only retained local segments; no sampling, timer changes or RNG
-        // on repaint. Projection cannot establish visibility along a
-        // world segment. Only the multiplayer observer has full vision.
+        // on repaint. Recheck local visibility each frame, including
+        // retained segments whose endpoints are now in fog.
         for (const auto& s:segments) {
             int64_t age=int64_t(e.tick)-s.tick;
             const auto& p=s.style;
@@ -199,6 +270,7 @@ struct Runtime {
             if (r.project(s.a,&a)!=1 || r.project(s.b,&b)!=1 ||
                 unsigned(a.x)>=unsigned(r.width) || unsigned(a.y)>=unsigned(r.height) ||
                 unsigned(b.x)>=unsigned(r.width) || unsigned(b.y)>=unsigned(r.height)) continue;
+            if (!e.kind && (a.z!=1 || b.z!=1 || !visibleBetween(r,s.a,s.b))) continue;
             auto fade=[&](int v){return unsigned(v*(p.life-age)/p.life);};
             const auto color=(fade(p.rgb[0])>>3)<<11 | (fade(p.rgb[1])>>2)<<5 | (fade(p.rgb[2])>>3);
             bool horizontal=std::abs(b.x-a.x)>=std::abs(b.y-a.y);

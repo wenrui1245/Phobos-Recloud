@@ -21,10 +21,10 @@ constexpr uint32_t postHitOffset=delayOffset+DelayedFire::bytes;
 constexpr uint32_t descentOffset=postHitOffset+PostHit::bytes;
 constexpr uint32_t intervalOffset=descentOffset+State::Descent::bytes;
 constexpr uint32_t blockBytes=intervalOffset+ImpactInterval::bytes;
-static_assert(weaponOffset==1046224 && radiationOffset==1259224 && mealOffset==1275624);
-static_assert(repairOffset==1341168 && motionOffset==1341304 && delayOffset==1505152);
-static_assert(postHitOffset==1718152 && descentOffset==1849256);
-static_assert(intervalOffset==1882032 && blockBytes==1898424);
+static_assert(weaponOffset==1177296 && radiationOffset==1390296 && mealOffset==1406696);
+static_assert(repairOffset==1472240 && motionOffset==1472376 && delayOffset==1636224);
+static_assert(postHitOffset==1849224 && descentOffset==1980328);
+static_assert(intervalOffset==2013104 && blockBytes==2029496);
 static_assert(blockBytes<=YR_MODULE_STATE);
 
 uint64_t RunWord(const Runs::Cursor& c) {
@@ -97,7 +97,22 @@ void ConfigureRuns(State& s,const Rules& g) {
     if (s.radiation.emit) BindRadiation(s,g);
     if (s.icons || !s.returns.empty()) s.weapons.resize(count);
     const int update=Rules{g.ini,"AudioVisual"}.flag("FiringAnim.Update",0);
+    if (s.endpoint) {
+        const Rules av{g.ini,"AudioVisual"};
+        auto& visual=s.visualScatter;
+        visual.weapons.clear();
+        const double low=av.real("VisualScatter.Min",-1.,0.,16.);
+        const double high=av.real("VisualScatter.Max",-1.,0.,16.);
+        visual.low=low<0. ? 8 : int(low*256.);
+        visual.high=high<0. ? 32 : int(high*256.);
+        if (visual.low>visual.high) {
+            if (low<0.) visual.low=visual.high;
+            else if (high<0.) visual.high=visual.low;
+            else std::swap(visual.low,visual.high);
+        }
+    }
     s.followFire.clear();s.warpWeapons.clear();s.hitOrders.extras.clear();
+    s.flights.virtualWeapons.clear();
     s.clocks.clear();s.defaultJitter={};
     s.shots.weapons.clear();s.delay.rules.clear();
     s.targeting={};
@@ -125,6 +140,12 @@ void ConfigureRuns(State& s,const Rules& g) {
         }
         if (auto p=s.returnNames.find(id);p!=s.returnNames.end()) p->second=p->second==-1 ? i : -2;
         const Rules w{g.ini,id};
+        if (!s.virtualShots.empty()) {
+            // Reuse this existing catalogue pass. Flight callbacks only index.
+            s.flights.virtualWeapons.emplace(i,MissileBook::VirtualWeapon{
+                int(w.real("Range",10.,0.,32767.)*256.),(std::max)(1,w.number("ROF",0,0,INT_MAX)-10)});
+        }
+        if (s.endpoint && s.visualScatter.high && w.flag("VisualScatter",0)) s.visualScatter.weapons.emplace(id);
         if (s.radiation.emit) FieldRules::bindWeapon(s.radiation,w,i);
         if (!s.postHit.weapons.empty()) {
             auto it=s.postHit.weapons.find(Fold(id));

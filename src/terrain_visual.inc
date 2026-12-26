@@ -82,7 +82,12 @@ int32_t __cdecl GroundEvent(void* user,const YR_BEventV1* e,YR_BReplyV1* out) no
         if (!overlay && !(e->position.z&1) && p.damaged && v.maximum>0 && v.health>0) {
             const bool yellow=double(v.health)/v.maximum<=g.yellow;
             if (!p.animated) r.value=yellow ? 1 : 0;
-            else if (yellow && p.length && v.frame<p.length) r.value+=p.length;
+            else if (yellow) {
+                const int available=(e->position.z&2) && v.image>0 ? v.image/2 : 0;
+                const int groups=1+int(p.damaged);
+                const int length=p.length ? p.length : available/groups;
+                if (length>0 && v.frame<length && length*2<=available) r.value+=length;
+            }
         }
         if (!r.count && r.value==v.frame) return YR_B_PASS;
     } else if (overlay) {
@@ -105,8 +110,12 @@ int32_t __cdecl GroundEvent(void* user,const YR_BEventV1* e,YR_BReplyV1* out) no
             const int available=d.frame/2,groups=1+int(p.damaged);
             const int length=!p.animated ? 1 : p.length ? p.length : available/groups;
             if (length<=0 || length>available/groups) return YR_B_PASS;
-            r.value=cycle ? length : length*groups;
-            if (!cycle && r.value>=available) return YR_B_PASS;
+            // Mix stores normal/damaged loops first, then a transition frame,
+            // then the crumble sequence. Static art always begins crumbling at 1.
+            const int first=p.animated ? length*groups+1 : 1;
+            r.value=cycle ? length : d.flags==2 ? available-first-int(!p.animated && p.damaged) : first;
+            if (!cycle && (first>=available || r.value<=0)) return YR_B_PASS;
+            if (!cycle && d.flags==2) r.count=0x43524d31u; // CRUMBLE duration reply v1 (CRM1).
             break;
         }
         default:return YR_B_PASS;

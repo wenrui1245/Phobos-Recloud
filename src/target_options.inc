@@ -36,6 +36,10 @@ int TargetOption(const State& s,const YR_BEventV1& e,YR_BReplyV1& out) {
     if (t.underground.empty() || !s.ops || !s.ops->asset) return YR_B_PASS;
     const auto permits=[&](int id) {return t.underground.contains(CombatOrdinal(s,e,YR_TYPE_WEAPON,id));};
     if (e.kind==YR_B_POLICY_SCAN_BELOW) {
+        if (e.instance>=0) {
+            if (!permits(e.instance)) return YR_B_PASS;
+            out.value=1;return YR_B_SET;
+        }
         if (!s.ops->actor) return YR_B_PASS;
         const auto armed=[&](int slot) {
             YR_BActorV1 a{sizeof(a)};

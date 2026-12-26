@@ -9,7 +9,7 @@ void BindDropTeams(State& s,const Rules& g) {
     decltype(s.teams) plans;
     // Use the existing team catalog pass for release overrides too.
     constexpr auto key="SetRecruitableOnLiberate";
-    const int fallback=s.recruit.release ? g.number(key,-1,INT_MIN,INT_MAX) : -1;
+    const int fallback=s.recruit.release ? g.flag(key,-1) : -1;
     decltype(s.recruit.byTeam) overrides;
     bool complete=true;
     for (int i=0;i<count;++i) {
@@ -22,7 +22,11 @@ void BindDropTeams(State& s,const Rules& g) {
             int value=fallback;
             YRpp::Ini::Read<80>(g.ini,id,key,YR_INI_AI,YR_INI_MAP,[&](auto text) {
                 int parsed{};
-                if (!YRpp::Ini::Integer(text,parsed)) return false;
+                if (!YRpp::Ini::Integer(text,parsed)) {
+                    uint32_t flag{};
+                    if (!YRpp::Ini::Boolean(text,flag)) return false;
+                    parsed=int(flag);
+                }
                 value=parsed;
                 return true;
             });
@@ -129,6 +133,7 @@ int32_t __cdecl HitCredits(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noe
 }
 void ConfigureStrikes(State& s,const Rules& c,int kind,int index) {
     if (!s.strikeReady) {
+        s.combatGaps.clear();
         s.views.clear();s.rings.clear();s.warheadIndex.clear();s.curtains.clear();s.transactions.clear();
         if (s.ops) AlertDefaults(s.alerts,Rules{c.ini,"AudioVisual"});
         s.hitOverrides.clear();s.lighting.flashes.clear();
@@ -186,6 +191,8 @@ void ConfigureStrikes(State& s,const Rules& c,int kind,int index) {
             BindPostHit(s.postHit,wh,damage,i);
             BindMapEffects(s,wh,i);
             if (s.ops) Light::Override(s.lighting,i,wh);
+            if (wh.flag("SuppressWreckage",0)) s.wreckage.suppress.insert(i);
+            if (wh.flag("ActivateWreckage",0)) s.wreckage.activate.insert(i);
             char ring[128]{};
             if (s.art && wh.text("MindControl.Anim",ring)==Result::Applied) {
                 if (!_stricmp(ring,"<none>") || !_stricmp(ring,"none")) s.rings.emplace(i,-1);
@@ -281,6 +288,17 @@ void ConfigureStrikes(State& s,const Rules& c,int kind,int index) {
             s.api->loss_rules(defaults,table.empty() ? nullptr : table.data(),uint32_t(table.size()));
     }
     const auto key=uint64_t(index)*4+kind;
+    if (s.special) {
+        const Rules general{c.ini,"General"}, damage{c.ini,"CombatDamage"};
+        State::CombatGap gap;
+        gap.walls=c.flag("AllowWeaponSelectAgainstWalls",damage.flag("AllowWeaponSelectAgainstWalls",0)) ?
+            (c.flag("NoSecondaryWeaponFallback",0) ? 2 : 1) : 0;
+        const double range=c.real("MindControlRangeLimit",0.,-1.e20,1.e20);
+        gap.controlRange=std::isfinite(range) && range>0 ? int(std::min(range*256.,double(INT_MAX))) : 0;
+        gap.updateTarget=c.flag("AttackMove.UpdateTarget",general.flag("AttackMove.UpdateTarget",0));
+        if (gap.walls || gap.controlRange || gap.updateTarget) s.combatGaps.insert_or_assign(key,gap);
+        else s.combatGaps.erase(key);
+    }
     if (s.alerts.enabled) AlertType(s.alerts,c,key,s.alertPreview!=0);
     if (s.special && kind!=YR_TECHNO_BUILDING) {
         const auto iron=CurtainRule(s,c,"IronCurtain.Effect","IronCurtain.KillWarhead",s.defaults.iron);
@@ -322,6 +340,33 @@ int32_t __cdecl SpecialDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* out
     if (!user || !e || e->struct_size<sizeof(*e) || !out || out->struct_size<sizeof(*out) ||
         e->type_index<0) return YR_B_PASS;
     const auto& s=*static_cast<State*>(user);
+    // Optional combat decisions, scoped to the live actor type. Older hosts
+    // never issue these kinds and retain their original behavior.
+    if (e->stage==YR_B_SPECIAL_RULE && s.special && e->kind>=YR_B_COMBAT_WALL_SELECT && e->kind<=YR_B_COMBAT_ATTACK_MOVE_REFRESH) {
+        if (!e->actor.registration || !e->actor.generation || e->actor.id<=0 ||
+            e->instance!=e->actor.id || unsigned(e->actor.kind)>YR_TECHNO_BUILDING ||
+            (e->owner.generation && e->owner.generation!=e->actor.generation)) return YR_B_PASS;
+        const auto it=s.combatGaps.find(uint64_t(e->type_index)*4+e->actor.kind);
+        if (it==s.combatGaps.end()) return YR_B_PASS;
+        out->value=e->kind==YR_B_COMBAT_WALL_SELECT ? it->second.walls : e->kind==YR_B_COMBAT_CONTROL_RANGE ? it->second.controlRange : it->second.updateTarget;
+        return YR_B_SET;
+    }
+    if (e->stage==YR_B_SPECIAL_RULE && s.special && e->kind==YR_B_COMBAT_ARC_FOUNDATION &&
+        s.runs.ready && e->actor.registration && e->data.scene.frame>=0) {
+        const auto it=s.projectiles.profiles.find(CombatOrdinal(s,*e,YR_TYPE_BULLET,e->data.scene.frame));
+        if (it==s.projectiles.profiles.end() || !it->second.foundation) return YR_B_PASS;
+        out->value=1;return YR_B_SET;
+    }
+    if (e->stage==YR_B_SPECIAL_RULE && s.special && e->kind==YR_B_COMBAT_AMBIENT_WARHEAD && e->actor.registration &&
+        e->actor.generation && e->instance==e->actor.id && s.runs.ready && s.ops && s.ops->asset &&
+        e->data.scene.resource>=0) {
+        const int weapon=CombatOrdinal(s,*e,YR_TYPE_WEAPON,e->data.scene.resource);
+        const auto it=s.extras.ambientWarheads.find(weapon);
+        if (it==s.extras.ambientWarheads.end()) return YR_B_PASS;
+        const int warhead=s.ops->asset(e->actor.generation,YR_TYPE_WARHEAD,it->second.c_str(),-1);
+        if (warhead<0) return YR_B_PASS;
+        out->value=warhead;return YR_B_SET;
+    }
     // Only the host knows the active production art and whether a slot
     // was already paused. Leave actual power and restoration untouched.
     if (e->stage==YR_B_SPECIAL_RULE && s.special && e->kind==6) {

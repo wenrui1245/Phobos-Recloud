@@ -145,31 +145,46 @@ void BindHits(const State& s) {
 // on first use. Preserve duplicate entries in lists as selection weights.
 // Mix Anim/Hooks.cpp:762 uses the firer as default with no victim.
 int FireOwnerMask(const Rules& anim) {
-    const auto owner=[&](const char* field,bool nativeInfantry=false) {
-        char name[64]{};
-        const auto mode=anim.text(field,name,YR_INI_ART,YR_INI_ART);
-        return mode==Result::Missing || (mode==Result::Applied &&
-            (!_stricmp(name,"default") || !_stricmp(name,"invoker") ||
-             !_stricmp(name,"victim") || !_stricmp(name,"killer") ||
-             (nativeInfantry && (!_stricmp(name,"civilian") || !_stricmp(name,"special") ||
-                                 !_stricmp(name,"neutral") || !_stricmp(name,"random")))));
+    const auto owner=[&](const char* field,int fallback) {
+        char name[64]{};const auto status=anim.text(field,name,YR_INI_ART,YR_INI_ART);
+        if (status==Result::Missing) return fallback;
+        if (status!=Result::Applied) return -1;
+        if (!_stricmp(name,"default") || !_stricmp(name,"invoker")) return 0;
+        if (!_stricmp(name,"killer")) return 1;
+        if (!_stricmp(name,"victim")) return 2;
+        if (!_stricmp(name,"civilian")) return 3;
+        if (!_stricmp(name,"special")) return 4;
+        if (!_stricmp(name,"neutral")) return 5;
+        if (!_stricmp(name,"random")) return 6;
+        return -1;
     };
-    char unit[128]{};
-    const auto spawn=anim.text("CreateUnit",unit,YR_INI_ART,YR_INI_ART);
-    if (spawn==Result::Invalid || (spawn==Result::Applied && !owner("CreateUnit.Owner"))) return 0;
-    // X082: only the native infantry path resolves these houses and draws
-    // Random once. CreateUnit takes precedence when both are configured.
-    return owner("MakeInfantryOwner",spawn==Result::Missing) ? 3 : 1;
+    const int infantry=owner("MakeInfantryOwner",0);if (infantry<0) return 0;
+    char unit[128]{};const auto spawn=anim.text("CreateUnit",unit,YR_INI_ART,YR_INI_ART);
+    if (spawn==Result::Invalid) return 0;
+    const bool creates=spawn==Result::Applied && _stricmp(unit,"<none>");
+    const int create=creates ? owner("CreateUnit.Owner",2) : -1;
+    if (creates && create<0) return 0;
+    int remap=0;
+    if (YRpp::Ini::Read<48>(anim.ini,anim.section,"CreateUnit.RemapAnim",YR_INI_ART,YR_INI_ART,
+        [&](auto text){return Text::ParseBool(text,remap);})==Result::Invalid) return 0;
+    const int legacy=creates ? (create<=2 ? 1:0) : 3;
+    return legacy | ((creates ? 32|create|(remap ? 16:0) : 0)<<8) | ((32|infantry|16)<<16);
 }
 int32_t __cdecl FireOwner(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept try {
     if (!user || !e || e->struct_size<sizeof(*e) || !out || out->struct_size<sizeof(*out) ||
-        e->stage!=YR_B_FIRE_OWNER || unsigned(e->kind)>1 || e->actor.kind!=YR_TECHNO_BUILDING ||
+        e->stage!=YR_B_FIRE_OWNER || unsigned(e->kind)>2 || e->actor.kind!=YR_TECHNO_BUILDING ||
         !e->actor.registration || !e->actor.generation || e->actor.generation!=e->owner.generation ||
         !e->data.scene.type_name || e->type_index<0) return YR_B_PASS;
     const auto& s=*static_cast<const State*>(user);
     if (!s.fireOwner || !s.animsReady) return YR_B_PASS;
     const auto it=s.fireOwners.find(e->data.scene.type_name);
-    if (it==s.fireOwners.end() || !(it->second&(1<<e->kind))) return YR_B_PASS;
+    if (it==s.fireOwners.end()) return YR_B_PASS;
+    if (e->kind==2) {
+        const int create=(it->second>>8)&63;
+        out->value=create ? create : (e->data.scene.flags&1) ? (it->second>>16)&63 : 32;
+        return YR_B_SET;
+    }
+    if (!(it->second&(1<<e->kind))) return YR_B_PASS;
     out->value=1;
     return YR_B_SET;
 } catch (...) {return YR_B_PASS;}

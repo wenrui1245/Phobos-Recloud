@@ -106,6 +106,17 @@ int32_t __cdecl AirDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* out) no
         out->value=it->second;
         return YR_B_SET;
     }
+    if (e->stage==YR_B_AIR_DRAW && e->kind==2 && s.draw && s.lighting.bound &&
+        (e->data.scene.flags&2)) {
+        const auto& d=e->data.scene;
+        using A=PhobosClient::Altitude;
+        const auto kind=e->actor.kind==YR_TECHNO_AIRCRAFT ? A::Kind::Aircraft :
+            (e->actor.kind==YR_TECHNO_UNIT || e->actor.kind==YR_TECHNO_INFANTRY) ?
+                A::Kind::Jumpjet : A::Kind::Unknown;
+        if (s.lighting.altitude.calculate(kind,d.brightness,d.resource,d.frame,d.facing,d.palette,out->value))
+            return YR_B_SET;
+        return YR_B_PASS;
+    }
     if (e->stage==YR_B_AIR_DRAW && (e->kind==3 || e->kind==4) && s.draw &&
         e->actor.kind==YR_TECHNO_UNIT && e->actor.registration && e->actor.generation &&
         e->instance==e->actor.id) {

@@ -32,7 +32,7 @@
     layer={"1e300","nan","-inf"};light.bind(scene);
     Verify(!light.calculate(Kind::Aircraft,156,104,0,15,1000,result) &&
         !light.calculate(Kind::Unknown,156,104,0,15,1000,result) &&
-        !light.calculate(Kind::Jumpjet,0,104,0,15,1000,result) &&
+        light.calculate(Kind::Jumpjet,0,104,0,15,1000,result) && result==1000 &&
         !light.calculate(Kind::Jumpjet,-1,104,0,15,1000,result) &&
         !light.calculate(Kind::Jumpjet,100,0,0,15,1000,result) &&
         !light.calculate(Kind::Jumpjet,100,104,3,15,1000,result) &&

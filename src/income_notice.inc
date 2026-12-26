@@ -35,7 +35,7 @@ struct Style {
         return enabled && audience && event.struct_size>=sizeof(event) &&
             event.stage==YR_B_SETTLED && event.original && event.actor.registration &&
             event.actor.kind==YR_TECHNO_BUILDING && event.owner.generation &&
-            (event.kind==YR_B_SETTLED_GRIND || event.kind==YR_B_SETTLED_ORE);
+            (event.kind==YR_B_SETTLED_GRIND || event.kind==YR_B_SETTLED_ORE || event.kind==YR_B_SETTLED_REPAIR);
     }
 };
 }

@@ -101,11 +101,14 @@ bool PermittedHouse(int mask,unsigned flags) {
 }
 bool Denied(const State& s,const YR_BEventV1& e,const Rule& r) {
     if(!r.targets || !r.houses || !r.ranks) return true;
+    if((e.data.scene.flags&YR_B_TARGET_SURFACE_FACTS) && !(r.targets&((e.data.scene.flags&YR_B_TARGET_WATER) ? Water : Land))) return true;
     if(r.targets&Contents) {
         // A strange building counts as a unit. Until kind 7 exposes the
         // distinction, veto a building only when neither class is allowed.
         const int mask=e.target.kind==YR_TECHNO_INFANTRY ? Infantry :
-            e.target.kind==YR_TECHNO_BUILDING ? Building|Unit : Unit;
+            e.target.kind==YR_TECHNO_BUILDING ?
+                ((e.data.scene.flags&YR_B_TARGET_BUILDING_FACTS) ?
+                 ((e.data.scene.flags&YR_B_TARGET_STRANGE) ? Unit : Building) : Building|Unit) : Unit;
         if(!(r.targets&mask)) return true;
     }
     if(r.houses!=15) {
@@ -129,6 +132,15 @@ bool Denied(const State& s,const YR_BEventV1& e,const Rule& r) {
 int Special(const State& s,const YR_BEventV1& e,YR_BReplyV1& out) {
     const auto& p=s.weaponFilter;
     const auto& scene=e.data.scene;
+    if(e.kind==7 && s.runs.ready && p.checkTarget && (scene.flags&YR_B_TARGET_EMPTY) &&
+        e.actor.registration && e.instance==e.actor.id && scene.frame>=0 && e.original==1 && e.current==1) {
+        const int id=CombatOrdinal(s,e,YR_TYPE_WEAPON,scene.resource);
+        const auto it=p.rules.find(id);
+        if(it==p.rules.end() || !it->second.filter) return YR_B_PASS;
+        const int surface=(scene.flags&YR_B_TARGET_WATER) ? Water : Land;
+        if((it->second.targets&surface) && (it->second.targets&Empty)) return YR_B_PASS;
+        out.value=0;return YR_B_SET;
+    }
     if(!s.runs.ready || (e.kind==7 && !p.checkTarget) || e.instance!=e.actor.id ||
         scene.frame<0 || !Pair(e) || unsigned(e.original)>1 || e.current!=e.original) return YR_B_PASS;
     const int id=CombatOrdinal(s,e,YR_TYPE_WEAPON,scene.resource);

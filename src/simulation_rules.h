@@ -1,12 +1,17 @@
+#include "combat_policy_api.h"
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "yrpp_a_actions_api.h"
+#include "yrpp_a_space_api.h"
+#include "stance_api.h"
 #include "yrpp_b_api.h"
+#include <set>
 #include "yrpp_a_refs_api.h"
 #include "module_input.h"
 #include "client_repair.h"
 #include "client_share.h"
 #include "client_stance.h"
+#include "client_altitude.h"
 #include "cargo_runtime.h"
 #include "grind_book.h"
 #include "control_state.h"
@@ -18,6 +23,7 @@
 #include "client_switches.h"
 #include "p11_selection.h"
 #include "p11_digital.h"
+#include "p11_inspector.h"
 #include "p11_local.h"
 #include "client_distribution.h"
 #include "p11_receipts.h"
@@ -121,7 +127,7 @@ struct LandingPlan {int human,ai;};
 struct ChutePlan {std::string name;int rate,cap;};
 struct StrikeType {int color,tint,allow;};
 struct SuperSequence {
-    bool needsReadyNew{};
+    bool needsReadyNew{},needsUngrouped{};
     std::vector<YR_BSuccessorV1> rows;
     std::vector<float> chances;
     std::vector<std::vector<float>> thresholds;
@@ -219,14 +225,17 @@ struct Models {
         int singleShadowFrame{}; // ART ShadowIndex.Frame when no multi-layer list is supplied
         std::vector<int> types,water;
         std::vector<double> thresholds;
+        std::unordered_map<std::string,int> effectPriority;
         std::vector<YR_BShadowLayerV1> layers;
     };
     std::unordered_map<uint64_t,Row> rows;
-    uint64_t image{},layers{},shp{};
+    struct EffectImage {YR_TechnoRefV1 ref;int type,index;};
+    std::unordered_map<int,EffectImage> effectImages;
+    uint64_t image{},layers{},shp{},moved{};
     bool bound{},height{},overrideAir{};
     double yellow{},red{},minimum{},shadowLog{};
     int turret=-1;
-    void reset() {bound=overrideAir=false;rows.clear();}
+    void reset() {bound=overrideAir=false;rows.clear();effectImages.clear();}
 };
 struct ActorEffects {
     struct Row {
@@ -252,6 +261,9 @@ struct Lighting {
     struct Tint {int rgb{},delta{};unsigned mask=15;};
     struct Flash {int level=-1,check=-1,black{};double chance=1;};
     bool bound{},rgb8{},direction{};
+    int fixedVoxel=-1;
+    int smudgeInterval{};
+    PhobosClient::Altitude altitude;
     int light[3]{},force{},iron{};
     Flash base;
     std::unordered_map<uint64_t,Tint> rows;
@@ -309,15 +321,30 @@ struct DeathOptions {
     int random=1;
     bool ready{};
 };
+struct WreckageRules {
+    struct Row {
+        std::vector<int> types;
+        double health=.1;
+        int flags=3,owner{};
+        bool water{},air{};
+    };
+    bool bound{},enabled{};
+    double health=.1;
+    std::map<std::string,int,CaseLess> names;
+    std::unordered_map<uint64_t,Row> rows;
+    std::unordered_set<int> suppress,activate;
+};
 struct State {
+    PhobosDisplay::Inspector inspector;
     DeathOptions deathArt;
+    WreckageRules wreckage;
     uint64_t deathChoice{},playback{},expiry{};
     Landings landings;
     uint64_t landing{},extraShadow{},animLayer{},crater{};
     BadgePosition badgeOptions;
     uint64_t badgePosition{};
     Lighting lighting;
-    uint64_t tint{},colorize{},localArt{},lightStyle{};
+    uint64_t tint{},colorize{},localArt{},lightStyle{},smudgeStamp{};
     SequenceArt sequences;
     uint64_t sequenceRate{},turretImage{},turretFrame{};
     ActorEffects actors;
@@ -370,6 +397,8 @@ struct State {
     bool economyReady{},repairCost{},scanDefault{};
     struct EaterPlan {int amount; float factor; bool underEMP; int delay;
         int audience{},x{},y{};
+        bool animMove{};
+        std::vector<std::string> animations;
     };
     struct MealLabel {
         uint64_t registration;
@@ -559,7 +588,8 @@ struct State {
     std::vector<uint32_t> sowCounts;
     std::unordered_map<int,Producer> producers;
     uint64_t marker{},bar{},icons{},structure{};
-    uint64_t initialScan{},scanDelay{},searchScore{};
+    uint64_t initialScan{},scanDelay{},searchScore{},followRoute{};
+    const YR_SpaceV1* followSpace{};
     struct Delay {int low=-1,high=-1;};
     struct Clock {
         Delay jitter{};
@@ -646,6 +676,8 @@ struct State {
         uint64_t handle{};
         bool bound{},enhanced{};
     } guardScan;
+    struct CombatGap { int walls{},controlRange{},updateTarget{}; };
+    std::unordered_map<uint64_t,CombatGap> combatGaps;
     struct WeaponChoice {
         struct Entry {int slot,reach;};
         struct List {
@@ -653,7 +685,7 @@ struct State {
             bool modifiers{},fixed{};
         };
         struct Type {
-            int cloaked=-1,emp=-1,defense=-1,naval=-1;
+            int cloaked=-1,emp=-1,defense=-1,naval=-1,decloakedNaval=-1,disguised=-1;
             int ground[4]{-1,-1,-1,-1},air[3]{-1,-1,-1};
             bool technoOnly=true;
             List ranges[2];
@@ -688,11 +720,12 @@ struct State {
         struct Score {
             int zone{},area=-1,cap=4096;
             bool turret=true;
-            double threat{},range{},distance{},facing{},tail=-1.;
+            double threat{},range{},distance{},facing{},lastDistance{},tail=-1.;
             std::vector<std::pair<int,double>> steps;
         };
         std::map<std::string,Score,CaseLess> scores[YR_TECHNO_BUILDING+1];
         std::unordered_set<uint64_t> alwaysThreat;
+        std::unordered_map<uint64_t,unsigned> routeTypes;
         struct Timing {
             int delay[3][2]{{-1,-1},{-1,-1},{-1,-1}};
             int spread=-1;
@@ -776,6 +809,26 @@ struct State {
     MapEffects mapEffects;
     WarheadPolicy warheads;
     ProjectileRules projectiles;
+    uint64_t endpoint{},flightRules{};
+    struct FlightPlan {
+        YR_BFlightRulesV1 data{};
+        std::string warhead;
+        std::vector<std::string> weapons,turns;
+        uint64_t generation{};
+    };
+    std::unordered_map<int,FlightPlan> flightPlans;
+    struct VisualScatter {
+        std::set<std::string,CaseLess> weapons;
+        int low=8,high=32;
+        uint32_t random=0x914b5ad1u;
+        // Presentation only. Never save this cursor or use the simulation stream.
+        uint32_t next() noexcept {
+            random^=random<<13;
+            random^=random>>17;
+            random^=random<<5;
+            return random;
+        }
+    } visualScatter;
     StraightPath::Pending launchRoll;
     std::unordered_map<int,MissilePath> missiles;
     std::unordered_map<int,VirtualPath> virtualShots;
@@ -792,6 +845,7 @@ struct State {
     std::unordered_map<int,ChutePlan> chutes;
     const YR_BEventsV1* events{};
     const YR_BOperationsV1* ops{};
+    const YR_BBounceV1* bounce{};
     struct Signals {
         struct Cue {char name[96]{};};
         struct Overload {
@@ -841,8 +895,9 @@ struct State {
 };
 // HUD ABI 1 has no user pointer. The single game-thread session stores
 // copied preferences only, never a reference to the primary UI provider.
-struct Preferences {int skip{};uint32_t one{},five{},idle{},captured{},reload{};bool showBriefing=true,playerSplit=true,debugPaths=false,hideTrails=false,icons=false,selected=false;
+struct Preferences {int skip{};uint32_t one{},five{},idle{},captured{},reload{},aggressive{},ceaseFire{};bool showBriefing=true,playerSplit=true,debugPaths=false,hideTrails=false,icons=false,selected=false;
     bool selectBox{};
+    bool inspector{};uint32_t inspectorKey{};
     bool digital{};
     bool damage{};
     uint64_t damageRevision{};

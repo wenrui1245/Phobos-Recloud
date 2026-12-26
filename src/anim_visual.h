@@ -41,7 +41,7 @@ struct Art {
 struct Anim {
     std::string name;
     AlphaTrack normal,concealed;
-    bool lit{};
+    bool lit{},bracketY{};
     bool observer=true,restrictCloak{},invoker{},center{},extend{};
     int interval{},x{},anchor{},alpha{},cloaked{},mask=15;
     char palette[32]{},system[96]{};
@@ -64,6 +64,7 @@ struct Anim {
         alpha=art.alpha("Translucency");
         cloaked=art.alpha("Translucency.Cloaked");
         x=art.number("XDrawOffset",-4096,4096);
+        bracketY=art.flag("YDrawOffset.ApplyBracketHeight");
         art.palette(palette);
         if (r.text("AttachedSystem",system,YR_INI_ART,YR_INI_ART)!=Result::Applied) system[0]=0;
         char pos[24]{};
@@ -73,7 +74,7 @@ struct Anim {
         }
         if (observer && !restrictCloak && mask==15 && !interval && !center && !extend &&
             !lit && !art.flag("AltPalette") && normal.empty() && concealed.empty() &&
-            !alpha && !cloaked && !x && !anchor && !*palette && !*system) return false;
+            !alpha && !cloaked && !x && !bracketY && !anchor && !*palette && !*system) return false;
         name=r.section;return true;
     }
     bool hidden(const YR_BEventV1& e,const YR_TechnoReaderV1* reader,

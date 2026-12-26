@@ -33,7 +33,7 @@ struct Sites {
     // SETTLED.type_index is the ore slot or -1. Read the current building.
     const Style* resolve(const YR_BEventV1& e,const YR_TechnoReaderV1* reader,int* type=nullptr) const noexcept {
         if (enabled.empty() || e.struct_size<sizeof(e) || e.stage!=YR_B_SETTLED ||
-            (e.kind!=YR_B_SETTLED_ORE && e.kind!=YR_B_SETTLED_GRIND) ||
+            (e.kind!=YR_B_SETTLED_ORE && e.kind!=YR_B_SETTLED_GRIND && e.kind!=YR_B_SETTLED_REPAIR) ||
             !e.original || !e.actor.generation || !e.actor.registration ||
             e.actor.kind!=YR_TECHNO_BUILDING || e.owner.id<0 || !e.owner.generation ||
             !reader || reader->struct_size<offsetof(YR_TechnoReaderV1,read_effect_summary) ||

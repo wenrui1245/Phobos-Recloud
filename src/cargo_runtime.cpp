@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "cargo_runtime.h"
+#include "p11_digits.h"
 #include <climits>
 #include <cstring>
 
@@ -16,9 +17,10 @@ uint64_t Runtime::Hash(const Entry& e) noexcept {
     return h;
 }
 void Runtime::Clear() noexcept {
-    live.clear();due.clear();seats.clear();word=0;
+    labels.clear();live.clear();due.clear();seats.clear();word=0;
 }
-void Runtime::Retire(int id) noexcept {
+void Runtime::Retire(int id,bool retired) noexcept {
+    if (retired) labels.erase(id);
     auto it=live.find(id);
     if (it==live.end()) return;
     word^=Hash(it->second);
@@ -96,8 +98,39 @@ void Runtime::Commit(uint64_t token,int frame) {
         }
         // On rejection retain the expired timer for a fresh query next
         // frame. A nested retirement may erase it before this call returns.
-        if (actions->transport(token,&req.request)==1) Retire(id);
+        int refund=0;
+        YR_CargoReceiptV1 receipt{req,&refund};
+        receipt.base.request.struct_size=sizeof(receipt);
+        // Presentation is recorded only after a successful economic command.
+        // Visibility never participates in timer, selection or settlement.
+        const auto display=policy->second.display;
+        const auto houses=policy->second.displayHouses;
+        if (actions->transport(token,&receipt.base.request)==1) {
+            Retire(id);
+            if (display && houses && refund>0 && labels.size()<limit) try {
+                labels.insert_or_assign(id,Label{e.actor,req.request.carrier_owner,e.type,frame,refund,houses});
+            } catch (...) {}
+        }
     }
+}
+void Runtime::Draw(const YR_BEventV1& e,const YR_TechnoReaderV1* reader) {
+    const auto it=labels.find(e.actor.id);
+    if (it==labels.end()) return;
+    const auto label=it->second;
+    const auto age=int64_t(e.tick)-label.tick;
+    if (age<0 || age>75 || e.actor.registration!=label.ref.registration ||
+        e.actor.generation!=label.ref.generation || e.actor.kind!=label.ref.kind || e.owner.id!=label.owner) {
+        labels.erase(it);return;
+    }
+    const auto& m=e.data.marker;
+    if (!m.render || !m.render->blend || (m.flags&YR_B_MARKER_OBSERVER) || m.strength<=0) return;
+    const unsigned relation=(m.flags&YR_B_MARKER_OWN)?1:(m.flags&YR_B_MARKER_ALLY)?2:12;
+    if ((label.houses&relation)!=relation || !reader || !reader->read) return;
+    YR_TechnoSnapshotV1 live{};
+    if (reader->read(&e.actor,label.type,&live)!=YR_TECHNO_OK || live.strength<=0 ||
+        live.owner_id!=label.owner || (live.flags&YR_TECHNO_IN_LIMBO)) return;
+    PhobosDisplay::Digits digits;
+    if (digits.money(label.cash)) digits.paint(*m.render,e.position.x,int64_t(e.position.y)-age,1,0xff00ff00u,false);
 }
 int Runtime::Save(uint8_t* out,uint32_t n) const noexcept {
     if (!out || n!=bytes || draining || !due.empty() || !modules || !modules->persist) return 0;

@@ -8,7 +8,8 @@ namespace PhobosCargo {
 bool Houses(const PhobosRules::Rules&,const char*,unsigned&);
 struct Policy {
     int rate=0,cap=-1;
-    unsigned targets=15,refunds=4;
+    unsigned targets=15,refunds=4,displayHouses=15;
+    bool display=false;
     bool bySize=true,byCost=false,dontScore=false,refund=false,underEMP=false;
     double costFactor=1,refundFactor=1;
 };

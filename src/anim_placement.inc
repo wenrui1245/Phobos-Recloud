@@ -31,6 +31,7 @@ void Bind(State& s,const Rules& art,int index,decltype(s.placement.rows)& rows) 
             else if (EqualIgnoreCase(v,"invoker")) owner=YR_ANIM_INVOKER;
             else if (EqualIgnoreCase(v,"killer")) owner=YR_ANIM_KILLER;
             else if (EqualIgnoreCase(v,"civilian")) owner=YR_ANIM_CIVILIAN;
+            else if (EqualIgnoreCase(v,"special") || EqualIgnoreCase(v,"neutral") || EqualIgnoreCase(v,"random")) owner=64;
             else return false;
             return true;
         })==Result::Invalid) return;
@@ -71,7 +72,10 @@ int32_t __cdecl Plan(void* user,const YR_AnimationEndV1* e,YR_PlacementV1* out) 
         return h.generation==e->owner.generation && h.slot>=0 && h.id>=0;
     };
     YR_WorldHouseV1 house=e->owner;
-    if (flags&row.owner) {
+    if (flags&YR_ANIM_OWNER_RESOLVED) {
+        // Owner was resolved once before the firing animation's first draw.
+    } else if (row.owner>=64) return 0;
+    else if (flags&row.owner) {
         switch (row.owner) {
             case YR_ANIM_VICTIM: house=origin->victim;break;
             case YR_ANIM_INVOKER: house=origin->invoker_house;break;

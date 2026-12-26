@@ -1,3 +1,4 @@
+#include "economic_visual_api.h"
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Mix Foot/Body.cpp:18. Active-frame delay, default origin. The host owns
 // map mutation and affordability. Never derive a payment from local vision.
@@ -58,7 +59,21 @@ void BindEater(State& s,const Rules& c,uint64_t key,MealStyle display) {
     State::EaterPlan plan{amount>0 ? amount:0,float(factor),
         c.flag("TiberiumEater.UnderEMP",0)==1,delay};
     plan.audience=display.audience; plan.x=display.x; plan.y=display.y;
-    s.meals.plans.emplace(key,plan);
+    plan.animMove=c.flag("TiberiumEater.AnimMove",0)!=0;
+    YRpp::Ini::Read<4096>(c.ini,c.section,"TiberiumEater.Anims",YR_INI_RULES,YR_INI_MAP,[&](std::string_view v) {
+        std::vector<std::string> parsed;
+        for (;;) {
+            const auto end=v.find(',');
+            auto name=YRpp::Ini::Trim(v.substr(0,end));
+            char id[128]{};
+            if (parsed.size()>=256 || !Text::ParseName(name,id)) return false;
+            parsed.emplace_back(id);
+            if (end==v.npos) break;
+            v.remove_prefix(end+1);
+        }
+        plan.animations.swap(parsed);return true;
+    });
+    s.meals.plans.emplace(key,std::move(plan));
 }
 void RecordEater(State& s,const YR_BEventV1& e) {
     auto& m=s.meals;
@@ -151,7 +166,17 @@ void CollectOre(State& s,uint64_t token,int frame) noexcept {
             continue;
         }
         if (delay>1 && !m.clocks.start(item.ref,delay)) continue;
-        YR_BHarvestV1 io{sizeof(io),item.ref,item.owner,pos.x/256,pos.y/256,0,it->second.amount,it->second.factor};
+        YR_HarvestArtV1 request{};
+        auto& io=request.base;
+        io={sizeof(request),item.ref,item.owner,pos.x/256,pos.y/256,0,it->second.amount,it->second.factor};
+        // Resolve the bounded configured list once per due transaction.
+        // It never depends on local visibility or label preferences.
+        int32_t animations[256]{};
+        request.move=it->second.animMove;
+        request.count=uint32_t(it->second.animations.size());
+        for (uint32_t i=0;i<request.count;++i)
+            animations[i]=s.ops->asset(item.ref.generation,YR_TYPE_ANIM,it->second.animations[i].c_str(),-1);
+        request.animations=animations;
         // Surface exposes an overlay ID, not an ore ordinal. The four
         // native slots are checked only on an occupied overlay. EXPIRED
         // means no debit. Never retry a refusal or a successful transfer.

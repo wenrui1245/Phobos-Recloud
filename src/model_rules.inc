@@ -45,10 +45,18 @@ void images(State& state,const Rules& c,int kind,Row& r) {
         return;
     }
     const int select=!_stricmp(mode,"Ammo") ? 1 : !_stricmp(mode,"Passengers") ? 2 :
-        !_stricmp(mode,"Storage") ? 3 : !_stricmp(mode,"Rank") ? 4 : 0;
+        !_stricmp(mode,"Storage") ? 3 : !_stricmp(mode,"Rank") ? 4 : !_stricmp(mode,"AttachEffect") ? 5 : 0;
     if (!select) return;
-    if (!list(c,"Image.Types",YR_INI_RULES,YR_INI_MAP,r.types,type) ||
-        !list(c,"Image.Thresholds",YR_INI_RULES,YR_INI_MAP,r.thresholds,[](auto v,double& x){
+    if (!list(c,"Image.Types",YR_INI_RULES,YR_INI_MAP,r.types,type)) return;
+    if (select==5) {
+        std::vector<std::string> effects;
+        if (!list(c,"Image.AttachEffects",YR_INI_RULES,YR_INI_MAP,effects,[](auto v,std::string& name) {
+            char id[64]{};
+            if (!Text::ParseName(v,id)) return false;
+            name=Fold(id);return true;
+        }) || effects.size()!=r.types.size()) return;
+        for (size_t i=0;i<effects.size();++i) r.effectPriority.try_emplace(std::move(effects[i]),int(i));
+    } else if (!list(c,"Image.Thresholds",YR_INI_RULES,YR_INI_MAP,r.thresholds,[](auto v,double& x){
             return Text::ParseReal(v,x) && std::isfinite(x) && x>=0;
         }) || r.types.size()!=r.thresholds.size()) return;
     // Binary search is valid only after strict monotonicity is proved.
@@ -86,6 +94,7 @@ void shadows(const Rules& art,Row& r,int kind) {
 }
 void bind(State& state,const Rules& c,int kind,int index) {
     auto& m=state.models;
+    m.effectImages.clear(); // configuration/rebind cannot retain an old list priority
     const uint64_t key=uint64_t(index)*4+kind;
     m.rows.erase(key);
     if (!m.bound) {
@@ -146,9 +155,46 @@ const Row* row(const Models& m,const YR_BEventV1& e) {
     const auto it=m.rows.find(uint64_t(e.type_index)*4+e.actor.kind);
     return it==m.rows.end() ? nullptr : &it->second;
 }
+int32_t __cdecl moved(void* user,const YR_BEventV1* e,YR_BReplyV1*) noexcept {
+    if (user && e && e->struct_size>=sizeof(*e) && e->stage==YR_B_LAYER_MOVED) {
+        auto& cache=static_cast<State*>(user)->models.effectImages;
+        cache.erase(e->actor.id);cache.erase(e->target.id);
+    }
+    return YR_B_PASS;
+}
+int effectImage(State& s,const YR_BEventV1& e,const Row& rule) noexcept try {
+    auto& cache=s.models.effectImages;
+    const auto found=cache.find(e.actor.id);
+    if (found!=cache.end() && found->second.type==e.type_index &&
+        found->second.ref.registration==e.actor.registration && found->second.ref.generation==e.actor.generation &&
+        found->second.ref.kind==e.actor.kind) return found->second.index;
+    if (!s.layer || !s.models.moved || !s.ops || !s.ops->effect_layer || cache.size()>=65536) return -1;
+    YR_BLayerV1 total{sizeof(total)};
+    if (s.ops->effect_layer(&e.actor,-1,&total)!=1 || total.struct_size<sizeof(total) || total.count>65536) return -1;
+    int best=-1;
+    // The service exposes indexed layers rather than a named-effect query.
+    // Rebuild only on the first visible query after activation, end, transfer,
+    // type conversion, restore or rebinding. Ordinary repaint is a hash lookup.
+    // Only this actor's attached layers are inspected, never a world roster.
+    for (unsigned i=0;i<total.count;++i) {
+        YR_BLayerInfoV1 layer{};
+        layer.base.struct_size=sizeof(layer);
+        if (s.ops->effect_layer(&e.actor,int(i),&layer.base)!=1 || layer.base.struct_size<sizeof(layer) ||
+            layer.base.count!=total.count || !std::memchr(layer.base.name,0,sizeof(layer.base.name))) return -1;
+        if (layer.state!=YR_B_LIVE_LAYER) continue;
+        const auto it=rule.effectPriority.find(Fold(layer.base.name));
+        if (it!=rule.effectPriority.end() && (best<0 || it->second<best)) {
+            best=it->second;
+            if (!best) break;
+        }
+    }
+    cache.insert_or_assign(e.actor.id,Models::EffectImage{e.actor,e.type_index,best});
+    return best;
+} catch (...) {return -1;}
 int32_t __cdecl decide(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept {
     if (!user || !e || !out || e->struct_size<sizeof(*e) || out->struct_size<sizeof(*out)) return YR_B_PASS;
-    const auto& m=static_cast<State*>(user)->models;
+    auto& state=*static_cast<State*>(user);
+    const auto& m=state.models;
     const Row* p=row(m,*e);
     if (!p) return YR_B_PASS;
     YR_BReplyV1 r{sizeof(r)};
@@ -178,6 +224,11 @@ int32_t __cdecl decide(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcep
             const int red=wet ? p->waterRed : p->red;
             r.value=ratio<=m.red && red ? red : yellow;
             if (r.value!=yellow) r.count=yellow;
+        } else if (p->mode==5) {
+            const int index=effectImage(state,*e,*p);
+            if (index<0 || size_t(index)>=p->types.size()) return YR_B_PASS;
+            r.value=p->types[index];
+            if (wet && size_t(index)<p->water.size()) {r.count=r.value;r.value=p->water[index];}
         } else {
             const double v=p->mode==1 ? a.ammo : p->mode==2 ? a.passengers : p->mode==3 ? a.stored : a.rank;
             if (!std::isfinite(v) || v<0 || (p->mode==4 && v>2)) return YR_B_PASS;

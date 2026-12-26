@@ -207,9 +207,50 @@ void __cdecl Format(const PhobosTipOptions* o, const PhobosTipValues* v, wchar_t
     }
     if (used && out[used-1] >= 0xd800 && out[used-1] < 0xdc00) out[used-1] = 0;
 }
+// Accept only the two integer substitutions used by SWShotsFormat. This
+// treats mod text as data and cannot interpret arbitrary printf directives.
+void __cdecl FormatShots(const YR_SidebarConfigV2* cfg,const PhobosTipOptions* o,
+    const PhobosTipValues* v,int32_t remaining,int32_t total,wchar_t* out,uint32_t n)
+{
+    if (!o || !v || !v->special || !o->enabled || total<=0) {Format(o,v,out,n);return;}
+    auto copy=*v;
+    copy.description=nullptr;copy.disabled=nullptr;
+    Format(o,&copy,out,n);
+    if (!out || !n) return;
+    const wchar_t* pattern=L"Shots: %d";
+    if (cfg) {
+        Reader read{*cfg};
+        const auto* key=read.get(YR_INI_UI,"ToolTips","SWShotsFormat");
+        if (Reader::valid(key) && cfg->localize) {
+            const auto* text=cfg->localize(cfg->context,key);
+            if (text && *text) pattern=text;
+        }
+    }
+    wchar_t label[256]{};size_t used=0;int arg=0;
+    for (size_t i=0;pattern[i] && used<255;++i) {
+        if (pattern[i]!=L'%') {label[used++]=pattern[i];continue;}
+        const auto token=pattern[++i];
+        if (token==L'%') {label[used++]=L'%';continue;}
+        if ((token!=L'd' && token!=L'i') || arg>=2) {used=0;break;}
+        wchar_t number[32]{};
+        swprintf_s(number,L"%d",arg++ ? total:remaining);
+        for (size_t k=0;number[k] && used<255;++k) label[used++]=number[k];
+    }
+    label[used]=0;
+    if (!used || arg<1) swprintf_s(label,L"Shots: %d",remaining);
+    auto append=[&](const wchar_t* text) {
+        const auto length=wcsnlen_s(out,n);
+        if (length<n-1) _snwprintf_s(out+length,n-length,_TRUNCATE,L"\n%ls",text);
+    };
+    append(label);
+    if (o->descriptions) {
+        if (v->description && *v->description) append(v->description);
+        if (v->locked && v->disabled && *v->disabled) append(v->disabled);
+    }
+}
 }
 extern "C" const PhobosTooltipV1* PhobosTooltipAPI()
 {
-    static const PhobosCargoTipsV1 api{{sizeof(api),Configure,Keys,Format,BlurSize,BlurRGB565},Cargo};
-    return &api.base;
+    static const PhobosShotsTipsV1 api{{{sizeof(api),Configure,Keys,Format,BlurSize,BlurRGB565},Cargo},FormatShots};
+    return &api.base.base;
 }

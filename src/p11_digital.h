@@ -11,7 +11,10 @@ namespace PhobosDisplay {
 struct Digital {
     struct Style {
         int metric=PH_VALUE_HP,index{},mask=1,show=3,divisor=1;
-        int align=2,horiz=2,vert{};
+        int align=2,horiz=2,vert{},anchor{};
+        char image[64]{},palette[64]{"palette.pal"};
+        std::array<int32_t,2> spacing{};
+        bool customSpacing{},ratioFrame{};
         std::array<int32_t,2> delta{},shield{};
         uint32_t green=0xff00ff00,yellow=0xffffff00,red=0xffff0000;
         bool observer=true,hide{},timer{},percent{},background{};
@@ -19,7 +22,7 @@ struct Digital {
     using List=std::vector<Style>;
     using Rules=PhobosRules::Rules;
     using Result=YRpp::Ini::Result;
-    struct Bound {List styles;bool useDefault{},permanent{};};
+    struct Bound {List styles;bool useDefault{},permanent{},fakeHealth=true;};
     List defaults[4];
     bool ready[4]{};
     std::unordered_map<uint64_t,Bound> rows;
@@ -30,7 +33,11 @@ struct Digital {
     template<class Parse>
     static bool style(const Rules& cfg,bool inf,Parse house,Style& b) {
         char key[64]{};
-        if (cfg.text("Shape",key)!=Result::Missing || !cfg.flag("VisibleInSpecialState",1)) return false;
+        if (!cfg.flag("VisibleInSpecialState",1)) return false;
+        if (cfg.text("Shape",b.image)==Result::Applied) {
+            (void)cfg.text("Palette",b.palette);
+            b.ratioFrame=cfg.flag("Shape.PercentageFrame",0)!=0;
+        }
         const auto type=cfg.text("InfoType",key);
         if (type==Result::Invalid) return false;
         if (type==Result::Applied)
@@ -78,6 +85,14 @@ struct Digital {
                 return true;
             });
         };
+        b.customSpacing=read("Shape.Spacing",[&](auto text) {
+            return YRpp::Ini::Integers(text,b.spacing);
+        })==Result::Applied;
+        read("Anchor.Building",[&](auto v) {
+            static constexpr const char* names[]={"top","lefttop","leftbottom","bottom","rightbottom","righttop"};
+            for (int i=0;i<6;++i) if (eq(v,names[i])) {b.anchor=i;return true;}
+            return false;
+        });
         anchor("Align",b.align);
         anchor("Anchor.Horizontal",b.horiz);
         anchor("Anchor.Vertical",b.vert,true);
@@ -122,7 +137,7 @@ struct Digital {
     }
     template<class Parse>
     void bind(const Rules& cfg,int kind,int index,Parse house) noexcept {
-        if (unsigned(kind)>=YR_TECHNO_BUILDING || index<0) return; // no building anchor on .31
+        if (unsigned(kind)>YR_TECHNO_BUILDING || index<0) return;
         const auto key=uint64_t(index)*4+kind;
         rows.erase(key);
         if (!cfg.ini.read || !cfg.section || !*cfg.section) return;
@@ -134,7 +149,8 @@ struct Digital {
             if (result==Result::Missing) {
                 if (!ready[kind]) {
                     const char* name=inf ? "Infantry.DefaultDigitalDisplayTypes" :
-                        kind==YR_TECHNO_UNIT ? "Vehicles.DefaultDigitalDisplayTypes":"Aircraft.DefaultDigitalDisplayTypes";
+                        kind==YR_TECHNO_UNIT ? "Vehicles.DefaultDigitalDisplayTypes" :
+                        kind==YR_TECHNO_BUILDING ? "Buildings.DefaultDigitalDisplayTypes":"Aircraft.DefaultDigitalDisplayTypes";
                     list({cfg.ini,"AudioVisual"},name,inf,house,defaults[kind]);
                     ready[kind]=true;
                 }
@@ -142,20 +158,59 @@ struct Digital {
                 b.useDefault=true;
             } else if (result!=Result::Applied || b.styles.empty()) return;
             b.permanent=cfg.flag("HealthBar.Permanent",0)!=0;
+            b.fakeHealth=cfg.flag("DigitalDisplay.Health.FakeAtDisguise",
+                Rules{cfg.ini,"AudioVisual"}.flag("DigitalDisplay.Health.FakeAtDisguise",1))!=0;
             rows.emplace(key,std::move(b));
         } catch (...) {}
+    }
+    static bool sprites(const Style& b,const Digits& label,const YR_BMarkerV1& m,
+                        bool building,int64_t x,int64_t y,int band,int value,int maximum) noexcept {
+        if (!*b.image || !(m.flags&YR_B_MARKER_SPRITES) || !m.sprites ||
+            x< -4096 || x>INT32_MAX-32768 || y< -4096 || y>INT32_MAX-32768) return false;
+        YR_BMarkerRunV1 run{};
+        run.struct_size=sizeof(run);
+        std::memcpy(run.image,b.image,sizeof(run.image));
+        std::memcpy(run.palette,b.palette,sizeof(run.palette));
+        run.x=int(x);run.y=int(y);run.align=b.align;run.above=b.vert==0;
+        run.ratio=-1;
+        if (b.ratioFrame) {
+            run.count=1;
+            run.ratio=value>=maximum ? 10000:int((int64_t(value)*10000+maximum/2)/maximum);
+        } else {
+            static_assert(int(Digits::Capacity)<=int(YR_B_MARKER_GLYPHS));
+            run.count=label.length;
+            run.step_x=b.customSpacing ? b.spacing[0]:4;
+            // Mix's printer subtracts spacing.Y, whereas the host adds a
+            // signed screen delta. Right alignment reverses X only.
+            const int spacingY=b.customSpacing ? b.spacing[1]:(building ? -2:0);
+            if (run.step_x< -512 || run.step_x>512 || spacingY< -512 || spacingY>512) return false;
+            run.step_y=-spacingY;
+            if (b.align==1) {
+                run.x-=label.length*run.step_x/2;
+                run.y+=label.length*spacingY/2;
+            } else if (b.align==2) {
+                run.x-=run.step_x;
+                run.step_x=-run.step_x;
+            }
+            // Mix uses frames 0..29 for three digit bands and pairs of
+            // slash/percent signs at 30..35. Timers use the percent slot.
+            for (int i=0;i<label.length;++i) {
+                const char c=label.text[b.align==2 ? label.length-1-i:i];
+                run.frames[i]=(c>='0' && c<='9') ? 10*band+c-'0':30+2*band+(c!='/');
+            }
+        }
+        return m.sprites(&run)==1;
     }
     void draw(const YR_BEventV1& e,const YR_TechnoReaderV1* reader,double yellow,double red) const noexcept {
         if (rows.empty() || e.struct_size<sizeof(e) || e.stage!=YR_B_MARKER || e.kind!=YR_B_MARKER_AFTER ||
             e.tick<0 || e.actor.id<=0 || !e.actor.registration || !e.actor.generation ||
-            unsigned(e.actor.kind)>=YR_TECHNO_BUILDING || !reader ||
+            unsigned(e.actor.kind)>YR_TECHNO_BUILDING || !reader ||
             reader->struct_size<offsetof(YR_TechnoReaderV1,read_effect_summary) || !reader->read) return;
         const auto& m=e.data.marker;
         if (!(m.flags&YR_B_MARKER_NATIVE) || !(m.flags&YR_B_MARKER_DETAILS) ||
             !m.measure || !m.render || !m.render->blend || m.strength<=0 || m.maximum<=0) return;
         const bool observer=(m.flags&YR_B_MARKER_OBSERVER)!=0;
-        const int relation=(m.flags&YR_B_MARKER_OWN) ? 1 : (m.flags&YR_B_MARKER_ALLY) ? 2 : 0;
-        if (!observer && !relation) return; // ReadMetric is friendly-only
+        const int relation=(m.flags&YR_B_MARKER_OWN) ? 1 : (m.flags&YR_B_MARKER_ALLY) ? 2 : 4;
         YR_TechnoSnapshotV1 obj{};
         if (reader->read(&e.actor,YR_TECHNO_ANY_TYPE,&obj)!=YR_TECHNO_OK ||
             obj.type_index<0 || obj.strength<=0 || (obj.flags&YR_TECHNO_IN_LIMBO)) return;
@@ -166,21 +221,40 @@ struct Digital {
         if (!show) show=4;
         const auto& styles=row->second.useDefault ? defaults[e.actor.kind]:row->second.styles;
         const bool inf=e.actor.kind==YR_TECHNO_INFANTRY;
+        const bool building=e.actor.kind==YR_TECHNO_BUILDING;
+        if (building && !(m.flags&YR_B_MARKER_BOUNDS)) return;
         const int len=inf ? 8:17;
         // Only this actor's configured labels can request a metric. No
         // cross-event references. The host still controls each read.
+        int shieldNow=0,shieldMax=0;
+        const bool hasShield=m.measure(YR_B_MARKER_SHIELD,0,&shieldNow,&shieldMax)==1;
         for (const Style& b : styles) {
             if (!(show&b.show) || (observer ? !b.observer : !(b.mask&relation))) continue;
             int value=0,max=0;
-            if (m.measure(b.metric,b.index,&value,&max)!=1) continue;
+            const bool shield=b.metric==YR_B_MARKER_SHIELD;
+            if (shield) {
+                if (!hasShield) continue;
+                value=shieldNow;max=shieldMax;
+            } else if (b.metric==PH_VALUE_HP) {
+                value=m.strength;max=m.maximum;
+                if (row->second.fakeHealth) {
+                    int apparent=0,limit=0;
+                    if (m.measure(PH_VALUE_HP,1,&apparent,&limit)==1) {value=apparent;max=limit;}
+                }
+            } else if (m.measure(b.metric,b.index,&value,&max)!=1) continue;
             Digits label;
             if (!label.format(value,max,b.divisor,b.timer,b.percent,b.hide)) continue;
-            const bool shield=b.metric==YR_B_MARKER_SHIELD;
-            const int64_t x=int64_t(e.position.x)+1+inf+len*(b.horiz-1)+b.delta[0]+(shield?b.shield[0]:0);
-            const int64_t y=int64_t(e.position.y)-28+inf+len*3*b.vert/2+m.offset+b.delta[1]+
-                (shield?b.shield[1]:0)-(b.vert==0 ? (shield?16:12) : 0);
-            const uint32_t color=value>max*yellow ? b.green : value>max*red ? b.yellow:b.red;
-            label.paint(*m.render,x,y,b.align,color,b.background);
+            const auto* bracket=building && (m.flags&YR_B_MARKER_SPRITES) && m.brackets ? m.brackets+b.anchor:nullptr;
+            const int64_t x=(bracket ? int64_t(bracket->x)-((b.anchor==1 || b.anchor==2)?8:0) :
+                building ? int64_t(m.left)+(int64_t(m.right)-m.left)*b.horiz/2 :
+                int64_t(e.position.x)+1+inf+len*(b.horiz-1))+b.delta[0]+(hasShield?b.shield[0]:0);
+            const int64_t y=(bracket ? int64_t(bracket->y)-(b.anchor==0?4:0) :
+                building ? int64_t(m.top)+(int64_t(m.bottom)-m.top)*b.vert/2 :
+                int64_t(e.position.y)-28+inf+len*3*b.vert/2)+m.offset+b.delta[1]+
+                (hasShield?b.shield[1]:0)-(b.vert==0 && hasShield ? 4:0);
+            const int band=value>max*yellow ? 0:value>max*red ? 1:2;
+            if (sprites(b,label,m,building,x,y,band,value,max)) continue;
+            label.paint(*m.render,x,y-(b.vert==0 ? 12:0),b.align,band==0?b.green:band==1?b.yellow:b.red,b.background);
         }
     }
 };

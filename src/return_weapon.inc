@@ -89,14 +89,22 @@ int32_t __cdecl ReturnLife(void* user,const YR_BEventV1* e,YR_BReplyV1*) noexcep
         auto it=s.virtualShots.find(CombatOrdinal(s,*e,YR_TYPE_BULLET,e->type_index));
         if (it!=s.virtualShots.end()) {
             YR_BReplyV1 ignored{sizeof(ignored)};
-            it->second.begin(*e,ignored,*s.ops,s.flights,*s.refs);
+            it->second.begin(*e,ignored,*s.ops,s.flights,*s.refs,
+                CombatOrdinal(s,*e,YR_TYPE_WEAPON,e->data.flight.weapon));
         }
     }
     if (e->stage==YR_B_CREATE && s.refs && s.chutesReady && !s.missiles.empty()) {
         auto it=s.missiles.find(CombatOrdinal(s,*e,YR_TYPE_BULLET,e->type_index));
         if (it!=s.missiles.end()) {
             YR_BReplyV1 ignored{sizeof(ignored)};
-            it->second.birth(*e,ignored,s.flights,*s.refs);
+            it->second.birth(*e,ignored,s.flights,*s.refs,*s.ops,s.bounce);
+        }
+    }
+    if (e->stage==YR_B_CREATE && s.refs && s.chutesReady && !s.arcs.empty()) {
+        auto it=s.arcs.find(CombatOrdinal(s,*e,YR_TYPE_BULLET,e->type_index));
+        if (it!=s.arcs.end()) {
+            YR_BReplyV1 ignored{sizeof(ignored)};
+            it->second.decide(*e,ignored,*s.ops,s.flights,s.refs,s.bounce);
         }
     }
     if (e->stage==YR_B_CREATE && s.refs && s.checkFlight && s.chutesReady && !s.projectiles.lifetimes.empty()) {

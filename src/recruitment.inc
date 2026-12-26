@@ -56,10 +56,15 @@ int32_t __cdecl RecruitmentDecision(void* user,const YR_BEventV1* e,YR_BReplyV1*
     }
     if (e->stage==YR_B_RECRUIT && policy.release && s.teamReady &&
         e->data.action.space==YR_B_SCRIPT_ID && e->actor.registration) {
-        // SDK .31 has no team type here. An instance or a task-force row
-        // cannot identify the type. Apply only an unambiguous global rule.
-        if (!policy.byTeam.empty() || policy.onRelease<0) return YR_B_PASS;
-        out->value=policy.onRelease>0;
+        int value=policy.onRelease;
+        if (e->kind==1 && e->data.action.waypoint>=0) {
+            const auto it=policy.byTeam.find(e->data.action.waypoint);
+            if (it!=policy.byTeam.end()) value=it->second;
+        } else if (!policy.byTeam.empty()) return YR_B_PASS;
+        // Old hosts retain the global-only fallback. Missing/negative rules
+        // preserve the live member flag rather than making it recruitable.
+        if (value<0) return YR_B_PASS;
+        out->value=value>0;
         return YR_B_SET;
     }
     return YR_B_PASS;

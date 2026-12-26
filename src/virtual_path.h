@@ -7,7 +7,7 @@ namespace PhobosSimulation {
 // Non-attached Engrave and Connection/Global Tracing. Each virtual projectile
 // remains a real host identity; the DLL does not create a second shot.
 struct VirtualPath : StraightPath {
-    bool trace{},follow{},atTarget{},silent{},cliffs{};
+    bool trace{},follow{},atTarget{},silent{},cliffs{},stable{},continueWithoutFirer{};
     int life{};
     double range{};
     VirtualOffset offset;
@@ -17,18 +17,20 @@ struct VirtualPath : StraightPath {
         if (!offset.read(c,tracing)) return false;
         if (!c.flag("Trajectory.AllowFirerTurning",1) || c.flag("ApplyRangeModifiers",0) ||
             c.flag("Parachuted",0) || c.flag("Inviso",0) || c.flag("Arcing",0) ||
-            c.flag("ProximityImpact",0) || c.flag("DisperseCycle",0) ||
+            (!trace && (c.flag("ProximityImpact",0) || c.flag("DisperseCycle",0))) ||
             c.real("RetargetRadius",0.,-32767.,32767.)!=0.) return false;
         silent=c.flag("PeacefulVanish",0)!=0;
         life=c.number("LifeDuration",0,INT_MIN,INT_MAX);
         speed=c.real("Trajectory.Speed",100.,-32767.,32767.);
         if (speed<2.) return false;
         if (trace) {
+            stable=c.flag("Trajectory.Tracing.StableRotation",0)!=0;
             follow=c.flag("Trajectory.Tracing.TrackTarget",1)!=0;
             atTarget=c.flag("Trajectory.Tracing.CreateAtTarget",0)!=0;
-            range=std::abs(int(c.real("Trajectory.Tracing.ChasableDistance",0.,-32767.,32767.)*256.));
-            if (follow && !range) return false; // zero needs the live weapon range
-            range+=32.;
+            const double chase=c.real("Trajectory.Tracing.ChasableDistance",0.,-32767.,32767.);
+            continueWithoutFirer=chase<0.;
+            range=std::abs(int(chase*256.));
+            if (range) range+=32.;
         } else {
             if (c.flag("Trajectory.Engrave.AttachToTarget",0) || c.flag("Trajectory.Engrave.UpdateDirection",0)) return false;
             speed=(std::min)(128.,speed);
@@ -64,7 +66,7 @@ struct VirtualPath : StraightPath {
         return valid(pos);
     }
     bool begin(const YR_BEventV1& e,YR_BReplyV1& out,const YR_BOperationsV1& ops,
-               MissileBook& book,const YR_ReferencesV1& refs) const {
+               MissileBook& book,const YR_ReferencesV1& refs,int weaponOrdinal=-1) const {
         const auto& f=e.data.flight;
         const auto g=e.owner.generation;
         Point source=e.position,aim=f.destination,firer{};
@@ -76,15 +78,16 @@ struct VirtualPath : StraightPath {
         double x=0.,y=0.;
         bool odd=false;
         const bool launch=e.stage==YR_B_INITIAL;
-        if (offset.mirror && (trace ? launch && offset.create.y : offset.create.y || offset.attach.y)) {
+        if (offset.mirror && (trace ? offset.create.y || offset.attach.y : offset.create.y || offset.attach.y)) {
             YR_BLauncherV1 row{{sizeof(row)}};
             if (!ops.actor || ops.actor(&e.actor,-1,&row.base)!=1 || row.base.struct_size<sizeof(row)) return false;
             odd=(row.burst&1)!=0;
         }
         if (trace) {
             if (!duration) {
-                if (f.weapon!=-1) return false;
-                duration=120;
+                auto weapon=book.virtualWeapons.find(weaponOrdinal);
+                if (f.weapon!=-1 && weapon==book.virtualWeapons.end()) return false;
+                duration=weapon==book.virtualWeapons.end() ? 120:weapon->second.life;
             }
             if (launch) {
                 if (atTarget) source=aim;
@@ -110,14 +113,19 @@ struct VirtualPath : StraightPath {
             YR_ObjectRefV1 ref{};
             if (f.vx==x && f.vy==y && !f.vz && refs.find(YR_REF_BULLET,e.instance,&ref)==1 &&
                 ref.generation==g && ref.id==e.instance)
-                book.add(ref,{duration<0 ? INT_MAX : e.tick+duration,aim,e.actor.id,int(high)});
+            {
+                auto weapon=book.virtualWeapons.find(weaponOrdinal);
+                const int chase=range ? int(range) : (weapon==book.virtualWeapons.end() ? 2592:weapon->second.range+32);
+                book.add(ref,{duration<0 ? INT_MAX : e.tick+duration,aim,e.actor.id,int(high),0.,
+                    offset.orbit && stable ? e.type_index : -1,-1,chase,int(odd)});
+            }
             return false;
         }
         out.value=YR_B_MANAGED_ORIGIN;out.dx=source.x;out.dy=source.y;out.count=uint32_t(source.z);
         out.vx=x;out.vy=y;out.vz=0.;return true;
     }
     bool update(const YR_BEventV1& e,YR_BReplyV1& out,const YR_BOperationsV1& ops,
-                MissileBook& book,const YR_ReferencesV1& refs) const {
+                MissileBook& book,const YR_ReferencesV1& refs,const YR_BBounceV1* axes=nullptr) const {
         auto it=book.shots.find(e.instance);
         if (it==book.shots.end() || !valid(e.position) || e.tick<0) return false;
         auto& live=it->second;
@@ -129,16 +137,19 @@ struct VirtualPath : StraightPath {
             live.ref.registration!=ref.registration) return false;
         Point firer{};
         bool air=false;
-        const bool ended=e.tick>=c.remaining || e.actor.id!=c.firer || !locate(ops,e.actor,g,firer,air,true);
+        const bool firerAlive=e.actor.id==c.firer && locate(ops,e.actor,g,firer,air,true);
+        const bool ended=e.tick>=c.remaining || (!firerAlive && (!trace || !follow || !continueWithoutFirer));
         if (e.stage==YR_B_FLIGHT) {
             if (!ended) return false;
             out.value=silent || e.data.flight.warhead<0 ? YR_B_REMOVE : YR_B_EXPLODE;
             return true;
         }
         if (ended || e.stage!=YR_B_PATH) return false;
+        if (!firerAlive) firer=e.data.path.source;
         Point at=e.position,aim=c.aim,next=at;
         double x=e.data.path.vx,y=e.data.path.vy,z=0.;
         bool stop=false;
+        double orbitAngle=c.preaim;
         if (trace) {
             bool nowHigh=false;
             Point current{};
@@ -147,10 +158,40 @@ struct VirtualPath : StraightPath {
             double dx=dest.x-firer.x,dy=dest.y-firer.y,dz=dest.z-firer.z;
             const double d=std::sqrt(dx*dx+dy*dy+((air || c.airborne) ? 0. : dz*dz));
             Point goal=dest;
-            if (d>=range) goal={firer.x+int(dx*(range/d)),firer.y+int(dy*(range/d)),firer.z+int(dz*(range/d))};
+            const double chase=c.chase ? c.chase:range;
+            if (d>=chase && d>0.) goal={firer.x+int(dx*(chase/d)),firer.y+int(dy*(chase/d)),firer.z+int(dz*(chase/d))};
             // Clamp the target first. The local offset is outside the range budget.
-            if (!offset.add(goal,offset.global ? offset.attach :
-                offset.rotate(offset.attach,e.data.path.source,aim,false))) return false;
+            Point attachment=offset.attach;
+            if (offset.orbit) {
+                const double radius=std::hypot(double(attachment.x),double(attachment.y));
+                if (!(radius>0.)) return false;
+                if (stable && c.groupType>=0) {
+                    const auto group=book.orbitGroups.find({c.firer,c.groupType});
+                    if (group==book.orbitGroups.end() || group->second.members.empty()) return false;
+                    const auto& members=group->second.members;
+                    if (!live.groupOrdinal) orbitAngle+=offset.orbit*speed/(2.*radius);
+                    else {
+                        const auto leader=book.shots.find(members.front());
+                        if (leader==book.shots.end()) return false;
+                        orbitAngle=leader->second.data.preaim+2.*std::numbers::pi*live.groupOrdinal/members.size();
+                    }
+                } else if (std::hypot(double(at.x)-goal.x,double(at.y)-goal.y)<radius*1.2) {
+                    orbitAngle=std::atan2(double(at.y)-goal.y,double(at.x)-goal.x)+offset.orbit*speed/radius;
+                }
+                orbitAngle=std::remainder(orbitAngle,2.*std::numbers::pi);
+                attachment.x=int(radius*std::cos(orbitAngle));
+                attachment.y=int(radius*std::sin(orbitAngle));
+            } else if (offset.facing) {
+                const auto subject=follow ? e.target:e.actor;
+                YR_BFacingV1 frame{sizeof(frame)};
+                if (!subject.registration) attachment.x=attachment.y=0;
+                else {
+                    if (!axes || !axes->facing || axes->facing(&subject,offset.facing==2,&frame)!=1 || frame.struct_size<sizeof(frame)) return false;
+                    const int xx=attachment.x,yy=attachment.y;
+                    attachment.x=int(xx*frame.x+yy*frame.y);attachment.y=int(xx*frame.y-yy*frame.x);
+                }
+            } else if (!offset.global) attachment=offset.rotate(attachment,e.data.path.source,aim,(c.flags&1)!=0);
+            if (!offset.add(goal,attachment)) return false;
             const double delta=std::sqrt(squared(goal,at));
             const double rate=delta>speed ? speed/delta : 1.;
             x=(goal.x-at.x)*rate;y=(goal.y-at.y)*rate;z=(goal.z-at.z)*rate;
@@ -166,7 +207,7 @@ struct VirtualPath : StraightPath {
         out.value=stop ? YR_B_END_SEGMENT : YR_B_MANAGED;
         out.dx=next.x;out.dy=next.y;out.count=uint32_t(next.z);
         out.vx=x;out.vy=y;out.vz=z;
-        live.proposed=c;live.proposed.aim=aim;live.tick=e.tick;
+        live.proposed=c;live.proposed.aim=aim;live.proposed.preaim=orbitAngle;live.tick=e.tick;
         live.vx=x;live.vy=y;live.vz=z;
         return true;
     }

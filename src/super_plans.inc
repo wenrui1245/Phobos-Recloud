@@ -120,17 +120,17 @@ struct Catalog {
                 const std::string target(name);
                 initialFlag=Rules{c.ini,target.c_str()}.flag("SW.InitialReady",0) ? YR_B_READY_NEW:YR_B_RESET_NEW;
             }
-            seq.rows.push_back({it->second,YR_B_PLAN_STORE,initialFlag});
+            seq.rows.push_back({it->second,YR_B_PLAN_STORE,phase ? initialFlag : -2});
             return true;
         })!=Result::Applied) return;
         if (!phase) {
-            // -1 (ungrouped in Mix) cannot be represented by the old STORE slot.
+            // -2 = omitted, inherits the previous winning row. Explicit -1 resets the group.
             if (list(c,"LimboDelivery.IDs",[&](auto text,unsigned i) {
                 int group{};
-                if (!YRpp::Ini::Integer(text,group) || group<0) return false;
+                if (!YRpp::Ini::Integer(text,group) || group< -1) return false;
                 if (i<seq.rows.size()) seq.rows[i].flags=group;
                 return true;
-            })!=Result::Applied) return;
+            })==Result::Invalid) return;
         } else {
             int action=YR_B_PLAN_ADJUST,flags=0;
             if (phase==1) {
@@ -152,15 +152,13 @@ struct Catalog {
         }
         if (!rolls(c,phase ? key:"LimboDelivery",seq)) return;
         if (phase==2 && !seq.rows.front().flags && seq.thresholds.empty()) return;
-        // A weighted pick can start on any row. Without a complete group
-        // list the first winning row can require the unrepresentable -1.
-        // Decline before reserving samples, never partially grant this batch.
-        if (!phase && !seq.thresholds.empty() && seq.rows.back().flags<0) return;
-        if (!phase && seq.thresholds.empty()) {
+        if (!phase) {
             int group=-1;
+            // Bind once. In weighted mode any row can be the first winner.
             for (auto& row:seq.rows) {
-                if (row.flags>=0) group=row.flags;
-                else row.flags=group;
+                if (row.flags!=-2) group=row.flags;
+                else if (seq.thresholds.empty()) row.flags=group;
+                seq.needsUngrouped|=row.flags<0;
             }
         }
         s.supers.sequence[phase].emplace(slot,std::move(seq));
@@ -195,6 +193,7 @@ int32_t __cdecl decide(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcep
     if (it==programs.end()) return YR_B_PASS;
     const auto& seq=it->second;
     // Decline mixed lists before reserving synchronized rolls.
+    if (seq.needsUngrouped && (e->original<0 || !(e->original&YR_B_CAN_UNGROUPED))) return YR_B_PASS;
     if (seq.needsReadyNew && (e->original<0 || !(e->original&YR_B_CAN_READY_NEW))) return YR_B_PASS;
     const bool sampled=e->current==YR_B_ROLLS_READY;
     if (seq.thresholds.empty()) {
@@ -222,8 +221,7 @@ int32_t __cdecl decide(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcep
         if (size_t(pick)>=row.size() || size_t(pick)>=seq.rows.size()) continue;
         auto choice=seq.rows[pick];
         if (!phase) {
-            if (choice.flags>=0) group=choice.flags;
-            if (group<0) continue;
+            if (choice.flags!=-2) group=choice.flags;
             choice.flags=group;
         } else if (phase==2 && !choice.flags) continue;
         p.selected[count++]=choice;

@@ -83,7 +83,7 @@ int32_t __cdecl HitOrderDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* ou
         if (!site && !r.attack && !bounce && crit==h.crits.end()) return YR_B_PASS;
         YR_BActorStateV1 live{};
         YR_BTargetFactsV1 facts{};
-        if (!AcceptEffect(s,*e,id,r.filter,p.victim_owner,live,(site && r.pack) || bounce ? &facts : nullptr)) return YR_B_PASS;
+        if (!AcceptEffect(s,*e,id,r.filter,p.victim_owner,live,(site && r.pack) || bounce || crit!=h.crits.end() ? &facts : nullptr)) return YR_B_PASS;
         if (site) {
             if (r.sell) {
                 auto& a=append(YR_B_ORDER_SELL);a.target=e->target;a.index=r.force;
@@ -103,7 +103,7 @@ int32_t __cdecl HitOrderDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* ou
             a.source=e->actor;a.target=e->target;a.owner=e->owner;
         }
         if (crit!=h.crits.end()) {
-            CriticalHit::append(s,*e,id,crit->second,live,rolls,n);
+            CriticalHit::append(s,*e,id,crit->second,live,facts,rolls,n);
         }
         if (rolls.count) {
             if (e->current!=YR_B_ROLLS_READY) {

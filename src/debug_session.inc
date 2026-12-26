@@ -51,7 +51,7 @@ int32_t __cdecl Key(uint32_t plain,uint32_t mods,int32_t held) noexcept {
     const auto key=plain|mods;
     if (key==settings.toggle) return YR_LOCAL_TOGGLE;
     if (key==settings.info && active->log) return YR_LOCAL_INSPECT;
-    if (key==settings.viewer && active->log) return YR_LOCAL_TOOL;
+    if (key==settings.viewer && active->log) {PhobosSimulation::local.inspector=!PhobosSimulation::local.inspector;return YR_LOCAL_TOOL;}
     if (!held) return 0;
     return key==settings.one ? 1 : key==settings.five ? 5 : key==settings.ten ? 10 :
         key==settings.fifteen ? 15 : key==settings.thirty ? 30 : key==settings.sixty ? 60 : 0;

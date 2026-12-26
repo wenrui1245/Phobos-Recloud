@@ -2,6 +2,7 @@
 #pragma once
 #include "type_values.h"
 #include "yrpp_b_api.h"
+#include "selection_art.h"
 #include "techno_ref_api.h"
 #include <unordered_map>
 #include <climits>
@@ -10,7 +11,10 @@ namespace PhobosDisplay {
 struct SelectBoxes {
     struct Style {
         YR_BLocalShapeV1 art{sizeof(YR_BLocalShapeV1)};
-        std::array<int32_t,3> frame{};
+        std::array<int32_t,3> frame{},groundFrames{};
+        YR_BLocalShapeV1 ground{sizeof(YR_BLocalShapeV1)};
+        uint32_t lineColor[3]{0x00ff00,0x00ff00,0x00ff00};
+        bool line{},dashed{},always=true;
         int mask=15;
         bool observer=true;
     };
@@ -38,7 +42,33 @@ struct SelectBoxes {
             });
         };
         asset("Shape",".shp",b.art.image);
-        if (!*b.art.image) return {};
+
+        asset("GroundShape",".shp",b.ground.image);
+        asset("GroundPalette",".pal",b.ground.palette);
+        if (!*b.ground.palette) strcpy_s(b.ground.palette,"palette.pal");
+        b.line=src.flag("GroundLine",0)!=0;
+        b.dashed=src.flag("GroundLine.Dashed",0)!=0;
+        b.always=src.flag("Ground.AlwaysDraw",1)!=0;
+        const auto groundRead=[&](const char* name,auto parse) {
+            return YRpp::Ini::Read<96>(src.ini,src.section,name,YR_INI_RULES,YR_INI_MAP,parse);
+        };
+        std::array<int32_t,2> groundOffset{};
+        groundRead("GroundOffset",[&](auto text){return YRpp::Ini::Integers(text,groundOffset);});
+        b.ground.x=groundOffset[0];b.ground.y=groundOffset[1];
+        if (foot) b.groundFrames={1,1,1};
+        groundRead("GroundFrames",[&](auto text){return YRpp::Ini::Integers(text,b.groundFrames);});
+        const auto color=[&](const char* name,uint32_t& value) {
+            groundRead(name,[&](auto text) {
+                std::array<int32_t,3> rgb{};
+                if (!YRpp::Ini::Integers(text,rgb) || unsigned(rgb[0])>255 || unsigned(rgb[1])>255 || unsigned(rgb[2])>255) return false;
+                value=(rgb[0]<<16)|(rgb[1]<<8)|rgb[2];return true;
+            });
+        };
+        color("GroundLineColor",b.lineColor[0]);
+        b.lineColor[1]=b.lineColor[2]=b.lineColor[0];
+        color("GroundLineColor.ConditionYellow",b.lineColor[1]);
+        b.lineColor[2]=b.lineColor[1];
+        color("GroundLineColor.ConditionRed",b.lineColor[2]);
         asset("Palette",".pal",b.art.palette);
         if (!*b.art.palette) strcpy_s(b.art.palette,"palette.pal");
         b.art.x=foot ? 8:1;
@@ -94,7 +124,7 @@ struct SelectBoxes {
                 if (res!=YRpp::Ini::Result::Missing || kind==YR_TECHNO_BUILDING) return;
                 b=foot ? infantry:mobile;
             }
-            if (!*b.art.image || c.flag("HideSelectBox",0) || c.flag("HealthBar.Hide",0)) return;
+            if ((!*b.art.image && !*b.ground.image && !b.line) || c.flag("HideSelectBox",0) || c.flag("HealthBar.Hide",0)) return;
             b.art.y+=c.number("PixelSelectionBracketDelta",0,-4096,4096);
             rows.emplace(key,Bound{b,c.number("Strength",0,1,INT_MAX)});
         } catch (...) {} // no stale type on failed rebind
@@ -118,6 +148,18 @@ struct SelectBoxes {
         const auto hp=found->second.hp;
         if (!hp && (b.frame[0]!=b.frame[1] || b.frame[1]!=b.frame[2])) return;
         const int index=live.strength>hp*yellow ? 0 : live.strength>hp*red ? 1 : 2;
+        if (e.actor.kind!=YR_TECHNO_BUILDING && target->struct_size>=sizeof(YR_BSelectionArtV1)) {
+            const auto& ground=*reinterpret_cast<const YR_BSelectionArtV1*>(target);
+            if (ground.ground_valid==1 && (b.always || ground.airborne==1)) {
+                const auto gx=int64_t(ground.ground_x)+b.ground.x,gy=int64_t(ground.ground_y)+b.ground.y;
+                if (*b.ground.image && gx>=INT_MIN && gx<=INT_MAX && gy>=INT_MIN && gy<=INT_MAX && b.groundFrames[index]>=0) {
+                    auto shape=b.ground;shape.x=int(gx);shape.y=int(gy);shape.frame=b.groundFrames[index];
+                    target->stamp(&shape);
+                }
+                if (b.line && ground.line) ground.line(e.position.x,e.position.y,ground.ground_x,ground.ground_y,b.lineColor[index],b.dashed);
+            }
+        }
+        if (!*b.art.image) return;
         const auto x=int64_t(e.position.x)+b.art.x,y=int64_t(e.position.y)+b.art.y;
         if (x<INT_MIN || x>INT_MAX || y<INT_MIN || y>INT_MAX || b.frame[index]<0) return;
         auto row=b.art;

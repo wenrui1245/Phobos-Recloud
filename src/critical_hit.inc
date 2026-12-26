@@ -9,15 +9,23 @@ void bind(HitOrders& h,const Rules& c,int index) {
     if (!(chance>0.)) return;
     const Rules defaults{c.ini,"CombatDamage"};
     auto flag=[&](const char* key){return c.flag(key,defaults.flag(key,0))!=0;};
-    if (flag("Crit.ExtraDamage.ApplyFirepowerMult") || flag("Crit.SuppressWhenIntercepted")) return;
-    auto simple=[&](const char* key,bool all) {
-        char value[96]{};
-        const auto result=c.text(key,value);
-        return result==Result::Missing || (all && result==Result::Applied && EqualIgnoreCase(value,"all"));
-    };
-    if (!simple("Crit.AffectsTarget",true) || !simple("Crit.AffectsHouse",true) ||
-        !simple("Crit.AnimList",false) || !simple("Crit.ActiveChanceAnims",false)) return;
     HitOrders::Crit rule;
+    rule.power=flag("Crit.ExtraDamage.ApplyFirepowerMult");
+    rule.suppress=flag("Crit.SuppressWhenIntercepted");
+    rule.onTarget=flag("Crit.AnimOnAffectedTargets");
+    rule.createAll=c.flag("Crit.AnimList.CreateAll",0)!=0;
+    rule.pick=c.flag("Crit.AnimList.PickRandom",0)!=0 || c.flag("EMEffect",0)!=0;
+    rule.targets=WeaponFilter::Mask(c,"Crit.AffectsTarget",WeaponFilter::List::Targets,63);
+    rule.houses=WeaponFilter::Mask(c,"Crit.AffectsHouse",WeaponFilter::List::Houses,15);
+    auto names=[&](const char* key,auto& rows) {
+        if (SuperPlans::list(c,key,[&](std::string_view v,unsigned) {
+            char name[96]{};
+            if (!Text::ParseName(v,name)) return false;
+            rows.emplace_back(name);return true;
+        },YR_B_MAX_ACTIONS)!=Result::Applied) rows.clear();
+    };
+    names("Crit.AnimList",rule.animations);
+    names("Crit.ActiveChanceAnims",rule.active);
     rule.chance=chance;
     rule.above=c.real("Crit.AffectsAbovePercent",0.,0.,1.);
     rule.below=c.real("Crit.AffectsBelowPercent",1.,0.,1.);
@@ -31,7 +39,7 @@ void bind(HitOrders& h,const Rules& c,int index) {
         if (!*name || !_stricmp(name,c.section)) return;
         rule.warhead=name;
         rule.full=c.flag("Crit.Warhead.FullDetonation",1)!=0;
-    } else if (rule.damage<=0) return;
+    } else if (rule.damage<=0 && rule.animations.empty() && rule.active.empty()) return;
     h.crits.emplace(index,std::move(rule));
 }
 
@@ -72,7 +80,7 @@ bool lookup(const State& s,const YR_TechnoRefV1& ref,HitOrders::Ability& out) {
 }
 
 int32_t append(State& s,const YR_BEventV1& e,int index,const HitOrders::Crit& r,const YR_BActorStateV1& victim,
-               HitOrders::Samples& rolls,unsigned& n) {
+               const YR_BTargetFactsV1& facts,HitOrders::Samples& rolls,unsigned& n) {
     auto& h=s.hitOrders;
     if (h.critInvalid || n>=YR_B_MAX_ACTIONS || !e.owner.generation || e.owner.slot<0 || e.owner.id<0)
         return YR_B_PASS;
@@ -98,18 +106,51 @@ int32_t append(State& s,const YR_BEventV1& e,int index,const HitOrders::Crit& r,
             if (a.boost&(1u<<firer.rank)) chance*=a.multiplier;
         }
     }
-    if (!(chance>0.)) return YR_B_PASS;
+    const auto flags=e.data.trigger_plan.flags;
+    if (!(chance>0.) || (r.suppress && (flags&YR_B_CRIT_INTERCEPTED))) return YR_B_PASS;
+    auto art=[&](const auto& names,bool active) {
+        if (names.empty()) return;
+        const unsigned first=n;
+        for (const auto& name:names) {
+            if (n+1>=YR_B_MAX_ACTIONS) break; // keep space for damage
+            const int slot=s.ops->asset(e.owner.generation,YR_TYPE_ANIM,name.c_str(),-1);
+            if (slot<0) continue;
+            auto& a=h.actions[n++];
+            a={sizeof(a),uint32_t(active ? YR_B_CHANCE_ANIM : YR_B_CRIT_ANIM)};
+            a.index=slot;a.damage=!active && r.onTarget;
+            if (!active && !r.createAll && !r.pick) break;
+        }
+        if (active || (!r.createAll && r.pick))
+            for (unsigned i=first;i<n;++i) h.actions[i].distance=int(n-i);
+    };
+    art(r.active,true);
     if (!rolls.hit(e,true,!r.perTarget,chance)) return YR_B_PASS;
     // Mix draws before testing critical immunity or the critical HP band.
     // A shield's immunity is not implied by the unit type.
     HitOrders::Ability target;
     const auto& base=victim.launcher.base;
     const double hp=double(base.strength)/victim.maximum;
-    if (hp<=r.above || hp>r.below || base.shield>0 || !lookup(s,e.target,target) ||
+    if (hp<=r.above || hp>r.below || (flags&YR_B_CRIT_SHIELDED) || !lookup(s,e.target,target) ||
         (target.immune&(1u<<victim.rank))) return YR_B_PASS;
+    const int relation=e.owner.id==base.owner.id ? WeaponFilter::Owner : facts.allied ? WeaponFilter::Ally : WeaponFilter::Enemy;
+    const int kind=e.target.kind==YR_TECHNO_INFANTRY ? WeaponFilter::Infantry :
+        e.target.kind==YR_TECHNO_BUILDING && !(flags&YR_B_CRIT_STRANGE) ? WeaponFilter::Building : WeaponFilter::Unit;
+    if (!r.targets || !(r.houses&relation) || ((r.targets&WeaponFilter::Contents) && !(r.targets&kind)) ||
+        ((flags&YR_B_CRIT_SURFACE) && (r.targets&3) && !(r.targets&((flags&YR_B_CRIT_WATER) ? 2 : 1)))) return YR_B_PASS;
+    art(r.animations,false);
+    if (r.warhead.empty() && r.damage<=0) return YR_B_SET;
+    int damage=r.damage;
+    if (r.power && e.actor.registration) {
+        YR_BLauncherV1 src{};
+        src.base.struct_size=sizeof(src);
+        if (s.ops->actor(&e.actor,-1,&src.base)==1 && src.base.struct_size>=sizeof(src)) {
+            const double scaled=damage*src.firepower*src.veteran;
+            if (std::isfinite(scaled)) damage=int(std::clamp(scaled,double(INT_MIN+1),double(INT_MAX)));
+        }
+    }
     auto& a=h.actions[n++];
     a={sizeof(a),uint32_t(r.warhead.empty() ? YR_B_DIRECT : r.full ? YR_B_FULL_WARHEAD : YR_B_SPLASH)};
-    a.index=wh;a.distance=projectile;a.damage=r.damage;
+    a.index=wh;a.distance=projectile;a.damage=damage;
     a.source=e.actor;a.target=e.target;a.owner=e.owner;a.position=e.position;
     return YR_B_SET;
 }

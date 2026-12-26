@@ -4,6 +4,23 @@
 
 [编号和服务核对表](PORTING-IDS.md) · [x64 配置与进度](README.md) · [万花镜联动](TELESCOPE.md) · [引擎移植计划](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/PHOBOS-EXTENSION.md) · [API 索引](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/API-INDEX.md) · [工作规则](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/EXTENSION-PORTING.md) · [共享登记](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/EXTENSION-WORK.md)
 
+## 交接后源码补充
+
+第六阶段跟进 65 项 Phobos 功能。补充姿态控制、任务仲裁、前线及驻军规划、小队决策、武器时钟、抛体飞行、建筑和地形绘制、天气与调试查看器。[General] EnableAggressiveStance 和 EnableCeaseFireStance 控制切换资格。发射子机和导弹的单位由宿主检查实际对地弹头，保留纯防空限制。
+
+Phobos.AIField、Phobos.TeamDecisions 及姿态服务通过公开接口协作，未链接其他扩展 DLL。模拟配置标识更新到 0x0006003400000077，双通道延迟开火仍用原 213000 字节持久化区，最多容纳 2802 条完整记录，旧格式不兼容。使用同一模拟配置开始新对局。
+
+- N183 已接入 `VisualScatter`。激光、电弧和辐射光束使用本地端点事件，[AudioVisual] 的 Min/Max 以格为单位，默认 0.03125 和 0.125，单个界限上限 16。只移动特效，避开模拟随机流。
+- F084 已接入。分裂弹支持搜索半径、圆柱判距、循环目标、回选概率、补位格范围和部分子武器筛选。空爆支持按 Cluster 均匀或随机选格。依赖宿主识别可选的 SPLIT_TARGETS 扩展回复，旧宿主仍只读取原有过滤模式。附加效果过滤、子弹源点散布、径向发射和火力倍率接入宿主。与旧版的目标次序一致性未实测。
+
+- U047 选中面板、建造栏、超武、插件及观察者卡片支持 MissingCameo。有效的原图优先，XXICON 缺图时优先采用有效的全局 SHP。选中面板再依次尝试分类 PCX 和全局 PCX，尺寸均为 60×48。
+- F029 体素光源按默认等距矩阵变换，固定光照与光源在规则绑定和读档时统一设置。光照变更或恢复默认时，复用引擎的体素缓存清理，遍历一次已注册对象类型以清除各类型持有的烘焙索引，同时失效 GPU 姿态缓存，避免逐次投影重新查询扩展。
+- F015 高度倍率按每级 104 计算。飞机处理特殊天气，Jumpjet 载具、步兵和展开收起动画按实际运动系统及桥面四级补偿计算。无对应扩展时保留原生亮度。
+
+U047 使用可选的本地事件 YR_B_CAMEO，kind 5 在场景配置时按 instance 查询选中占位图。0 为全局文件，3、7、16、40 分别为飞机、建筑、步兵、载具 PCX。只复制文件名，贴图由当前战区管理。旧版扩展忽略此查询，普通卡片仍通过 kind 0 取图。
+
+以上为编译进度，未进行实局验证，不改动下方历史统计。
+
 ## 使用与计数
 
 **743 个主条目**，其中主流程已接入 158、部分接入 214、待接入 267、待核实 98、宿主替代 1、引擎负责 5。另有 25 个交叉索引。第六阶段按实际接入程度计数，部分接入含只完成配置、未通过实局的项目。引擎负责项从 DLL 移植范围排除，保留原编号。
@@ -491,7 +508,7 @@ VS2026 v145、Release x64。引擎 CTest 61/61，Phobos 独立 2/2，万花镜 9
 - [ ] [N099](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L3815) **心控增强**　[`MindControl.IgnoreSize`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Rules/Body.cpp#L334)　Mix CaptureManager Body:88/180 Hooks:35 → control_rules ControlCost。General 和类型 MindControl.IgnoreSize 默认真、MultiMindControl.ReleaseVictim 默认否，MindControlSize=1。有限多槽，计数不全或非正权重退原生，超载及真实混合槽未验。
 - [ ] [N139](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L4625) **命中换型**　`Convert.From`　Mix Detonate:822 TypeConvertGroup → convert_rules Conversion::choose / ReleaseDecision。Convert 默认 all，通配/来源首项，AffectsHouse 覆盖 AffectedHouses。建筑和同弹头易主/释放受害者组合暂不接管，需测重绑。
 - [ ] [N056](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L2800) **超武类型转换**　`Convert.From`　Mix SWType FireSuperWeapon:318 TypeConvertGroup → convert_rules BindDeliveries/DeliveryDecision。Convert0 起，旧 Convert 覆盖首行，默认 owner，按层 ResetValues。仅移动同类，建筑、原版逐个即时转化副作用、联回待验。
-- [ ] [N004](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L397) **激光尾迹**　[`DrawType`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/New/Type/LaserTrailTypeClass.cpp#L19)　W38 Mix New/Entity/LaserTrailClass.cpp、Ext/Techno/Body.Update.cpp、Bullet/Hooks.cpp → src/laser_trail.h Runtime::bind/observe/render、simulation_rules.cpp TrailEvent。Art Image/挂点 LaserTrailN.Type、FLH、IsOnTurret，弹体 LaserTrail.Types，Laser 固定 RGB、段长128、寿命64、厚度4。普通玩家整段可见性、家色、强光与非 Laser、类型注册、原版弹体预移位和像素差分、读档续画及实机待补。
+- [ ] [N004](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L397) **激光尾迹**　[`DrawType`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/New/Type/LaserTrailTypeClass.cpp#L19)　W38 Mix New/Entity/LaserTrailClass.cpp、Ext/Techno/Body.Update.cpp、Bullet/Hooks.cpp → src/laser_trail.h Runtime::bind/observe/render、simulation_rules.cpp TrailEvent。Art Image/挂点 LaserTrailN.Type、FLH、IsOnTurret，弹体 LaserTrail.Types，Laser 固定 RGB、段长128、寿命64、厚度4。普通玩家按当前黑幕和迷雾逐格检查整段，旧宿主无可见性信息时仅观战显示。家色、强光与非 Laser、类型注册、原版弹体预移位和像素差分、读档续画及实机待补。
 - [ ] [N087](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L3515) **伪装移速与闪烁**　[`DisguiseBlinkingVisibility`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/HouseType/Body.cpp#L31)　src/simulation_rules.cpp Countries、sidebar.cpp、hit_rules.inc；Mix Hooks.cpp 1213 Body.Visuals.cpp 263。UseDisguiseMovementSpeed 类型优先，DisguiseBlinkingVisibility 国家覆盖 General。观察者、隐形及闪烁实机。
 - [ ] [N032](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L1217) **奴隶主死亡后归属**　[`Slaved.OwnerWhenMasterKilled`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/InfantryType/Body.cpp#L19)　src/hit_rules.inc BindIdentity；Mix Hooks.Misc.cpp 39。Slaved.OwnerWhenMasterKilled 四种，未设保留原生。无击杀者、缺平民及默认 Killer 兼容待实机。
 - [ ] [N030](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L1192) **步兵默认伪装**　宿主有相近规则。须对照作用域、默认值与真实取值点验证等价性。　src/hit_rules.inc BindIdentity；Mix Techno/Hooks.cpp 516、Hooks.Misc.cpp 724。DefaultDisguise 同类有效 ID，地形列表继承。宿主重置受 PermaDisguise 限制，需核非永久型。
@@ -569,7 +586,7 @@ VS2026 v145、Release x64。引擎 CTest 61/61，Phobos 独立 2/2，万花镜 9
 - [ ] [X001](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L295) **按单位状态更换图像**　[`Image.Condition`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/TechnoType/Body.cpp#L1777)　检查换图条件、优先级、退化和销毁后恢复。
 - [ ] [X002](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L375) **VXL 模型缩放**　[`Voxel.Scale`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/TechnoType/Body.cpp#L2165)
 - [ ] [X003](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L394) **SHP 单位缩放**　[`SHP.Scale`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/TechnoType/Body.cpp#L2186)
-- [ ] [X005](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L473) **残骸系统**　[`EnableWreckageSpawn`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Rules/Body.cpp#L619)
+- [ ] [X005](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L473) **残骸系统**　[`EnableWreckageSpawn`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Rules/Body.cpp#L619)　第三轮源码接通：wreckage_rules → DELIVERY 10/12/13/16/17/21/22 → 原生致死快照、Limbo 后强制落地。类型列表、血量、归属、水/空、停用、MarkUp、双向 locomotor 与 Suppress/Activate 实际消费；待生成计划/残骸标志随 Techno 保存并入 CRC。已同步持久快照断言，未运行回归。
 - [ ] [X008](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L595) **额外视野**　[`ExtraSight`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Rules/Body.cpp#L651)
 - [ ] [X016](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L745) **炮塔旋转行为拓展**　[`ExpandTurretRotation`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Rules/Body.cpp#L252)
 - [ ] [X080](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L2524) **屏幕外依旧绘制**　[`RenderIfOutOfScreen`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/AnimType/Body.cpp#L128)
@@ -944,7 +961,7 @@ VS2026 v145、Release x64。引擎 CTest 61/61，Phobos 独立 2/2，万花镜 9
 - [ ] [M006](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/Miscellanous.md#L31) **军衔类型**　[`InsigniaPalette`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/TechnoType/Body.cpp#L1472)
 - [ ] [M008](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/Miscellanous.md#L65) **变量导出文件**　[`SaveVariablesOnScenarioEnd`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Phobos.INI.cpp#L394)
 - [ ] [M012](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/Miscellanous.md#L225) **关键帧动画**　[`Percentage`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/New/Type/DigitalDisplayTypeClass.cpp#L31)
-- [ ] [X125](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L3794) **渐隐弹坑**　[`SmudgeUpdateTime`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Rules/Body.cpp#L649)
+- [ ] [X125](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L3794) **渐隐弹坑**　[`SmudgeUpdateTime`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Rules/Body.cpp#L649)　第三轮源码接通：lighting_options 绑定周期 → SMUDGE_STAMP kind8 → Cell 持久生成帧/阶段 → Logic 活跃链推进 → CPU/GPU 透明度 → 第四周期移除。重放置重置、读档重建、析构摘链，无逐帧地图扫描/分配；单机迷雾格暂停，联机迷雾整体暂停。布局见第三轮说明，未运行回归。
 - [ ] [X126](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L3810) **减少绘制帧率**　[`SkipFrameDelay`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Phobos.INI.cpp#L190)
 - [ ] [X139](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L4074) **地形对象与覆盖物的自定义色盘改进**　[`Palette`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/OverlayType/Body.cpp#L41)
 - [ ] [X140](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L4103) **伪装覆盖物和地形对象支持自定义色盘**
@@ -1040,3 +1057,42 @@ VS2026 v145、Release x64。引擎 CTest 61/61，Phobos 独立 2/2，万花镜 9
 - [ ] [X166](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L4832) **寻路修正与性能分析**　`Performance.Diagnostics`　引擎负责通用寻路。DLL 排除。独立玩法如有另证。
 - [ ] [X167](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L4841) **桥梁连接查询索引**　`Path.Bridge.Lookup`　引擎负责通用寻路。DLL 排除。独立玩法如有另证。
 
+## 49 条缺口的第一轮源码补充
+
+本轮按缺口记录，保留原签收状态。引擎与扩展分开构建，使用公开接口协作。模拟块版本 21，MissileBook 版本 8，旧模拟数据拒绝混读。尚未实机回归。
+
+- 已接入所列缺口的编号有 X033、N038、N069、F126、N086、N093、N099、N064、F187、F085、F091、F046、N072、N117、N125、U005、U012、U018、U033、U048、U057、A014、F129。部分功能由宿主实现，包括双集结点显示、自动放置选址和通用状态格尺寸。
+- N039 的大型地基近炸仍有近似。N045 的短程预瞄已接入，独特曲线、巡航、散布等组合尚缺。N048 的稳定旋转尚未覆盖所有分散循环。N042 先支持 VXL 平面朝向，其他模式和旋转平滑仍需补充。
+
+### 第二轮：部署与建筑 AI 源码补充
+
+- F167：`DeployingAnims`、`DeployingAnim.KeepUnitVisible`、`DeployingAnim.ReverseForUndeploy`、`DeployingAnim.UseUnitDrawer` 通过 `PH_DeployArtPlanV1` 可选输出尾绑定。规则和地图优先级由扩展处理；宿主只在规则绑定时解析动画名，部署按朝向直接取一项。8..65536 的二次幂列表按方向取项，其他非空长度取首项；未提供列表回退原生 `DeployingAnim`。单位显示、反部署正反播、所属方与动画调用者在原生路径处理。
+- F140：`CanBuildUnderUnits` 通过 `PH_DeployPlacementV1` 可选尾发布，建筑放置检查只放行当前地格内的步兵、载具与飞机，保留这些对象；建筑、地形仍遵循自身 `CanBeBuiltOn`。沿用现有局部地格链扫描，不增加地图对象遍历。
+- F022：`[General] AIFireSaleDelay`（帧，非正立即变卖）与 `GatherWhenMCVDeploy`（默认 yes）。最后抵抗首次更新时保存开始帧，变卖仍受 `AIFireSale` 和已有策略控制；MCV 集结调用可关闭。
+- F050：`[AI] AIBiasSpawnCell`、`AIForbidConYard`、`AINodeWallsOnly`、`AICleanWallNode`，均默认 no。初始出生格来自实际多人开局分配并保存；建造场增删、转移所属方与原有基地重算事件仅扫描本方建造场索引，选择距出生格最近的有效建造场。墙节点限制仅在实际墙连接生成时复用基地节点按格查询，范围受 ThreatRange 限定；无坐标反向索引，新增常驻索引的每次节点移动维护成本不适合该低频路径。孤立墙节点仅查八邻格，沿用原生失败计数和清理。
+- ABI 1 只扩展可选输出尾，旧容量保留旧行为。持久化变化仅为宿主 `HouseClass::EndgameSaleStart` 与 `AISpawnOrigin`，全局布局版本由整合方统一更新；扩展未新增持久化子块。
+- 本批仅完成源码修改与静态审查；按要求未构建、未运行测试、未启动游戏。方向动画、单位脚下放置、出生点偏置、捕获/销毁、当前存档往返及联机仍待整合验证。
+
+## 第二轮移植与兼容范围
+
+本轮按清单的具体缺口记录。宿主与扩展独立构建，跨模块使用带容量检查的服务或规则尾部。未做游戏回归、性能采样、存档往返或联机验证。
+
+- N001、N005、N024 的附加动画、护盾替换与后台建造见引擎 modern/YRPP-X64-SDK.md。F167、F140、F022、F050 涉及简易部署、在单位下方放置与基地策略，详见 Phobos-x64 的 PORTING-CHECKLIST.md。后台建造使用虚拟账本，依赖实体的组合仍有限制。
+- N004 在现有尾迹采样时生成电弧段，phobos.bolt_trails v1 按提交顺序访问。每个队列最多 4096 段，每次绘制总预算 4096 次。绘制检查两端视野和裁剪，使用局部随机数，不参与逻辑随机序列。支持 Bolt.ZAdjust、三股颜色与禁用、弧数和寿命。
+- N037 拦截警戒按类型查规则，按单位 ID 错开扫描，只在可接管的任务状态和目标为空时检查。与分散弹道共用按 ID 排序的可拦截弹体表，发射、重构、销毁维护，读档后按需从弹体列表一次重建。拦截范围按等级与最小距离筛选，可切换圆柱判定。没有扩展现有拦截结算对装甲弹体、替换武器或范围伤害的支持。
+- N039 近炸在占用命中名额前检查生命比例，采用截断后的距离。N042 将显示朝向与速度分开，SHP 和 VXL 共用七种方向来源和 BulletROT。N048 补追踪寿命、连接镜像和丢失发射者时的分支。N045 导弹补预瞄旋转、镜像、朝向、波动和转向不足自毁，仍缺巡航、碰撞预测、随机预瞄散布和 UniqueCurve。N047 的 yr.b.bounce v1 在已确认触地点提交反弹和额外引爆，支持地面、桥面、斜坡，尚缺侧壁和高速连续碰撞。
+- U036 用 Distribution Mode Hold Down、Distribution Mode Spread、Distribution Mode Filter 三条可重绑命令。允许分配时，在按下、松开和发出分配指令时播放对应音效。只有多选且按住并点击有效对象才收集候选，检查半径 4、8 或 16 格的地面与桥面，按 ID 去重，用距离及 ID 排序。按各成员的合法动作与配额分配，保留原生下令通道。一次性局部查询避免维护随可见性、阵营和选择变化的全局列表。
+
+存档格式 91，布局 0x6400008A，联机和回放 0x640700AC。Phobos 模拟块 22，MissileBook 9，ObservationBook 2。不可混用旧版本存档。
+
+## 49 项缺口第三轮
+
+N045 增加巡航、地形前瞻、预瞄散布及 UniqueCurve 三阶段。N047 按 Mix 每次更新只结算首个接触，增加高速扫线和悬崖侧壁。N024 虚拟订单支持完整有符号 ID，实际仍拒绝 SecretLab 及 Universal 组合。I006 通过公开事件服务注册。宿主消费 U023、U040 和 X109 的显示设置。X005 仍限制无法作为独立实体生成的目标。存档格式 92，布局 0x6400008B，联机和回放协议 0x640700AD，模拟块 23，MissileBook 10。仅作源码及构建核对，未实机回归。
+
+## 第四轮补齐 N024 与 X005
+
+N024 由宿主保存独立抽取的 SecretLab 奖励和未绑定的 Universal 所有权。X005 支持墙、火风暴墙、ToOverlay、原生及 Universal 升级和非正初始血量，宿主检查放置是否消耗临时对象。可选 Phobos.HUD v1 尾部提供外部平台菜单布局。模拟块 24，存档格式 93，协议 0x640700AE。独立 Release 编译通过，未实机。
+
+## 载入提示轮播与 AE 显示补充
+
+载入提示支持 [General] TipBarInterval=3，单位为秒，地图 [Basic] 优先，0 仅手动。新增 Tint.Color、Tint.Intensity、Tint.VisibleToHouses、Tint.Cumulative 和铁幕、力盾穿透规则的可选数据。宿主按挂载动画 ID 复用及释放实例。当前联机与回放版本为 0x640700AF。AE 逐项差异见 [AE-PORT-AUDIT.md](AE-PORT-AUDIT.md)。

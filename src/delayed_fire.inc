@@ -43,7 +43,7 @@ uint64_t Pair(int lo,int hi) noexcept {return uint32_t(lo)|(uint64_t(uint32_t(hi
 int32_t __cdecl Gate(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept try {
     if (!user || !e || e->struct_size<sizeof(*e) || !out || out->struct_size<sizeof(*out) ||
         e->stage!=YR_B_PRE_FIRE || !e->actor.registration || !e->actor.generation || e->actor.id<=0 ||
-        unsigned(e->actor.kind)>YR_TECHNO_BUILDING || e->tick<0) return YR_B_PASS;
+        unsigned(e->actor.kind)>YR_TECHNO_BUILDING) return YR_B_PASS;
     auto& s=*static_cast<State*>(user);
     auto& book=s.delay;
     if (!book.handle) return YR_B_PASS;
@@ -59,12 +59,13 @@ int32_t __cdecl Gate(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept 
     }
     book.releasing={};book.requester={};
     if (!s.runs.ready || (book.rules.empty() && book.rows.empty())) return YR_B_PASS;
-    auto it=book.rows.find(e->actor.id);
+    const int channel=(d.flags>>16)&1;
+    auto it=book.rows.find(DelayedFire::key(e->actor.id,channel));
     if (it!=book.rows.end() && !Match(it->second.actor,e->actor)) return YR_B_PASS;
     if (e->kind==3 || e->kind==2) {
         if (it==book.rows.end()) return YR_B_PASS;
         const auto saved=it->second.anim;
-        book.retire(e->actor.id);
+        book.retireChannel(e->actor.id,channel);
         if (!saved.registration) return YR_B_PASS;
         book.releasing=saved;book.requester=e->actor;
         return set(saved.id);
@@ -73,12 +74,39 @@ int32_t __cdecl Gate(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept 
         d.frame<0 || unsigned(d.resource)>=DelayedFire::slotCount || e->type_index<0) return YR_B_PASS;
     const int id=CombatOrdinal(s,*e,YR_TYPE_WEAPON,e->type_index);
     const auto found=book.rules.find(id);
+    if (e->kind==16) {
+        if (it==book.rows.end()) return set(0);
+        const auto& t=it->second.timer;
+        YR_TechnoSnapshotV1 actor{};
+        const bool same=s.reader && s.reader->read(&e->actor,-1,&actor)==YR_TECHNO_OK &&
+            t.type==actor.type_index && t.house==e->owner.slot && t.owner==e->owner.id &&
+            t.weapon==id && t.slot==d.resource && t.shot==d.frame &&
+            t.target==(e->target.registration ? e->target.id:0) &&
+            t.target_kind==(e->target.registration ? int(e->target.kind):-1) &&
+            (e->target.registration || (t.x==e->position.x && t.y==e->position.y && t.z==e->position.z));
+        if (same) return set(0);
+        const auto anim=it->second.anim;book.retireChannel(e->actor.id,channel);
+        if (!anim.registration) return set(0);
+        book.releasing=anim;book.requester=e->actor;return set(anim.id);
+    }
     const bool seated=(d.flags&3)!=0;
     if (found==book.rules.end() || (seated && found->second.skip) || (d.frame && found->second.initial)) {
         if (it!=book.rows.end() && e->kind==1) return set(3);
         return YR_B_PASS;
     }
     const auto& r=found->second;
+    const auto sameAim=[&](const DelayedFire::Timer& t) {
+        return t.target==(e->target.registration ? e->target.id : 0) &&
+            t.target_kind==(e->target.registration ? int(e->target.kind) : -1) &&
+            (e->target.registration || (t.x==e->position.x && t.y==e->position.y && t.z==e->position.z));
+    };
+    if (e->kind==14 || e->kind==15) {
+        if (it==book.rows.end()) return set(0);
+        const auto& t=it->second.timer;
+        const bool same=t.house==e->owner.slot && t.owner==e->owner.id && t.weapon==id &&
+            t.slot==d.resource && t.shot==d.frame && sameAim(t);
+        return set(same && (e->kind==14 || uint32_t(e->tick)-uint32_t(t.start)>=uint32_t(t.duration)));
+    }
     if (e->kind==1) {
         YR_TechnoSnapshotV1 a{};
         if (s.reader->read(&e->actor,-1,&a)!=YR_TECHNO_OK || a.strength<=0 ||
@@ -86,15 +114,17 @@ int32_t __cdecl Gate(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept 
         if (it!=book.rows.end()) {
             const auto& t=it->second.timer;
             if (t.house==e->owner.slot && t.owner==a.owner_id && t.type==a.type_index && t.weapon==id &&
-                t.slot==d.resource && t.shot==d.frame && t.start<=e->tick) {
-                if (e->tick-t.start>=t.duration) return set(3);
+                t.slot==d.resource && t.shot==d.frame && sameAim(t)) {
+                if (uint32_t(e->tick)-uint32_t(t.start)>=uint32_t(t.duration)) return set(3);
                 return set(r.pause ? 2:1);
             }
-            book.retire(e->actor.id);
+            book.retireChannel(e->actor.id,channel);
         }
-        if (book.rows.size()>=DelayedFire::limit) return YR_B_PASS;
-        DelayedFire::Row row{e->actor,{},{a.type_index,e->owner.slot,a.owner_id,id,d.resource,d.frame,e->tick,r.low}};
-        book.rows.emplace(e->actor.id,row);book.digest^=DelayedFire::word(row);
+        if (book.rows.size()>=DelayedFire::limit) return set(r.pause ? 2:1);
+        DelayedFire::Row row{e->actor,{},{a.type_index,e->owner.slot,a.owner_id,id,d.resource,d.frame,e->tick,r.low,
+            channel,e->target.registration ? e->target.id : 0,e->target.registration ? int(e->target.kind) : -1,
+            e->position.x,e->position.y,e->position.z}};
+        book.rows.emplace(DelayedFire::key(e->actor.id,channel),row);book.digest^=DelayedFire::word(row);
         return set(4);
     }
     if (it==book.rows.end()) return YR_B_PASS;

@@ -20,6 +20,7 @@ struct ModuleInput {
 
     const YR_ModuleSyncV1* api{};
     Routes routes{};
+    int32_t (*stanceSelection)(int32_t){};
 
     void bind(const YR_ServicesV1* registry,const YR_ModuleSyncV1& base,Routes wanted) noexcept {
         *this={};
@@ -41,6 +42,10 @@ struct ModuleInput {
             unsigned(input->house_slot)>=32 || input->house_id<=0 || input->frame<0) return false;
         const auto command=routes.key(user,*input);
         if (!(routes.enabled&Bit(command))) return false;
+        if (command==Aggressive || command==CeaseFire) {
+            const int32_t desired=stanceSelection ? stanceSelection(command==Aggressive ? 1:2):-1;
+            return unsigned(desired)<=1 && api->submit_selection(command,reinterpret_cast<const uint8_t*>(&desired),sizeof(desired))>0;
+        }
         return command==AutoRepair ? api->submit(command,nullptr,0)==YR_SIM_QUEUED :
             api->submit_selection(command,nullptr,0)>0;
     }
@@ -48,7 +53,9 @@ struct ModuleInput {
     // ownership. No secondary sequence cache (it would need persistence).
     bool dispatch(void* user,uint64_t token,const YR_SimNoticeV1* n) const noexcept {
         if (!user || !token || !n || n->struct_size<sizeof(YR_SyncNoticeV1) ||
-            !(routes.enabled&Bit(n->event)) || n->size) return false;
+            !(routes.enabled&Bit(n->event))) return false;
+        const bool stance=n->event==Aggressive || n->event==CeaseFire;
+        if (stance ? n->size!=sizeof(int32_t) || !n->data : n->size!=0) return false;
         const auto& wire=*reinterpret_cast<const YR_SyncNoticeV1*>(n);
         if (unsigned(wire.source_slot)>=32 || wire.source_id<=0 || !wire.sequence ||
             wire.accepted_frame<0 || wire.accepted_frame>n->frame) return false;

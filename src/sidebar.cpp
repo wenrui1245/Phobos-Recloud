@@ -96,6 +96,12 @@ extern "C" const YR_PowerEnhancerV1* PhobosEnhancerAPI();
 #include "team_repair_api.h"
 #include "team_flow_api.h"
 #include "team_combat_api.h"
+#include "team_decisions_api.h"
+#include "ai_field_api.h"
+extern "C" const PhobosAIFieldV1* PhobosAIFieldAPI();
+extern "C" const PhobosAIFieldV1* PhobosAIFieldLegacyAPI();
+extern "C" const PhobosTeamDecisionsV1* PhobosTeamDecisionsAPI();
+extern "C" const PhobosTeamDecisionsV1* PhobosTeamDecisionsLegacyAPI();
 #include "ai_conditions_api.h"
 extern "C" const PhobosAIConditionsV1* PhobosAIConditionsAPI();
 #include "team_raid_api.h"
@@ -188,11 +194,34 @@ int32_t __cdecl BindSaveShot(const YR_SidebarConfigV2* cfg,YR_SaveShotPlanV1* ou
     *out=plan;
     return 1;
 }
+// Platform menu layout, matching the original Phobos UI toolbar. This policy
+// is stateless. The engine owns the hit regions and all resource lifetimes.
+int32_t __cdecl MenuLayout(int32_t w,int32_t h,int32_t gx,int32_t gy,int32_t category,
+                           YR_MenuLayoutV1* out,uint32_t bytes) noexcept {
+    if (!out || bytes<sizeof(*out) || w<276 || h<180 || category < -1 || category>2) return 0;
+    constexpr int barWidth=44,barHeight=164;
+    const int x=std::clamp(gx<0 ? w-barWidth-12 : gx-barWidth-8,8,w-barWidth-8);
+    const int y=std::clamp(gx<0 ? (h-barHeight)/2 : gy-barHeight/2,8,h-barHeight-8);
+    const int rows=category==0 ? 3 : category==1 ? 1 : 4;
+    const int left=x-206;
+    const int top=std::clamp(y+category*40,8,h-8-(rows*32+4));
+    const int sub=left>=8 ? left : x+barWidth+6;
+    if (sub+200>w) return 0;
+    *out={x,y,sub,top,36,4,28,200,0x7396aa,0x102332,0x1b394b,0x346980,0xe7f2fa,0xffd77a,
+        {"sidebar_full.pcx","protocol.pcx","zoom_in.pcx"}};
+    return 1;
+}
+
 struct Sidebar {
     PhobosSimulation::State simulation;
+    YR_BoltTrailsV1 boltTrails{sizeof(YR_BoltTrailsV1),&simulation.trails,
+        [](const void* p,int32_t tick,void* user,YR_BoltSinkV1 sink) {
+            if (p && sink) static_cast<const PhobosTrails::Runtime*>(p)->visitBolts(
+                tick,PhobosSimulation::local.hideTrails,user,sink);
+        }};
     YR_ExtensionHostV1 logger{};
-    YR_ClientFactoryV1 hud{{{{sizeof(YR_ClientFactoryV1), nullptr}, FactoryPage},
-        PhobosRules::display_options, BindInput},nullptr,BindSaveShot};
+    YR_PlatformHudV1 hud{{{{{sizeof(YR_PlatformHudV1), nullptr}, FactoryPage},
+        PhobosRules::display_options, BindInput},nullptr,BindSaveShot},MenuLayout};
     PhobosCinema::Bridge cinema{};
     bool hideTotal = false, onlyTotal = false, percentage = false;
     double harvestYellow = 0.99, harvestRed = 0.50;
@@ -304,7 +333,10 @@ int32_t __cdecl BindInput(const YR_SidebarConfigV2* cfg,const char* section,PH_I
         const char* delay=ini.Read(YR_INI_PLAYER,"Phobos","SkipFrameDelay");
         int32_t period{};
         preferences.skip=delay && YRpp::Ini::Integer(delay,period) && period>=2 ? period : 0;
+        preferences.inspectorKey=PhobosClient::allowed(*cfg,"DebugToolEnabled",false) ? binding("CrimViewerEx"):0;
         preferences.reload=binding("Manual Reload Ammo");
+        preferences.aggressive=binding("Toggle Aggressive Stance");
+        preferences.ceaseFire=binding("Toggle Cease Fire Stance");
         preferences.display.bind(*cfg);
         preferences.damage=(preferences.display.defaults&PhobosClient::Damage)!=0;
         ++preferences.damageRevision;
@@ -348,6 +380,7 @@ uint32_t __cdecl Configure(void* state, const YR_SidebarConfigV2* config)
     const auto cinema = s.cinema;
     auto rules=std::move(s.simulation);
     s = Sidebar{};
+    s.boltTrails.context=&s.simulation.trails;
     s.simulation=std::move(rules);
     s.hud = bridge;
     s.simulation.notifications.translate(config);
@@ -507,6 +540,7 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
                 registry->abi_version != YR_SERVICES_ABI_V1) return 1;
             if (!state || PhobosCinema::Publish(static_cast<Sidebar*>(state)->cinema, registry)) return 1;
             auto& hud = static_cast<Sidebar*>(state)->hud;
+            auto& bolts=static_cast<Sidebar*>(state)->boltTrails;
             const auto* placing = PhobosPlacingAPI();
             auto publish = registry->publish;
             static constexpr YR_GroupOrderV1 group{sizeof(group),
@@ -519,6 +553,7 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
     return publish(registry->context,YR_GROUP_ORDER_SERVICE,1,&group,sizeof(group))
         || publish(registry->context,YR_UNIT_OVERRIDE_SERVICE,1,PhobosUnitOverride(),sizeof(YR_UnitOverrideV1))
                 || publish(registry->context, YR_ATTACH_EFFECT_SERVICE, 1, PhobosAttachAPI(), sizeof(YR_AttachSyncV1))
+                || publish(registry->context,YR_BOLT_TRAILS_SERVICE,1,&bolts,sizeof(bolts))
                 || publish(registry->context,YR_INTERCEPTOR_SERVICE,1,PhobosInterceptorAPI(),sizeof(YR_InterceptorV1))
                 || publish(registry->context, PH_AIRPORT_EXIT_SERVICE, 1, &AirportExitAPI, sizeof(AirportExitAPI))
                 || publish(registry->context, "Phobos.SelectedDisplay", 1, PhobosSelectedAPI(), PhobosSelectedAPISize())
@@ -533,6 +568,10 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
                 || publish(registry->context, PH_AI_CONDITIONS_SERVICE, 1, PhobosAIConditionsAPI(), sizeof(PhobosTriggerRulesV1))
                 || publish(registry->context, PH_TEAM_RAID_SERVICE, 1, PhobosTeamRaidAPI(), sizeof(PhobosTeamRaidV1))
                 || publish(registry->context, PH_TEAM_COMBAT_SERVICE, 1, PhobosTeamCombatAPI(), sizeof(PhobosTeamCombatV1))
+                || publish(registry->context, PH_TEAM_DECISIONS_SERVICE, 1, PhobosTeamDecisionsLegacyAPI(), sizeof(PhobosTeamDecisionsV1))
+                || publish(registry->context, PH_TEAM_DECISIONS_SERVICE, 2, PhobosTeamDecisionsAPI(), sizeof(PhobosTeamDecisionsV1))
+                || publish(registry->context, PH_AI_FIELD_SERVICE, 1, PhobosAIFieldLegacyAPI(), sizeof(PhobosAIFieldV1))
+                || publish(registry->context, PH_AI_FIELD_SERVICE, 2, PhobosAIFieldAPI(), sizeof(PhobosAIFieldV1))
                 || publish(registry->context, PH_TEAM_FLOW_SERVICE, 1, PhobosTeamFlowAPI(), sizeof(PhobosTeamFlowV1))
                 || publish(registry->context, PH_TEAM_ORDERS_SERVICE, 1, PhobosTeamOrdersAPI(), sizeof(PhobosTeamOrdersV1))
                 || publish(registry->context, PH_BUILD_LIMITS_SERVICE, 1, PhobosBuildLimitsAPI(), sizeof(PhobosBuildLimitsV1))
@@ -543,7 +582,7 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
                 || publish(registry->context, PH_STRIKE_SERVICE, 1, PhobosMapStrikeAPI(), sizeof(PhobosMapStrikeV1))
                 || publish(registry->context, PH_MAP_EVENTS_SERVICE, 1, PhobosMapEventsAPI(), sizeof(PhobosMapEventsV1))
                 || publish(registry->context, PH_MAP_ACTIONS_SERVICE, 1, PhobosMapActionsAPI(), sizeof(PhobosMapActionsV1))
-                || publish(registry->context,YR_SHIELD_POLICY_SERVICE,1,PhobosShieldAPI(),sizeof(PH_ShieldSignedV1))
+                || publish(registry->context,YR_SHIELD_POLICY_SERVICE,1,PhobosShieldAPI(),sizeof(PH_ShieldRuntimeV1))
                 || publish(registry->context,YR_DIRECTIONAL_ARMOR_SERVICE,1,PhobosArmorAPI(),sizeof(YR_DirectionalArmorV1))
                 || publish(registry->context,YR_POWER_ENHANCER_SERVICE,1,PhobosEnhancerAPI(),sizeof(YR_PowerEnhancerV1))
                 || publish(registry->context, PH_TECHNO_POLICY_SERVICE, 1, PhobosTechnoPolicyAPI(), sizeof(PH_TypePlanRulesV1))
@@ -570,7 +609,7 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
             if (!PhobosSimulation::Connect(static_cast<Sidebar*>(state)->simulation,registry)) return 1;
             DebugSession::active=&static_cast<Sidebar*>(state)->logger;
             PhobosCinema::Connect(static_cast<Sidebar*>(state)->cinema, registry);
-            auto& peer = static_cast<Sidebar*>(state)->hud.base.base.base.companion;
+            auto& peer = static_cast<Sidebar*>(state)->hud.base.base.base.base.companion;
             peer = YRpp::FindV1<KaleidoscopeHudV1>(registry, "Kaleidoscope.HUD");
             return 0;
         },
@@ -579,7 +618,7 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
             s1_runtime.Disconnect();
 #endif
             if (!state) return;
-            static_cast<Sidebar*>(state)->hud.base.base.base.companion = nullptr;
+            static_cast<Sidebar*>(state)->hud.base.base.base.base.companion = nullptr;
             static_cast<Sidebar*>(state)->cinema.peer = nullptr;
             DebugSession::active=nullptr;DebugSession::settings={};
             PhobosSimulation::Disconnect(static_cast<Sidebar*>(state)->simulation);

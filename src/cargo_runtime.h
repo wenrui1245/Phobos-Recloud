@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "passenger_rules.h"
+#include "economic_visual_api.h"
 #include <map>
 #include <unordered_map>
 #include <vector>
@@ -20,6 +21,8 @@ class Runtime {
     std::map<int,Entry> live;
     std::vector<int> due;
     std::vector<YR_SeatInfoV1> seats;
+    struct Label {YR_TechnoRefV1 ref;int owner,type,tick,cash;unsigned houses;};
+    std::unordered_map<int,Label> labels; // local only; excluded from persistence and Word
     uint64_t word{};
     bool draining{};
     static uint64_t Key(int kind,int type) {return uint64_t(type)*4+kind;}
@@ -31,9 +34,10 @@ public:
     const YR_ModulesV1* modules{};
     const YR_ActionsV1* actions{};
     std::unordered_map<uint64_t,Policy> rules;
-    void Retire(int id) noexcept;
+    void Retire(int id,bool retired=false) noexcept;
     void Tick(const YR_TechnoRefV1&,int type,int frame,int count,bool inhibited);
     void Commit(uint64_t token,int frame);
+    void Draw(const YR_BEventV1&,const YR_TechnoReaderV1*);
     void Clear() noexcept;
     uint64_t Word() const noexcept {return word;}
     int Save(uint8_t*,uint32_t) const noexcept;

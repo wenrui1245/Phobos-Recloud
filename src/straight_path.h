@@ -28,7 +28,7 @@ struct StraightPath {
     bool early{},through{};
     int riseSpeed{};
     BombardRoll scatter;
-    bool read(const PhobosRules::Rules& c,bool bombard,bool direct=false) {
+    bool read(const PhobosRules::Rules& c,bool bombard,bool direct=false,bool homing=false) {
         using namespace PhobosRules;
         auto real=[&](const char* key,double& number) {
             return YRpp::Ini::Read<80>(c.ini,c.section,key,YR_INI_RULES,YR_INI_MAP,
@@ -43,32 +43,33 @@ struct StraightPath {
         double rotate=0.;
         char offset[96]{};
         const auto result=c.text("Trajectory.OffsetCoord",offset);
-        if (result==Result::Invalid || (result==Result::Applied && std::strcmp(offset,"0,0,0"))) return false;
+        if (result==Result::Invalid || (!bombard && result==Result::Applied && std::strcmp(offset,"0,0,0"))) return false;
         through=c.flag("Trajectory.Straight.PassThrough",0)!=0;
-        if ((through && (!direct || c.flag("ApplyRangeModifiers",0))) || c.flag("Trajectory.LeadTimeCalculate",0) ||
+        if ((through && (!direct || c.flag("ApplyRangeModifiers",0))) || (!bombard && !homing && c.flag("Trajectory.LeadTimeCalculate",0)) ||
             c.number("Trajectory.Straight.ConfineAtHeight",0,INT_MIN,INT_MAX)>0 ||
-            c.flag("Inaccurate",0) || c.flag("Parachuted",0) || c.flag("SubjectToGround",0) ||
-            c.flag("PassDetonateLocal",0) || c.flag("FlakScatter",0) || c.flag("Inviso",0) ||
+            (!bombard && c.flag("Inaccurate",0)) || c.flag("Parachuted",0) ||
+            c.flag("FlakScatter",0) || c.flag("Inviso",0) ||
             c.flag("Arcing",0) || c.flag("Vertical",0) || c.number("ROT",0,INT_MIN,INT_MAX) ||
-            !real("Trajectory.RotateCoord",rotate) || rotate!=0.) return false;
+            !real("Trajectory.RotateCoord",rotate) || (!bombard && !homing && rotate!=0.)) return false;
         if (!real("Trajectory.Speed",speed) || !distance("Trajectory.DetonationDistance",detonate,through) ||
             !distance("Trajectory.TargetSnapDistance",snap)) return false;
         if (bombard) {
             // Do not approximate ranged
             // integer draws with uniform doubles or synthesize animations.
             auto& shift=scatter.shift;
-            char anim[128]{};
             if (!c.flag("Trajectory.Bombard.NoLaunch",0)) {
-                if (speed<2. || speed>32767. || speed!=std::trunc(speed) ||
-                    c.flag("Trajectory.Bombard.FreeFallOnTarget",1)) return false;
+                if (speed<2. || speed>32767. || speed!=std::trunc(speed)) return false;
                 riseSpeed=int(speed);
             }
             if (!real("Trajectory.Bombard.Height",height) || height<1. || height>32767. ||
                 !real("Trajectory.Bombard.FallPercent",percent) || percent<0. || percent>1. ||
-                !real("Trajectory.Bombard.FallPercentShift",shift) || shift<0. || shift>1. ||
-                c.text("Trajectory.Bombard.TurningPointAnims",anim)!=Result::Missing) return false;
+                !real("Trajectory.Bombard.FallPercentShift",shift) || shift<0. || shift>1.) return false;
             trigger=c.number("Trajectory.DetonationHeight",-1,-1,32767);
             early=c.flag("Trajectory.EarlyDetonation",0)!=0;
+            if (!distance("Trajectory.Bombard.FallScatter.Min",scatter.minimum) ||
+                !distance("Trajectory.Bombard.FallScatter.Max",scatter.maximum) || scatter.minimum>scatter.maximum) return false;
+            scatter.linear=c.flag("Trajectory.Bombard.FallScatter.Linear",0)!=0;
+            if (scatter.linear && shift>0. && percent<=shift) return false;
             if (c.flag("Trajectory.Bombard.FreeFallOnTarget",1)) {
                 gravity=Rules{c.ini,"AudioVisual"}.number("Gravity",3,1,32767);
                 if (!real("Gravity",gravity)) return false;
@@ -112,7 +113,7 @@ struct StraightPath {
         const auto& rolls=e.data.rolls;
         if (!t.count || t.accepted || e.stage!=YR_B_INITIAL || pending.generation!=e.owner.generation ||
             pending.id!=e.instance || pending.type!=e.type_index || pending.tick!=e.tick ||
-            rolls.count!=t.count || !scatter.choose(t,rolls.samples,percent,height,gravity!=0.)) return false;
+            rolls.count!=t.count || !scatter.choose(t,rolls.samples,percent,height,gravity!=0. && !riseSpeed)) return false;
         Point origin=t.middle;
         if (riseSpeed) {
             BombardTurn turn;
@@ -163,23 +164,50 @@ struct StraightPath {
             if (launch && scatter.needed()) {
                 if (e.original<0 || !(e.original&YR_B_HAS_RANGED)) return false;
                 pending={e.owner.generation,e.instance,e.type_index,e.tick};
-                return scatter.request(pending.ticket,muzzle,to,percent,gravity!=0.,out);
+                return scatter.request(pending.ticket,muzzle,to,percent,gravity!=0. && !riseSpeed,out);
             }
             const double z=sampled ? double(sampled->z) : height+std::lerp(double(muzzle.z),double(to.z),percent);
             if (z>32767. || z<-32767.) return false;
             from.z=int(z);
             if (gravity) {
+                int apex=from.z;
+                if (riseSpeed) {
+                    Point middle=sampled ? *sampled : Point{muzzle.x+int((to.x-muzzle.x)*percent),
+                        muzzle.y+int((to.y-muzzle.y)*percent),from.z};
+                    BombardTurn turn;
+                    if (!turn.calculate(muzzle,middle,riseSpeed) || !valid(turn.end) || turn.end.z<=to.z) return false;
+                    apex=turn.end.z;
+                    if (launch) {
+                        // CalculateMiddleCoords consumes its angle draw even when scatter is zero.
+                        pending={e.owner.generation,e.instance,e.type_index,e.tick,muzzle,turn.x,turn.y,turn.z,true};
+                        out.value=YR_B_REQUEST_ROLLS;out.count=1;out.selection=nullptr;return true;
+                    }
+                    const auto& p=e.data.path;
+                    if (p.vx==turn.x && p.vy==turn.y && p.vz==turn.z) {
+                        if (!turn.rising(here,muzzle,out)) return false;
+                        Point next{out.dx,out.dy,int32_t(out.count)};
+                        if (!valid(next)) return false;
+                        out.value=(early && heightLimit(next,muzzle)) || squared(next,to)<double(detonate)*detonate ?
+                            YR_B_END_SEGMENT:YR_B_MANAGED;
+                        snapEnd(e,out,ops);return true;
+                    }
+                    if (here.x==turn.end.x && here.y==turn.end.y && here.z==turn.end.z &&
+                        p.vx==turn.x*turn.tail && p.vy==turn.y*turn.tail && p.vz==turn.z*turn.tail) {
+                        out.value=YR_B_MANAGED_ORIGIN;out.dx=to.x;out.dy=to.y;out.count=uint32_t(apex);
+                        out.vx=out.vy=out.vz=0.;return true;
+                    }
+                }
                 // BombardTrajectory::BulletVelocityChange accelerates before
                 // moving. The remaining budget is height above aim + 1.
-                if (from.z<=to.z) return false;
+                if (apex<=to.z) return false;
                 if (launch) {
-                    out.value=YR_B_MANAGED_ORIGIN;out.dx=to.x;out.dy=to.y;out.count=uint32_t(from.z);
+                    out.value=YR_B_MANAGED_ORIGIN;out.dx=to.x;out.dy=to.y;out.count=uint32_t(apex);
                     out.vx=out.vy=out.vz=0.;return true;
                 }
                 const auto& path=e.data.path;
-                if (here.x!=to.x || here.y!=to.y || here.z>from.z || here.z<to.z-1 ||
+                if (here.x!=to.x || here.y!=to.y || here.z>apex || here.z<to.z-1 ||
                     path.vx!=0. || path.vy!=0. || !(path.vz<=0. && path.vz>=-32767.) ||
-                    (path.vz==0.)!=(here.z==from.z)) return false;
+                    (path.vz==0.)!=(here.z==apex)) return false;
                 const int remaining=here.z-to.z+1;
                 const double fall=gravity-path.vz;
                 const double step=fall>remaining ? double(remaining) : fall;

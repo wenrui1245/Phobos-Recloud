@@ -67,6 +67,11 @@ void BindSearch(State::SearchPolicy& s,const Rules& c,const Rules& general,int k
         t.stationary[1]=distance("PlayerGuardStationaryStray",s.stationary[1]);
     }
     const uint64_t key=uint64_t(index)*4+kind;
+    const unsigned route=(c.flag("AttackMove.Follow",0) ? 1u : 0u) |
+        (c.flag("AttackMove.Follow.IfMindControlIsFull",0) ? 2u : 0u) |
+        (c.flag("AttackMove.Follow.IncludeAir",0) ? 4u : 0u);
+    if (kind!=YR_TECHNO_BUILDING && (route&3)) s.routeTypes.insert_or_assign(key,route);
+    else s.routeTypes.erase(key);
     const auto clock=ScanTiming(c,s.defaults);
     if (clock.spread>=0 || clock.delay[0][0]>=0 || clock.delay[0][1]>=0 ||
         clock.delay[1][0]>=0 || clock.delay[1][1]>=0 || clock.delay[2][0]>=0 || clock.delay[2][1]>=0)

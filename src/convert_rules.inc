@@ -159,6 +159,11 @@ void BindDeliveries(State& s,const Rules& c) {
     catalog.bind(s,c.ini);
 }
 int32_t __cdecl DeliveryDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept try {
+    if (user && e && out && e->struct_size>=sizeof(*e) && out->struct_size>=sizeof(*out) &&
+        e->stage==YR_B_DELIVERY && e->kind>=10 && e->kind<=22) {
+        const int result=Wreckage::Event(*static_cast<State*>(user),*e,*out);
+        if (result!=YR_B_PASS) return result;
+    }
     // A delayed wreck can still be registered after its strength reached
     // zero. Persist deliberately rejects it. Drop only that actor's trail
     // before a save, without consuming the delivery decision or its reply.

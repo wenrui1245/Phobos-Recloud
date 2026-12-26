@@ -40,11 +40,22 @@ ModuleInput::Command ResolveInput(void* user,const YR_SyncInputV1& in) noexcept 
         const auto& s=*static_cast<const State*>(user);
         return Repair::Key(s.ui && s.repair.enabled,in);
     }
+    const auto key=in.key|in.modifiers;
+    const auto& s=*static_cast<const State*>(user);
+    if (s.stance.api && in.key && !(in.key&in.modifiers) && local.aggressive!=local.ceaseFire) {
+        if (key==local.aggressive) return ModuleInput::Aggressive;
+        if (key==local.ceaseFire) return ModuleInput::CeaseFire;
+    }
     return Manual::Key(user,in);
 }
 void ExecuteInput(void* user,uint64_t token,ModuleInput::Command id,const YR_SyncNoticeV1& n) noexcept {
     if (id==ModuleInput::AutoRepair) static_cast<State*>(user)->repair.Execute(n);
     else if (id==ModuleInput::ManualReload) Manual::Execute(user,token,id,n);
+    else if ((id==ModuleInput::Aggressive || id==ModuleInput::CeaseFire) && n.base.size==sizeof(int32_t) && n.base.data) {
+        int32_t desired;std::memcpy(&desired,n.base.data,sizeof(desired));
+        const auto* api=static_cast<State*>(user)->stance.api;
+        if (api && unsigned(desired)<=1) api->apply(token,&n.selected,n.source_id,id==ModuleInput::Aggressive ? 1:2,desired);
+    }
 }
 bool RepairBound(const State& s) noexcept {
     // UI_OPTION is local and excluded from the simulation manifest.
@@ -320,6 +331,34 @@ void Spawns(State& s,const Rules& c,const Rules& general,int kind) {
     if (kind==YR_TECHNO_AIRCRAFT && c.flag("Missile.UseDeathWeaponWhenIntercepted",0))
         p.flags|=YR_SPAWN_INTERCEPT_DEATH;
     if (kind==YR_TECHNO_BUILDING && c.flag("Powered.KillSpawns",0)) p.flags|=YR_SPAWN_POWER_LOSS;
+    if (c.flag("Spawner.LimitRange",0)) {
+        // Configuration-time pass over declared weapon slots only. Elite slots
+        // fall back to their normal weapon, as in Mix GetWeaponType.
+        const bool multi=c.flag("MultiWeapon",0) ||
+            (c.number("TurretCount",0,0,127)>0 && c.number("WeaponCount",0,0,127)>0);
+        const int count=multi ? c.number("WeaponCount",0,0,127) : 2;
+        for (int i=0;i<count;++i) {
+            char key[40]{},normal[128]{},elite[128]{};
+            if (multi) sprintf_s(key,"Weapon%d",i+1);
+            else strcpy_s(key,i ? "Secondary" : "Primary");
+            c.text(key,normal);
+            if (multi) sprintf_s(key,"EliteWeapon%d",i+1);
+            else strcpy_s(key,i ? "EliteSecondary" : "ElitePrimary");
+            if (c.text(key,elite)!=Result::Applied || !_stricmp(elite,"none") || !_stricmp(elite,"<none>"))
+                strcpy_s(elite,normal);
+            auto range=[&](const char* name) {
+                const Rules weapon{c.ini,name};
+                return *name && weapon.flag("Spawner",0) ?
+                    int(weapon.real("Range",0.,0.,double(INT_MAX)/256.)*256.) : 0;
+            };
+            p.normal_range=(std::max)(p.normal_range,range(normal));
+            p.elite_range=(std::max)(p.elite_range,range(elite));
+        }
+        const int64_t extra=int64_t(c.number("Spawner.ExtraLimitRange",0,INT_MIN/256,INT_MAX/256))*256;
+        p.normal_range=int(std::clamp(int64_t(p.normal_range)+extra,int64_t(0),int64_t(INT_MAX)));
+        p.elite_range=int(std::clamp(int64_t(p.elite_range)+extra,int64_t(0),int64_t(INT_MAX)));
+        p.flags|=YR_SPAWN_LIMIT_RANGE;
+    }
     std::vector<int32_t> queue;
     // Only a fully resolved layer replaces the queue. Invalid names do not
     // suppress independent death, power, initial count or launch settings.
@@ -502,10 +541,13 @@ int32_t __cdecl Marker(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcep
     if (user && e && e->struct_size>=sizeof(*e) && e->stage==YR_B_MARKER && e->kind==YR_B_MARKER_AFTER) {
         auto& s=*static_cast<State*>(user);
         if (!s.marker) return YR_B_PASS;
+        if (local.inspector) s.inspector.draw(*e,s.reader);
+        s.cargo.Draw(*e,s.reader);
         if (e->actor.kind!=YR_TECHNO_BUILDING) DrawEater(s,*e);
         if (e->actor.kind==YR_TECHNO_BUILDING) {
             if (s.incomeReceipt) s.receipts.draw(*e,s.reader);
-        } else if (local.digital) s.digits.draw(*e,s.reader,s.models.bound ? s.models.yellow:0.5,
+        }
+        if (local.digital) s.digits.draw(*e,s.reader,s.models.bound ? s.models.yellow:0.5,
             s.models.bound ? s.models.red:0.25);
         if (local.damage && !s.damageLabels.windows.empty()) {
             DamagePreferences(s);
@@ -722,6 +764,11 @@ int32_t __cdecl DirectFlight(void* user,const YR_BEventV1* e,YR_BReplyV1* out) n
     }
     if (!s.chutesReady || (s.straight.empty() && s.missiles.empty() && s.virtualShots.empty() && s.arcs.empty())) return YR_B_PASS;
     if (e->current==YR_B_ROLLS_READY) {
+        if (s.flights.launch.waiting && s.refs) {
+            const auto missile=s.missiles.find(CombatOrdinal(s,*e,YR_TYPE_BULLET,e->type_index));
+            if (missile!=s.missiles.end()) return missile->second.rolled(*e,*out,s.flights,*s.refs,*s.ops,s.bounce) ? YR_B_STOP:YR_B_PASS;
+            s.flights.launch={};return YR_B_PASS;
+        }
         auto& p=s.launchRoll;
         if (!p.ticket.count) return StraightPath::resume(*e,*out,p) ? YR_B_STOP : YR_B_PASS;
         if (p.ticket.accepted) return YR_B_PASS;
@@ -730,22 +777,24 @@ int32_t __cdecl DirectFlight(void* user,const YR_BEventV1* e,YR_BReplyV1* out) n
         p={};return YR_B_PASS;
     }
     s.launchRoll={};
+    if (e->stage==YR_B_INITIAL) s.flights.launch={};
     const int ordinal=CombatOrdinal(s,*e,YR_TYPE_BULLET,e->type_index);
     if (!s.arcs.empty()) {
         auto a=s.arcs.find(ordinal);
-        if (a!=s.arcs.end()) return a->second.decide(*e,*out,*s.ops) ? YR_B_STOP : YR_B_PASS;
+        if (a!=s.arcs.end()) return a->second.decide(*e,*out,*s.ops,s.flights,s.refs,s.bounce) ? YR_B_STOP : YR_B_PASS;
     }
     if (!s.virtualShots.empty() && s.refs) {
         auto v=s.virtualShots.find(ordinal);
         if (v!=s.virtualShots.end()) {
-            if (e->stage==YR_B_INITIAL) return v->second.begin(*e,*out,*s.ops,s.flights,*s.refs) ? YR_B_STOP : YR_B_PASS;
-            return v->second.update(*e,*out,*s.ops,s.flights,*s.refs) ? YR_B_STOP : YR_B_PASS;
+            if (e->stage==YR_B_INITIAL) return v->second.begin(*e,*out,*s.ops,s.flights,*s.refs,
+                CombatOrdinal(s,*e,YR_TYPE_WEAPON,e->data.flight.weapon)) ? YR_B_STOP : YR_B_PASS;
+            return v->second.update(*e,*out,*s.ops,s.flights,*s.refs,s.bounce) ? YR_B_STOP : YR_B_PASS;
         }
     }
     if (!s.missiles.empty()) {
         auto m=s.missiles.find(ordinal);
         if (m!=s.missiles.end() && s.refs) {
-            if (e->stage==YR_B_INITIAL) return m->second.birth(*e,*out,s.flights,*s.refs) ? YR_B_STOP : YR_B_PASS;
+            if (e->stage==YR_B_INITIAL) return m->second.birth(*e,*out,s.flights,*s.refs,*s.ops,s.bounce) ? YR_B_STOP : YR_B_PASS;
             if (e->stage==YR_B_PATH) return m->second.step(*e,*out,s.flights,*s.refs,*s.ops) ? YR_B_STOP : YR_B_PASS;
             return YR_B_PASS;
         }
@@ -774,8 +823,21 @@ int32_t __cdecl DirectFlight(void* user,const YR_BEventV1* e,YR_BReplyV1* out) n
 int32_t __cdecl TrailEvent(void* user,const YR_BEventV1* e,YR_BReplyV1*) noexcept try {
     if (!user || !e || e->struct_size<sizeof(*e)) return YR_B_PASS;
     auto& state=*static_cast<State*>(user);
-    if (e->stage==YR_B_PATH_RESULT && e->kind==YR_B_PROJECTILE && !state.flights.shots.empty())
-        state.flights.accept(*e);
+    if (e->stage==YR_B_PATH_RESULT && e->kind==YR_B_PROJECTILE && !state.flights.shots.empty()) {
+        const auto it=state.flights.shots.find(e->instance);
+        const bool bounced=it!=state.flights.shots.end() && it->second.bounced;
+        const auto ref=it!=state.flights.shots.end() ? it->second.ref : YR_ObjectRefV1{};
+        if (state.flights.accept(*e) && bounced && state.bounce) {
+            // Commit the counter before damage callbacks can retire this shot.
+            const auto arc=state.arcs.find(CombatOrdinal(state,*e,YR_TYPE_BULLET,e->type_index));
+            if (arc!=state.arcs.end()) {
+                state.bounce->impact(&ref,e->position,arc->second.attenuation,arc->second.bounceBlast);
+                YR_ObjectRefV1 current{};
+                if (!state.refs || state.refs->find(YR_REF_BULLET,ref.id,&current)!=1 ||
+                    current.generation!=ref.generation || current.registration!=ref.registration) return YR_B_PASS;
+            }
+        }
+    }
     auto& trails=state.trails;
     if (e->stage==YR_B_RENDER) {
         if (local.subtitles.center || state.subtitles.generation)
@@ -828,6 +890,7 @@ int32_t __cdecl VisualEvent(void* user,const YR_BEventV1* e,YR_BReplyV1* out) no
 #include "super_plans.inc"
 #include "super_notice.inc"
 #include "super_detonation.inc"
+#include "wreckage_rules.inc"
 #include "convert_rules.inc"
 #include "sight_rules.inc"
 #include "radar_rules.inc"
@@ -848,6 +911,9 @@ int32_t __cdecl RememberRadar(void* user,const YR_BEventV1* e,YR_BReplyV1* out) 
 }
 int32_t __cdecl RadialVisibility(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept {
     const auto* s=static_cast<const State*>(user);
+    if (s && s->ringVisibility && e && out && e->struct_size>=sizeof(*e) && e->stage==YR_B_RING && e->kind==4) {
+        out->value=local.display.enabled(PhobosClient::Range);return YR_B_SET;
+    }
     return s && s->ringVisibility ? s->radial.answer(e,out) : YR_B_PASS;
 }
 #include "combat_alert.inc"
@@ -857,6 +923,7 @@ int32_t __cdecl RadialVisibility(void* user,const YR_BEventV1* e,YR_BReplyV1* ou
 #include "post_hit.inc"
 #include "carrier_hit.inc"
 #include "extra_warheads.inc"
+#include "weapon_filter.inc"
 #include "critical_hit.inc"
 #include "shot_actions.inc"
 #include "revenge.inc"
@@ -866,7 +933,6 @@ int32_t __cdecl RadialVisibility(void* user,const YR_BEventV1* e,YR_BReplyV1* ou
 #include "badge_art.inc"
 #include "ai_retaliation.inc"
 #include "parasite_rules.inc"
-#include "weapon_filter.inc"
 #include "area_point.inc"
 #include "multi_slot.inc"
 #include "secondary.inc"
@@ -874,11 +940,13 @@ int32_t __cdecl RadialVisibility(void* user,const YR_BEventV1* e,YR_BReplyV1* ou
 #include "air_rules.inc"
 #include "structure_rules.inc"
 #include "search_rules.inc"
+#include "attack_move_follow.inc"
 #include "search_score.inc"
 #include "attack_range.inc"
 #include "force_weapon.inc"
 #include "guard_scan.inc"
 #include "projectile_rules.inc"
+#include "flight_rules.inc"
 #include "intercept_rules.inc"
 #include "flh_rules.inc"
 #include "crush_rules.inc"
@@ -908,7 +976,9 @@ int32_t __cdecl StanceDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* out)
 int32_t __cdecl LayerDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept {
     if (!user || !e || e->struct_size<sizeof(*e) || !out || out->struct_size<sizeof(*out) ||
         (e->stage!=YR_B_LAYER_CHANGE && e->stage!=YR_B_LAYER_INPUT)) return YR_B_PASS;
-    const auto& s=*static_cast<const State*>(user);
+    auto& mutableState=*static_cast<State*>(user);
+    if (e->stage==YR_B_LAYER_CHANGE) mutableState.models.effectImages.erase(e->actor.id);
+    const auto& s=mutableState;
     if (e->stage==YR_B_LAYER_INPUT) return s.edit ? PhobosAttach::Input(*e,*out) : YR_B_PASS;
     return s.layer ? PhobosAttach::Change(*e,*out,s.ops) : YR_B_PASS;
 }
@@ -938,7 +1008,8 @@ void __cdecl Retired(void* user,int32_t id) noexcept {
     if (!s.motionArt.actors.empty()) s.motionArt.retire(id);
     if (!s.control.links.empty()) s.control.retire(id);
     if (!s.grindBook.live.empty()) s.grindBook.retire(id);
-    s.cargo.Retire(id);
+    s.models.effectImages.erase(id);
+    s.cargo.Retire(id,true);
     Forget(s.runs,id);
 }
 void __cdecl CargoTick(void* user,const YR_CargoNoticeV1* notice) noexcept {
@@ -1019,6 +1090,7 @@ int32_t __cdecl Validate(void* user,const uint8_t* data,uint32_t n) noexcept {
 }
 int32_t __cdecl Restore(void* user,const uint8_t* data,uint32_t n,YR_RebindActorV1 rebind) noexcept {
     if (!user) return 0;
+    static_cast<State*>(user)->models.effectImages.clear();
     auto& r=static_cast<State*>(user)->runs;
     auto& scales=static_cast<State*>(user)->scales;
     auto& taunts=static_cast<State*>(user)->taunts;
@@ -1183,6 +1255,7 @@ void __cdecl Configure(void* user,const YR_SidebarConfigV2* cfg,int kind,int ind
         state.warheads.reset();
         state.suppressAI.clear();
         state.projectiles.reset();
+        state.visualScatter={};state.flightPlans.clear();
         state.pods.clear();state.chutes.clear();state.chutesReady=false;state.runs.reset();
         state.straight.clear();state.missiles.clear();state.virtualShots.clear();state.arcs.clear();state.launchRoll={};
         state.trails.clear();state.trails.types.clear();state.trails.hasShots=false;
@@ -1200,7 +1273,7 @@ void __cdecl Configure(void* user,const YR_SidebarConfigV2* cfg,int kind,int ind
         state.attackRange.ranks.clear();state.attackRange.weapons.clear();state.attackRange.defaults={};
         state.structures={};state.returns.clear();state.returnNames.clear();state.returnPayload={};
         state.abduct.clear();state.hitOverrides.clear();
-        state.stance.defaults.clear();
+        state.stance.defaults.clear();state.stance.rules.clear();
         state.shareControl=false;
         state.economyReady=state.repairCost=state.scanDefault=false;
         state.repair.enabled=false; // keep synchronized slots across post-load type binding
@@ -1219,7 +1292,7 @@ void __cdecl Configure(void* user,const YR_SidebarConfigV2* cfg,int kind,int ind
         state.mining.clear();state.idleRates.clear();
         state.warps.clear();state.warpWeapons.clear();
         state.buildings.clear();state.buildingsReady=false;state.autoChange.clear();
-        state.deathArt={};
+        state.deathArt={};state.wreckage={};
         state.reports.clear();
         state.landings={};
         state.terrainNames.clear();state.terrainReady=false;state.ground.reset();state.input.reset();state.models.reset();state.client={};state.lighting={};state.actors={};state.sequences={};
@@ -1389,6 +1462,7 @@ void __cdecl Configure(void* user,const YR_SidebarConfigV2* cfg,int kind,int ind
     }
     BindClient(state,*cfg);
     if (state.deathChoice) DeathArt::Bind(state,c,kind,index);
+    if (state.delivery) Wreckage::Bind(state,c,kind,index);
     if (!state.animsReady && (state.expiry || state.landing || state.extraShadow || state.animLayer || state.crater))
         try {IndexAnims(state,*cfg);} catch (...) {state.landings={};}
     // Shared ART reads must survive the loss of local subscriptions.
@@ -1467,6 +1541,7 @@ void __cdecl Configure(void* user,const YR_SidebarConfigV2* cfg,int kind,int ind
     }
     if (state.stance.handle) try {
         state.stance.bind(kind,index,c.flag("CeaseFireStance",0)==1);
+        state.stance.configure(c,general,kind,index);
     } catch (...) {state.stance.defaults.erase(PhobosClient::Stance::index(kind,index));}
     if (state.structure) try {BindStructure(state,c,general,kind,index);}
     catch (...) {state.structures={};}
@@ -1526,7 +1601,7 @@ void __cdecl Configure(void* user,const YR_SidebarConfigV2* cfg,int kind,int ind
     if (state.pod && kind!=YR_TECHNO_BUILDING) {
         try {ConfigurePod(state,c);} catch (...) {state.pods.clear();}
     }
-    if (state.delay.handle || state.shots.damage || state.hitOrders.handler || state.radiation.emit || state.postHit.loadout || state.runs.policy || state.timer || state.recoil || state.sequence || state.extras.marker || state.extras.ambient) {
+    if (state.endpoint || state.delay.handle || state.shots.damage || state.hitOrders.handler || state.radiation.emit || state.postHit.loadout || state.runs.policy || state.timer || state.recoil || state.sequence || state.extras.marker || state.extras.ambient) {
         try {ConfigureRuns(state,general);} catch (...) {state.runs.reset();state.radiation.reset();}
     }
     if (actions.transitions) try {BindAutoChange(state,c,kind,index);}
@@ -1682,13 +1757,18 @@ bool Connect(State& state,const YR_ServicesV1* registry) noexcept {
     YR_SyncOptionsV1 options{sizeof(options),0,provider,config};
     auto routes=Manual::Routes(state,registry);
     if (carrier) routes.enabled|=Repair::mask;
+    state.stance.api=YRpp::FindV1<YR_StanceV1>(registry,YR_STANCE_SERVICE);
+    if (state.stance.api && state.stance.api->abi_version==1 && state.stance.api->selection && state.stance.api->apply && state.stance.api->read)
+        routes.enabled|=ModuleInput::Bit(ModuleInput::Aggressive)|ModuleInput::Bit(ModuleInput::CeaseFire);
+    else state.stance.api=nullptr;
     routes.key=ResolveInput;
     routes.execute=ExecuteInput;
     state.commands.bind(registry,*sync,routes);
+    if (state.stance.api) state.commands.stanceSelection=state.stance.api->selection;
     module.event_mask=options.wire_mask=state.commands.routes.enabled;
     if (options.wire_mask) options.input=LocalCommand;
     if (carrier) {
-        module.schema=20;
+        module.schema=24;
         module.state_size=blockBytes;
         module.save=Save;module.validate=Validate;module.restore=Restore;module.clear=Clear;
         options.state_word=Word;
@@ -1736,6 +1816,8 @@ bool Connect(State& state,const YR_ServicesV1* registry) noexcept {
     const auto* events=YRpp::FindV1<YR_BEventsV1>(registry,YR_B_EVENTS_SERVICE);
     constexpr uint32_t limit=offsetof(YR_BOperationsV1,asset)+sizeof(YR_BOperationsV1::asset);
     const auto* ops=YRpp::FindV1<YR_BOperationsV1>(registry,YR_B_OPERATIONS_SERVICE,limit);
+    const auto* bounce=YRpp::FindV1<YR_BBounceV1>(registry,YR_BOUNCE_SERVICE);
+    if (bounce && bounce->surface && bounce->impact) state.bounce=bounce;
     if (events && events->subscribe && events->unsubscribe) {
         state.events=events;
         state.badges.keys=state.entries;
@@ -1813,6 +1895,10 @@ bool Connect(State& state,const YR_ServicesV1* registry) noexcept {
         state.infantryRate=events->subscribe(YR_B_INFANTRY_RATE,0,provider,Rhythm::Event,&state);
         state.reloadTime=events->subscribe(YR_B_RELOAD_DURATION,0,provider,Rhythm::Event,&state);
         state.searchScore=events->subscribe(YR_B_SEARCH,0,provider,ScoreEvent,&state);
+        state.followSpace=YRpp::FindV1<YR_SpaceV1>(registry,YR_SPACE_SERVICE);
+        if (state.reader && state.followSpace && state.followSpace->range && ops &&
+            ops->struct_size>=offsetof(YR_BOperationsV1,tactics)+sizeof(ops->tactics) && ops->tactics)
+            state.followRoute=events->subscribe(YR_B_FOLLOW_ROUTE,0,provider,AttackMoveFollow,&state);
         state.attackRange.handle=events->subscribe(YR_B_DISTANCE,0,provider,AttackRange::Decide,&state);
         state.secondary.handle=events->subscribe(YR_B_FALLBACK,0,provider,Secondary::Decide,&state);
         if (carrier && retirement && ops && ops->actor) {
@@ -1909,6 +1995,7 @@ bool Connect(State& state,const YR_ServicesV1* registry) noexcept {
         state.cardCounts=state.cameoArt ? PhobosDisplay::CountCallback(counts) : nullptr;
         state.rememberRadar=events->subscribe(YR_B_REMEMBER_RADAR,0,provider,RememberRadar,&state);
         state.ringVisibility=events->subscribe(YR_B_RING,0,provider,RadialVisibility,&state);
+        if (state.ringVisibility && state.marker) state.input.displayReady|=PhobosClient::Range;
     }
     if (state.events && ops && ops->asset) {
         state.signals.rule=events->subscribe(YR_B_OVERLOAD,0,provider,Signals::Overload,&state);
@@ -1925,10 +2012,13 @@ bool Connect(State& state,const YR_ServicesV1* registry) noexcept {
         state.extras.ambient=events->subscribe(YR_B_AMBIENT,0,provider,ExtraDecision,&state);
         state.extras.death=events->subscribe(YR_B_DEATH_GATE,0,provider,ExtraDecision,&state);
         state.projectiles.split=events->subscribe(YR_B_SPLIT_TARGETS,0,provider,ProjectileDecision,&state);
+        state.flightRules=events->subscribe(YR_B_FLIGHT_RULES,0,provider,FlightRules,&state);
+        state.endpoint=events->subscribe(YR_B_VISUAL_ENDPOINT,0,provider,ScatterEndpoint,&state);
         state.projectiles.fragment=events->subscribe(YR_B_FRAGMENT,0,provider,ProjectileDecision,&state);
         state.projectiles.parentFx=events->subscribe(YR_B_AIRBURST_FX,0,provider,ProjectileDecision,&state);
         state.projectiles.effects=events->subscribe(YR_B_SECONDARY,0,provider,ProjectileDecision,&state);
         state.hitOrders.handler=events->subscribe(YR_B_TRIGGER_PLAN,0,provider,HitOrderDecision,&state);
+        state.hitOrders.extraStage=events->subscribe(YR_B_EXTRA_WARHEADS,0,provider,ExtraWarheadProgram,&state);
         state.shots.damage=events->subscribe(YR_B_SHOT_DAMAGE,0,provider,Shots::Damage,&state);
         if (state.hitOrders.handler)
             state.hitOrders.killed=events->subscribe(YR_B_KILL,0,provider,RecordKill,&state);
@@ -1999,6 +2089,7 @@ bool Connect(State& state,const YR_ServicesV1* registry) noexcept {
         state.tint=events->subscribe(YR_B_TINT,0,provider,Light::Event,&state);
         state.colorize=events->subscribe(YR_B_COLORIZE,0,provider,Light::Event,&state);
         state.localArt=events->subscribe(YR_B_ART_LOCAL,0,provider,Light::Event,&state);
+        state.smudgeStamp=events->subscribe(YR_B_SMUDGE_STAMP,0,provider,Light::Event,&state);
         state.lightStyle=events->subscribe(YR_B_LIGHT_STYLE,0,provider,Light::Event,&state);
         state.sequenceRate=events->subscribe(YR_B_SEQUENCE_RATE,0,provider,Sequence::Event,&state);
         state.turretFrame=events->subscribe(YR_B_TURRET_FRAME,0,provider,Sequence::Event,&state);
@@ -2009,6 +2100,7 @@ bool Connect(State& state,const YR_ServicesV1* registry) noexcept {
         state.sparkle=events->subscribe(YR_B_SPARKLES,0,provider,ActorArt::Event,&state);
         state.debrisDelay=events->subscribe(YR_B_TRAILER_DELAY,0,provider,ActorArt::Event,&state);
         state.models.image=events->subscribe(YR_B_UNIT_ART,0,provider,Model::decide,&state);
+        state.models.moved=events->subscribe(YR_B_LAYER_MOVED,0,provider,Model::moved,&state);
         state.models.layers=events->subscribe(YR_B_SHADOW_LAYERS,0,provider,Model::decide,&state);
         state.models.shp=events->subscribe(YR_B_SHP,0,provider,ScaleEvent,&state);
         state.input.click=events->subscribe(YR_B_CLICK,0,provider,LocalClick,&state);
@@ -2143,7 +2235,7 @@ void Disconnect(State& state) noexcept {
     remove(state.runs.prepare);
     remove(state.rotation);remove(state.mountDraw);
     remove(state.burstControl);remove(state.infantryRate);remove(state.reloadTime);
-    remove(state.timer);remove(state.sequence);remove(state.recoil);remove(state.scanDelay);remove(state.initialScan);remove(state.searchScore);remove(state.runs.policy);
+    remove(state.timer);remove(state.sequence);remove(state.recoil);remove(state.scanDelay);remove(state.initialScan);remove(state.searchScore);remove(state.followRoute);state.followSpace=nullptr;remove(state.runs.policy);
     remove(state.upgradeNode);remove(state.rebuildNode);
     remove(state.attackRange.handle);
     remove(state.secondary.handle);
@@ -2153,7 +2245,7 @@ void Disconnect(State& state) noexcept {
     remove(state.weaponFilter.eligible);
     remove(state.guardScan.handle);
     remove(state.weaponChoice.techno);remove(state.weaponChoice.point);
-    remove(state.stance.handle);
+    remove(state.stance.handle);state.stance.api=nullptr;
     remove(state.economy);remove(state.structure);remove(state.icons);remove(state.bar);remove(state.marker);
     state.markerDetails=false;
     remove(state.part);remove(state.shadow);remove(state.voxel);
@@ -2187,11 +2279,12 @@ void Disconnect(State& state) noexcept {
     remove(state.extras.center);remove(state.extras.marker);remove(state.extras.ambient);remove(state.extras.death);
     remove(state.projectiles.parentFx);
     remove(state.projectiles.split);remove(state.projectiles.fragment);remove(state.projectiles.effects);
+    remove(state.endpoint);remove(state.flightRules);
     remove(state.battle.cue);remove(state.battle.casualty);state.battle.reset();
     state.revenge.enabled=false;
     remove(state.hitOrders.killed);
     state.hitOrders.reset();
-    remove(state.hitOrders.handler);
+    remove(state.hitOrders.handler);remove(state.hitOrders.extraStage);
     remove(state.shots.damage);
     remove(state.delay.handle);
     remove(state.flh.muzzle);
@@ -2228,14 +2321,14 @@ void Disconnect(State& state) noexcept {
     remove(ground.overlay);remove(ground.cycle);remove(ground.crumble);remove(ground.fallSound);
     remove(ground.destroy);remove(ground.sound);remove(ground.minimap);ground.reset();
     state.reports.clear();
-    remove(state.deathChoice);remove(state.playback);remove(state.expiry);state.deathArt={};
+    remove(state.deathChoice);remove(state.playback);remove(state.expiry);state.deathArt={};state.wreckage={};
     remove(state.landing);remove(state.extraShadow);remove(state.animLayer);remove(state.crater);state.landings={};
     remove(state.badgePosition);state.badgeOptions={};
-    remove(state.tint);remove(state.colorize);remove(state.localArt);remove(state.lightStyle);state.lighting={};
+    remove(state.tint);remove(state.colorize);remove(state.localArt);remove(state.smudgeStamp);remove(state.lightStyle);state.lighting={};
     remove(state.sequenceRate);remove(state.turretFrame);remove(state.turretImage);state.sequences={};
     remove(state.wake);remove(state.promotion);remove(state.waterSequence);
     remove(state.sparkle);remove(state.debrisDelay);state.actors={};
-    remove(state.models.image);remove(state.models.layers);remove(state.models.shp);state.models.reset();
+    remove(state.models.moved);remove(state.models.image);remove(state.models.layers);remove(state.models.shp);state.models.reset();
     remove(state.input.click);
     remove(state.input.keys);remove(state.input.pointer);remove(state.input.visual);state.input.reset();
     remove(state.visuals.keep);remove(state.visuals.anchor);remove(state.visuals.sprite);

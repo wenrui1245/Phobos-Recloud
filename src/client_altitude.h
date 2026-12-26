@@ -27,7 +27,7 @@ struct Altitude {
     enum class Kind { Unknown,Aircraft,Jumpjet };
     bool calculate(Kind kind,int height,int levelHeight,int bridgeLevels,int levelLight,
                    int ground,int32_t& output) const noexcept {
-        if ((kind!=Kind::Aircraft && kind!=Kind::Jumpjet) || height<=0 || levelHeight<=0 ||
+        if ((kind!=Kind::Aircraft && kind!=Kind::Jumpjet) || height<0 || levelHeight<=0 ||
             (bridgeLevels && (kind!=Kind::Jumpjet || bridgeLevels!=4))) return false;
         const double levels=height/double(levelHeight)-bridgeLevels;
         const double delta=levelLight*levels*(kind==Kind::Aircraft ? aircraft : jumpjet);

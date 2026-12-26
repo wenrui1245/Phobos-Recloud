@@ -142,6 +142,35 @@ int32_t __cdecl ProjectilePayload(const YR_RuleSourceV1* source, YR_ProjectilePa
         value.present |= YR_PAYLOAD_RETARGET_RADIUS;
     if (ParseList(ini.rules("RetargetHouses"), value.retarget_houses))
         value.present |= YR_PAYLOAD_RETARGET_HOUSES;
+    if (capacity >= sizeof(YR_ProjectileTravelV1)) {
+        YR_ProjectileTravelV1 ext{};
+        ext.capacity=-1;
+        (void)ParseInt(ini.rules("CreateCapacity"),ext.capacity);
+        (void)ParseInt(ini.rules("ProximityImpact"),ext.impacts);
+        if (ext.capacity>=0 || ext.impacts) {
+            ext.base=value;
+            ext.travel_bytes=sizeof(ext);
+            ext.damage=INT32_MIN;
+            ext.sphere=ext.vehicles=ext.buildings=1;
+            ext.attenuation=ext.edge=1.;
+            double cells=.7;
+            (void)ParseReal(ini.rules("ProximityRadius"),cells);
+            ext.radius=cells>0. && cells<=2048. ? int32_t(cells*256.) : 0;
+            (void)ParseName(ini.rules("ProximityWarhead"),ext.warhead);
+            (void)ParseInt(ini.rules("ProximityDamage"),ext.damage);
+            (void)ParseBool(ini.rules("ProximityDirect"),ext.direct);
+            (void)ParseBool(ini.rules("ProximityMedial"),ext.medial);
+            (void)ParseBool(ini.rules("ProximityAllies"),ext.allies);
+            (void)ParseBool(ini.rules("ProximityFlight"),ext.flight);
+            (void)ParseBool(ini.rules("ProximitySphere"),ext.sphere);
+            (void)ParseBool(ini.rules("PassThroughVehicles"),ext.vehicles);
+            (void)ParseBool(ini.rules("PassThroughBuilding"),ext.buildings);
+            (void)ParseReal(ini.rules("DamageCountAttenuation"),ext.attenuation);
+            (void)ParseReal(ini.rules("DamageEdgeAttenuation"),ext.edge);
+            *reinterpret_cast<YR_ProjectileTravelV1*>(out)=ext;
+            return 1;
+        }
+    }
     if (!value.present) return 0;
     *out = value;
     return 1;
@@ -279,9 +308,15 @@ int32_t __cdecl ScenarioRules(const YR_RuleSourceV1* source, YR_ScenarioRulesDat
     if (fields>=2 && ParseBool(ini.general("KeepAlive.Infantry"),tail[1])) value.present|=1u<<9;
     if (fields>=3 && ParseBool(ini.general("KeepAlive.Units"),tail[2])) value.present|=1u<<10;
     if (fields>=4 && ParseBool(ini.general("KeepAlive.Aircraft"),tail[3])) value.present|=1u<<11;
+    if (capacity>=offsetof(YR_ScenarioRulesDataV1,fire_sale_delay)+sizeof(int32_t) &&
+        ParseInt(ini.general("AIFireSaleDelay"),value.fire_sale_delay)) value.present|=YR_SCENARIO_FIRE_SALE_DELAY;
+    if (capacity>=sizeof(YR_ScenarioRulesDataV1) &&
+        ParseBool(ini.general("GatherWhenMCVDeploy"),value.gather_mcv)) value.present|=YR_SCENARIO_GATHER_MCV;
     if (!ini.good() || !value.present) return 0;
     std::memcpy(out,&value,prefix);
     if (fields) std::memcpy(reinterpret_cast<unsigned char*>(out)+prefix,tail,fields*sizeof(int32_t));
+    if (capacity>=offsetof(YR_ScenarioRulesDataV1,fire_sale_delay)+sizeof(int32_t)) out->fire_sale_delay=value.fire_sale_delay;
+    if (capacity>=sizeof(YR_ScenarioRulesDataV1)) out->gather_mcv=value.gather_mcv;
     return 1;
 }
 
@@ -353,7 +388,7 @@ int32_t __cdecl BaseRules(const YR_RuleSourceV1* source, YR_BaseRulesDataV1* out
         value.present |= YR_BASE_RULES_ADJACENT_MAX;
     if (ParseBool(ini.ai("AI.AircraftDockGate"), value.dock_gate))
         value.present |= YR_BASE_RULES_DOCK_GATE;
-    if (capacity>=sizeof(YR_BaseSiegeRulesV1)) {
+    if (capacity>=offsetof(YR_BaseSiegeRulesV1,spawn_bias)) {
         YR_BaseSiegeRulesV1 extended{};
         if (detail::EqualIgnoreCase(trim(ini.ai("AI.System.Mode")),"assisted")) {
             value.present |= YR_BASE_RULES_ASSISTED;
@@ -361,9 +396,19 @@ int32_t __cdecl BaseRules(const YR_RuleSourceV1* source, YR_BaseRulesDataV1* out
         }
         if (Clamped(ini.ai("AI.Strategy.SellHealthPercent"),extended.sell_health_percent,0,100))
             value.present |= YR_BASE_RULES_SELL_HEALTH;
+        const auto option=[&](const char* name,int32_t& field,uint32_t bit) {
+            const auto offset=uint32_t(reinterpret_cast<const unsigned char*>(&field)-
+                reinterpret_cast<const unsigned char*>(&extended));
+            if (capacity>=offset+sizeof(field) && ParseBool(ini.ai(name),field)) value.present|=bit;
+        };
+        option("AIBiasSpawnCell",extended.spawn_bias,YR_BASE_RULES_SPAWN_BIAS);
+        option("AIForbidConYard",extended.forbid_yard,YR_BASE_RULES_FORBID_YARD);
+        option("AINodeWallsOnly",extended.node_walls,YR_BASE_RULES_NODE_WALLS);
+        option("AICleanWallNode",extended.clean_wall,YR_BASE_RULES_CLEAN_WALL);
         if (!value.present) return 0;
         extended.base=value;
-        *reinterpret_cast<YR_BaseSiegeRulesV1*>(out)=extended;
+        const auto bytes=(std::min)(capacity,uint32_t(sizeof(extended)));
+        std::memcpy(out,&extended,bytes-bytes%sizeof(int32_t));
         return 1;
     }
     if (!value.present) return 0;
@@ -560,12 +605,44 @@ int32_t __cdecl AudioRules(const YR_RuleSourceV1* source, YR_AudioRulesDataV1* o
     return 1;
 }
 
+#include "weather_rules.inc"
+
 int32_t __cdecl SceneRules(const YR_RuleSourceV1* source, YR_SceneRulesDataV1* out, uint32_t capacity) {
-    if (!Ready(source, out, capacity)) return 0;
+    if (!Ready(source,out,sizeof(YR_SceneRulesDataV1)) || capacity<offsetof(YR_SceneRulesDataV1,game_time)) return 0;
     ReadRule ini(*source);
     YR_SceneRulesDataV1 value{};
-    if (ParseBool(ini.player("LightConvert.AutoFix"), value.light_fix))
-        value.present |= YR_SCENE_LIGHT_FIX;
+    int32_t allowTime=1,showTime=0;
+    (void)ParseBool(ini.general("ShowGameTime"),allowTime);
+    (void)ParseBool(ini.player("ShowGameTime"),showTime);
+    value.game_time=allowTime && showTime;
+    value.game_time_opacity=40;
+    Clamped(ini.player("ShowGameTime.BoardOpacity"),value.game_time_opacity,0,100);
+    value.present|=YR_SCENE_GAME_TIME;
+    value.present|=YR_SCENE_WEATHER_CONFIG|YR_SCENE_RAIN_SOUND|YR_SCENE_SNOW_SOUND;
+    strcpy_s(value.rain_sound,"RainLoop");strcpy_s(value.snow_sound,"_Amb_WindCold");
+    strcpy_s(value.thunder_sound,"WeatherIntro,WeatherStart,WeatherStrike");
+    value.rain_volume=value.snow_volume=value.thunder_volume=100;
+    value.rain_sound_enable=value.snow_sound_enable=value.thunder_flash=value.thunder_bolt=1;
+    value.cloud_opacity=10;value.thunder_min=300;value.thunder_max=900;
+    value.rain_color=0x96afd2;value.snow_color=0xf0f5ff;value.thunder_color=0xdce6ff;
+    const auto weatherInt=[&](const char* key,int32_t& dst,int lo,int hi) {Clamped(ini.weather(key),dst,lo,hi);};
+    weatherInt("RainVolume",value.rain_volume,0,200);weatherInt("SnowVolume",value.snow_volume,0,200);
+    weatherInt("RainSoundEnable",value.rain_sound_enable,0,1);weatherInt("SnowSoundEnable",value.snow_sound_enable,0,1);
+    weatherInt("CloudOpacity",value.cloud_opacity,0,100);weatherInt("ThunderVolume",value.thunder_volume,0,200);
+    weatherInt("ThunderFlash",value.thunder_flash,0,1);weatherInt("ThunderBolt",value.thunder_bolt,0,1);
+    auto frames=ini.weather("ThunderFrames");const auto comma=frames.find(',');
+    if (comma!=frames.npos) {
+        int32_t lo{},hi{};
+        if (ParseInt(frames.substr(0,comma),lo) && ParseInt(frames.substr(comma+1),hi) && lo>0 && hi>=lo && hi<=INT32_MAX/2)
+            {value.thunder_min=lo;value.thunder_max=hi;}
+    }
+    const auto weatherColor=[&](const char* key,uint32_t& dst) {
+        int32_t rgb[3]{};if (ParseRGB(ini.weather(key),rgb)) dst=(rgb[0]<<16)|(rgb[1]<<8)|rgb[2];
+    };
+    weatherColor("RainColor",value.rain_color);weatherColor("SnowColor",value.snow_color);weatherColor("ThunderColor",value.thunder_color);
+    (void)ParseList(ini.weather("ThunderSound"),value.thunder_sound);
+    value.light_fix=1;value.present|=YR_SCENE_LIGHT_FIX;
+    (void)ParseBool(ini.player("LightConvert.AutoFix"),value.light_fix);
     if (ParseInt(ini.general("ChronoSparkleDisplayDelay"), value.sparkle_delay))
         value.present |= YR_SCENE_SPARKLE_DELAY;
     if (ParseBool(ini.visual("IsVoiceCreatedGlobal"), value.global_voice))
@@ -595,7 +672,8 @@ int32_t __cdecl SceneRules(const YR_RuleSourceV1* source, YR_SceneRulesDataV1* o
     if (ParseName(ini.weather("SnowSound"), value.snow_sound))
         value.present |= YR_SCENE_SNOW_SOUND;
     if (!ini.good() || !value.present) return 0;
-    *out = value;
+    WeatherDetail::Bind(ini,value);
+    std::memcpy(out,&value,capacity<sizeof(value) ? capacity:sizeof(value));
     return 1;
 }
 } // namespace

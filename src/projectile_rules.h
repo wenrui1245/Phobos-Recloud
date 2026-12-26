@@ -70,6 +70,9 @@ struct ProjectileRules {
         }
     };
     struct Profile {
+        int splitRadius=-1,cellRange=3,airCells=0;
+        bool cylindrical{},repeat{},foundation{},ignoreHitBuildings{};
+        double acceptSelf=.5;
         int gravity=INT_MIN,altitude=-1;
         bool aimWater{},aimLand{},water{},land{},overrideLevel{},invisible{},weaponSplit{},weaponFragment{},remember{},correctPitch{},ground{},building{},anim{},firer{};
         int cluster=-1,depth{};
@@ -138,7 +141,22 @@ struct ProjectileRules {
         p.firer=scheme && c.flag("FirersPalette",0);
         if (parentFx && c.flag("AirburstWeapon.UseFiringEffects",
             Rules{c.ini,"CombatDamage"}.flag("AirburstWeapon.UseFiringEffects",0))) firingFx.insert(ordinal);
-        if (split) p.weaponSplit=c.flag("Splits.UseWeaponTargeting",0)!=0;
+        if (split) {
+            const Rules combat{c.ini,"CombatDamage"};
+            p.weaponSplit=c.flag("Splits.UseWeaponTargeting",combat.flag("Splits.UseWeaponTargeting",0))!=0;
+            if (c.flag("Splits",0)) {
+                p.splitRadius=int(c.real("Splits.TargetingDistance",5.,0.,2048.)*256.);
+                p.cylindrical=c.flag("Splits.TargetingDistance.Cylindrical",
+                    combat.flag("Splits.TargetingDistance.Cylindrical",0))!=0;
+                p.repeat=c.flag("Splits.AllowRepeatTargets",combat.flag("Splits.AllowRepeatTargets",0))!=0;
+                p.cellRange=c.number("Splits.TargetCellRange",3,-1,2048);
+                p.acceptSelf=c.real("RetargetSelf.Probability",.5,0.,1.);
+            } else if (c.flag("Airburst",0) && c.flag("Airburst.UseCluster",combat.flag("Airburst.UseCluster",0))) {
+                p.airCells=c.flag("Airburst.RandomClusters",0) ? 2 : 1;
+            }
+        }
+        p.foundation=c.flag("Arcing.ConsiderBuildingFoundation",Rules{c.ini,"CombatDamage"}.flag("Arcing.ConsiderBuildingFoundation",0))!=0;
+        p.ignoreHitBuildings=c.flag("Shrapnel.IgnoreHitBuildings",Rules{c.ini,"CombatDamage"}.flag("Shrapnel.IgnoreHitBuildings",0))!=0;
         if (fragment) p.weaponFragment=c.flag("Shrapnel.UseWeaponTargeting",
             Rules{c.ini,"CombatDamage"}.flag("Shrapnel.UseWeaponTargeting",0))!=0;
         if (shrapnel) {
@@ -163,7 +181,7 @@ struct ProjectileRules {
             !c.flag("Arcing.AllowElevationInaccuracy",Rules{c.ini,"CombatDamage"}.flag("Arcing.AllowElevationInaccuracy",1))) {
             p.correctPitch=needPitch=true;p.pitchGravity=g;
         }
-        if (p.overrideLevel || p.aimLand || p.aimWater || p.land || p.water || (obstacle && p.invisible) || p.weaponSplit || p.weaponFragment || p.cluster>=0 || p.depth || p.ground || p.building || p.anim || p.firer || p.remember || p.altitude>=0 || p.gravity!=INT_MIN || p.correctPitch) profiles.emplace(ordinal,p);
+        if (p.foundation || p.ignoreHitBuildings || p.overrideLevel || p.aimLand || p.aimWater || p.land || p.water || (obstacle && p.invisible) || p.weaponSplit || p.splitRadius>=0 || p.airCells || p.weaponFragment || p.cluster>=0 || p.depth || p.ground || p.building || p.anim || p.firer || p.remember || p.altitude>=0 || p.gravity!=INT_MIN || p.correctPitch) profiles.emplace(ordinal,p);
     }
 };
 }

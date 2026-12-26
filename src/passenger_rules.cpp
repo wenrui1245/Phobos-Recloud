@@ -68,9 +68,11 @@ bool Read(const PhobosRules::Rules& source,Policy& result) {
     p.costFactor=c.real("PassengerDeletion.CostMultiplier",1,0,DBL_MAX);
     p.dontScore=c.flag("PassengerDeletion.DontScore",0)!=0;
     p.refund=c.flag("PassengerDeletion.Soylent",0)!=0;
+    p.display=c.flag("PassengerDeletion.DisplaySoylent",0)!=0;
     p.refundFactor=c.real("PassengerDeletion.SoylentMultiplier",1,0,DBL_MAX);
     p.underEMP=c.flag("PassengerDeletion.UnderEMP",0)!=0;
-    if (!Houses(c,"PassengerDeletion.AllowedHouses",p.targets) ||
+    if (!Houses(c,"PassengerDeletion.DisplaySoylentToHouses",p.displayHouses) ||
+        !Houses(c,"PassengerDeletion.AllowedHouses",p.targets) ||
         !Houses(c,"PassengerDeletion.SoylentAllowedHouses",p.refunds)) return false;
     result=p;
     return true;

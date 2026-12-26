@@ -14,13 +14,17 @@ struct DelayedFire {
         std::array<int,3> offset{};
         bool skip{},initial{},remove{},pause{};
     };
-    struct Timer {int type,house,owner,weapon,slot,shot,start,duration;};
+    struct Timer {int type,house,owner,weapon,slot,shot,start,duration,channel,target,target_kind,x,y,z;};
     struct Saved {YR_SavedActorV1 actor;YR_SavedObjectV1 anim;Timer timer;};
     struct Row {YR_TechnoRefV1 actor;YR_ObjectRefV1 anim;Timer timer;};
-    static_assert(sizeof(Saved)==52);
+    static_assert(sizeof(Saved)==76);
     static constexpr unsigned slotCount=127; // x64 visible slots 0..126
-    static constexpr uint32_t magic=0x314C5944,limit=4096,bytes=8+limit*sizeof(Saved);
-    std::map<int,Row> rows;
+    // Preserve the module's established 213000-byte allocation. Two lanes
+    // share this bounded pool; larger records trade row count for full facts.
+    static constexpr uint32_t magic=0x324C5944,bytes=8+4096*52;
+    static constexpr uint32_t limit=(bytes-8)/sizeof(Saved),padding=bytes-8-limit*sizeof(Saved);
+    std::map<uint64_t,Row> rows;
+    static uint64_t key(int id,int channel) noexcept {return (uint64_t(uint32_t(id))<<1)|unsigned(channel);}
     std::unordered_map<int,Rule> rules;
     uint64_t handle{},digest{};
     const YR_ReferencesV1* refs{};
@@ -36,12 +40,16 @@ struct DelayedFire {
         const auto mix=[&](int n) {h=(h^uint32_t(n))*0x9e3779b185ebca87ull;h^=h>>28;};
         mix(row.actor.id);mix(row.actor.kind);mix(t.type);mix(t.house);mix(t.owner);
         mix(t.weapon);mix(t.slot);mix(t.shot);mix(t.start);mix(t.duration);
+        mix(t.channel);mix(t.target);mix(t.target_kind);mix(t.x);mix(t.y);mix(t.z);
         return h;
+    }
+    void retireChannel(int id,int channel) noexcept {
+        const auto i=rows.find(key(id,channel));
+        if (i!=rows.end()) {digest^=word(i->second);rows.erase(i);}
     }
     void retire(int id) noexcept {
         if (requester.id==id) {requester={};releasing={};}
-        const auto i=rows.find(id);
-        if (i!=rows.end()) {digest^=word(i->second);rows.erase(i);}
+        retireChannel(id,0);retireChannel(id,1);
     }
     bool save(uint8_t* p,const YR_ModulesV1& api) const noexcept {
         if (rows.size()>limit || (!rows.empty() && (!handle || !api.persist))) return false;
@@ -51,7 +59,7 @@ struct DelayedFire {
         // animation is optional; an extant one must persist successfully.
         for (const auto& [id,r]:rows) {
             Saved saved{{},{},r.timer};
-            if (api.persist(&r.actor,&saved.actor)!=1 || saved.actor.id!=id ||
+            if (api.persist(&r.actor,&saved.actor)!=1 || key(saved.actor.id,r.timer.channel)!=id ||
                 saved.actor.kind!=r.actor.kind) return false;
             if (r.anim.registration) {
                 if (!refs) return false;
@@ -63,14 +71,14 @@ struct DelayedFire {
             }
             std::memcpy(p,&saved,sizeof(saved));p+=sizeof(saved);
         }
-        std::memset(p,0,(limit-n)*sizeof(Saved));
+        std::memset(p,0,(limit-n)*sizeof(Saved)+padding);
         return true;
     }
     bool read(const uint8_t* p,bool restore=false,YR_RebindActorV1 bind=nullptr) noexcept try {
         uint32_t tag,n;
         std::memcpy(&tag,p,4);std::memcpy(&n,p+4,4);p+=8;
         if (tag!=magic || n>limit || (n && !handle)) return false;
-        int prev=0;
+        uint64_t prev=0;
         uint64_t generation=0;
         // Validate all identities and reserved bytes. The enclosing module
         // rolls back every subsystem on any partial binding failure.
@@ -78,22 +86,24 @@ struct DelayedFire {
             Saved v{};
             std::memcpy(&v,p,sizeof(v));p+=sizeof(v);
             const auto& d=v.timer;
-            if (v.actor.id<=prev || unsigned(v.actor.kind)>YR_TECHNO_BUILDING ||
+            const auto identity=key(v.actor.id,d.channel);
+            if (v.actor.id<=0 || unsigned(d.channel)>1 || identity<=prev || unsigned(v.actor.kind)>YR_TECHNO_BUILDING ||
                 d.type<0 || unsigned(d.house)>=32 || d.owner<0 || d.weapon<0 ||
-                unsigned(d.slot)>=slotCount || d.shot<0 || d.start<0 || unsigned(d.duration)>INT_MAX/2 ||
+                unsigned(d.slot)>=slotCount || d.shot<0 || unsigned(d.duration)>INT_MAX/2 ||
+                d.target<0 || (d.target ? unsigned(d.target_kind)>YR_TECHNO_BUILDING : d.target_kind!=-1) ||
                 (v.anim.kind ? v.anim.kind!=YR_REF_ANIM || v.anim.identity<=0 || !refs :
                     v.anim.ordinal || v.anim.identity)) return false;
-            prev=v.actor.id;
+            prev=identity;
             if (!restore) continue;
             Row r{{},{},d};
             if (!bind || bind(v.actor,&r.actor)!=1 || !r.actor.registration || !r.actor.generation ||
-                r.actor.kind!=v.actor.kind || r.actor.id!=prev || (generation && r.actor.generation!=generation)) return false;
+                r.actor.kind!=v.actor.kind || r.actor.id!=v.actor.id || (generation && r.actor.generation!=generation)) return false;
             generation=r.actor.generation;
             if (v.anim.kind && (refs->bind(&v.anim,&r.anim)!=1 || r.anim.id!=v.anim.identity ||
                 r.anim.kind!=YR_REF_ANIM || !r.anim.registration || r.anim.generation!=generation)) return false;
             rows.emplace_hint(rows.end(),prev,r);digest^=word(r);
         }
-        const auto end=p+(limit-n)*sizeof(Saved);
+        const auto end=p+(limit-n)*sizeof(Saved)+padding;
         while (p<end) if (*p++) return false;
         return true;
     } catch (...) {return false;}

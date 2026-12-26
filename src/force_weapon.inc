@@ -70,6 +70,8 @@ void Bind(Policy& p,const Rules& c,const Rules& g,int kind,int index) {
         active|=value>=0;
         return value;
     };
+    t.decloakedNaval=slot("ForceWeapon.Naval.Decloaked");
+    t.disguised=slot("ForceWeapon.Disguised");
     t.cloaked=slot("ForceWeapon.Cloaked");
     t.emp=slot("ForceWeapon.UnderEMP");
     t.defense=slot("ForceWeapon.Defenses");
@@ -165,12 +167,21 @@ int32_t __cdecl Choose(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcep
             !reader.read_pose || reader.read_pose(&ref,YR_TECHNO_ANY_TYPE,&pose)!=YR_TECHNO_OK) return YR_B_PASS;
     } else if(reader.read(&ref,YR_TECHNO_ANY_TYPE,&target)!=YR_TECHNO_OK) return YR_B_PASS;
     if(target.type_index<0 || target.strength<=0 || (target.flags&YR_TECHNO_IN_LIMBO)) return YR_B_PASS;
-    if(t.cloaked>=0) {
+    if(t.cloaked>=0 || t.decloakedNaval>=0 || t.disguised>=0) {
         YR_ActorConditionV1 cond{};
         if(reader.struct_size<offsetof(YR_TechnoReaderV1,read_condition)+sizeof(reader.read_condition) ||
             !reader.read_condition || reader.read_condition(&ref,target.type_index,&cond)!=YR_TECHNO_OK)
             return YR_B_PASS;
-        if(cond.flags&YR_CONDITION_CLOAKED) return emit(t.cloaked);
+        if(t.decloakedNaval>=0 && (cond.flags&YR_CONDITION_UNCLOAKED) &&
+            reader.struct_size>=offsetof(YR_TechnoReaderV1,read_actor_type)+sizeof(reader.read_actor_type) &&
+            reader.read_actor_type) {
+            YR_ActorTypeV1 type{};
+            if(reader.read_actor_type(&ref,target.type_index,&type)!=YR_TECHNO_OK) return YR_B_PASS;
+            if((type.flags&(YR_TRAIT_NAVAL|YR_TRAIT_CLOAKABLE))==(YR_TRAIT_NAVAL|YR_TRAIT_CLOAKABLE))
+                return emit(t.decloakedNaval);
+        }
+        if(t.cloaked>=0 && (cond.flags&YR_CONDITION_CLOAKED)) return emit(t.cloaked);
+        if(t.disguised>=0 && (cond.flags&YR_CONDITION_DISGUISED)) return emit(t.disguised);
         if(t.emp>=0 && (cond.flags&YR_CONDITION_EMP)) return emit(t.emp);
     } else if(t.emp>=0) {
         YR_BActorStateV1 state{};

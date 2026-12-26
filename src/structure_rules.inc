@@ -16,10 +16,8 @@ void BindStructure(State& s,const Rules& c,const Rules& general,int kind,int ind
     const auto key=uint64_t(index)*4+kind;
     p.types.erase(key);
     unsigned bits=0;
-    if (c.flag("AggressiveStance",0)) {
-        bits|=1;
-        if (kind!=YR_TECHNO_BUILDING && c.flag("OpenTopped",0)) bits|=OpenStanceCarrier;
-    }
+    if (c.flag("AggressiveStance",0)) bits|=1;
+    if (kind!=YR_TECHNO_BUILDING && c.flag("OpenTopped",0)) bits|=OpenStanceCarrier;
     if (kind!=YR_TECHNO_BUILDING && c.flag("AttackMove.Aggressive",p.moving)) bits|=2;
     if (kind==YR_TECHNO_BUILDING && c.flag("AggressiveStance.Exempt",0)) bits|=4;
     if (bits) p.types.emplace(key,bits);
@@ -36,7 +34,10 @@ int StructureType(const State& s,const YR_TechnoRefV1& actor,const YR_BHouseV1* 
     if (status!=YR_TECHNO_OK || (info.flags&YR_TECHNO_IN_LIMBO)) return -1;
     const auto& types=s.structures.types;
     const auto it=types.find(uint64_t(info.type_index)*4+actor.kind);
-    return it==types.end() ? 0 : int(it->second);
+    int bits=it==types.end() ? 0 : int(it->second);
+    const int stance=s.stance.api && s.stance.api->read ? s.stance.api->read(&actor):-1;
+    if (stance>=0 && (stance&4)) bits=(bits&~1)|(stance&1);
+    return bits;
 }
 int32_t __cdecl StructureDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept try {
     if (!user || !e || !out || e->struct_size<sizeof(*e) || out->struct_size<sizeof(*out) ||
@@ -46,7 +47,7 @@ int32_t __cdecl StructureDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* o
         (e->owner.generation && e->owner.generation!=e->actor.generation)) return YR_B_PASS;
     const auto& s=*static_cast<State*>(user);
     const auto& p=s.structures;
-    if (!p.bound || !s.reader || !s.reader->read || (p.types.empty() && p.weapon.empty() && p.human<0 && p.ai<0))
+    if (!p.bound || !s.reader || !s.reader->read || (!s.stance.api && p.types.empty() && p.weapon.empty() && p.human<0 && p.ai<0))
         return YR_B_PASS;
     const int own=StructureType(s,e->actor,e->instance ? &e->owner : nullptr);
     const int target=StructureType(s,e->target);
@@ -61,11 +62,11 @@ int32_t __cdecl StructureDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* o
             link.present!=1 || link.ref.generation!=e->actor.generation || link.ref.id<=0 ||
             link.ref.id==e->actor.id || link.ref.id==e->target.id) return YR_B_PASS;
         const int carrier=StructureType(s,link.ref);
-        if (carrier<0 || !(carrier&OpenStanceCarrier)) return YR_B_PASS;
+        if (carrier<0 || !(carrier&OpenStanceCarrier) || !(carrier&1)) return YR_B_PASS;
         if (!(target&4)) {out->value=1;return YR_B_SET;}
     } else if (!(target&4)) {
         bool aggressive=(own&1)!=0;
-        if (!p.types.empty() && e->actor.kind!=YR_TECHNO_BUILDING) {
+        if (e->actor.kind!=YR_TECHNO_BUILDING) {
             // Resolve the actual transport chain at selection, never cache
             // a boarding relationship across a transfer or restore.
             auto subject=e->actor;
@@ -75,6 +76,9 @@ int32_t __cdecl StructureDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* o
                 YR_ActorLinkV1 link{};
                 if (s.reader->read_link(&subject,YR_LINK_TRANSPORTER,&link)!=YR_TECHNO_OK) {
                     aggressive=false;break;
+                }
+                if (!link.present) {
+                    if (s.reader->read_link(&subject,YR_LINK_ATTACHMENT_PARENT,&link)!=YR_TECHNO_OK) break;
                 }
                 if (!link.present) break;
                 if (link.ref.generation!=subject.generation || link.ref.id==subject.id) return YR_B_PASS;

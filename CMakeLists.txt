@@ -20,6 +20,8 @@ if(YRPP_S1_PROBE)
     target_compile_definitions(yr_phobos PRIVATE YRPP_S1_PROBE)
 endif()
 target_compile_features(yr_phobos PRIVATE cxx_std_20)
+# Combined simulation policy generates more COFF sections than the short format permits.
+set_property(SOURCE src/simulation_rules.cpp APPEND PROPERTY COMPILE_OPTIONS /bigobj)
 target_sources(yr_phobos PRIVATE src/cargo_runtime.cpp src/passenger_rules.cpp src/scale_runtime.cpp src/simulation_rules.cpp src/unit_plans.cpp src/directional_armor.cpp src/shield_policy.cpp)
 target_sources(yr_phobos PRIVATE src/attach_effect.cpp src/building_policy.cpp src/rule_views.cpp src/phase3_rules.cpp)
 target_include_directories(yr_phobos PRIVATE "${YR_SDK}")

@@ -41,7 +41,9 @@ struct HitOrders {
         double chance{},above{},below{};
         std::string warhead;
         int damage{};
-        bool full{},perTarget{};
+        bool full{},perTarget{},power{},suppress{},onTarget{},createAll{},pick{};
+        int targets{},houses{};
+        std::vector<std::string> active,animations;
     };
     struct Ability {unsigned immune{},boost{};double multiplier=1.;};
     std::unordered_map<int,Crit> crits;
@@ -49,8 +51,15 @@ struct HitOrders {
     bool critInvalid{},hasBoost{};
     struct Detonation {std::string name;int damage;uint32_t action;};
     std::unordered_map<int,Detonation> detonations;
-    struct Extra {int index,damage{};bool full{};};
-    struct ExtraPlan {std::vector<Extra> rows;double chance=-1.;bool dummy{};};
+    struct Extra {int index,damage{};bool full{};PhobosScale::Hit filter{};};
+    struct ExtraPlan {
+        std::vector<Extra> rows;
+        std::vector<YR_BExtraRowV1> entries;
+        std::vector<uint32_t> weights;
+        std::vector<double> rolls;
+        YR_BExtraPlanV1 view{};
+        double chance=-1.;bool dummy{},advanced{};
+    };
     std::unordered_map<int,ExtraPlan> extras;
     struct Shot {std::string name;unsigned kinds{},houses=15;int damage{};};
     struct Pair {Shot atVictim,atSource;};
@@ -59,7 +68,7 @@ struct HitOrders {
     std::unordered_map<uint64_t,std::unordered_set<std::string>> suppression;
     std::unordered_map<uint64_t,Death> pending;
     int frame=-1;
-    uint64_t handler{},killed{},generation{};
+    uint64_t handler{},killed{},generation{},extraStage{};
     std::unordered_map<std::string,int> supers;
     std::unordered_map<int,Rule> rules;
     YR_BPayloadV1 actions[YR_B_MAX_ACTIONS]{};

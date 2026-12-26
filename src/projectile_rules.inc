@@ -1,4 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// VISUAL_ENDPOINT has no actor generation or live projectile. Use the
+// borrowed weapon name only for this lookup, including in slot zero.
+int32_t __cdecl ScatterEndpoint(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept {
+    if (!user || !e || !out || e->struct_size<sizeof(*e) || out->struct_size<sizeof(*out) ||
+        e->stage!=YR_B_VISUAL_ENDPOINT || e->kind<YR_B_END_LASER || e->kind>YR_B_END_BEAM ||
+        e->type_index<0 || e->data.flight.weapon!=e->type_index || !e->data.flight.weapon_name) return YR_B_PASS;
+    auto& s=*static_cast<State*>(user);
+    auto& scatter=s.visualScatter;
+    if (!s.runs.ready || scatter.weapons.empty() || !scatter.weapons.contains(e->data.flight.weapon_name))
+        return YR_B_PASS;
+    const int radius=scatter.low+int(scatter.next()%uint32_t(scatter.high-scatter.low+1));
+    const double angle=double(scatter.next())*(6.283185307179586/4294967296.);
+    out->value=1;
+    out->dx=int(std::lround(std::cos(angle)*radius));
+    out->dy=int(std::lround(std::sin(angle)*radius));
+    return YR_B_SET;
+}
+
 // Included after CombatOrdinal. Scene() lacks an owner, so resolve the
 // live projectile first. Heap IDs must not be treated as catalog indices.
 int32_t __cdecl ProjectileDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept {
@@ -104,7 +122,31 @@ int32_t __cdecl ProjectileDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* 
         const auto it=r.profiles.find(CombatOrdinal(s,*e,YR_TYPE_BULLET,e->type_index));
         if (e->stage==YR_B_SPLIT_TARGETS) {
             if (e->data.flight.weapon<0 || e->data.flight.warhead<0) return YR_B_PASS;
+            if (e->kind==YR_B_SPLIT_CELLS) {
+                if (it==r.profiles.end() || !it->second.airCells) return YR_B_PASS;
+                out->count=YR_B_SPLIT_OPTIONS;
+                out->value=it->second.airCells;
+                return YR_B_SET;
+            }
+            if (e->kind==YR_B_SPLIT_FILTER) {
+                if (!s.runs.ready || !s.weaponFilter.checkTarget || !WeaponFilter::Pair(*e)) return YR_B_PASS;
+                const int weapon=CombatOrdinal(s,*e,YR_TYPE_WEAPON,e->data.flight.weapon);
+                const auto rule=s.weaponFilter.rules.find(weapon);
+                if (rule==s.weaponFilter.rules.end() || !rule->second.filter ||
+                    !WeaponFilter::Denied(s,*e,rule->second)) return YR_B_PASS;
+                out->value=0;
+                return YR_B_SET;
+            }
+            if (e->kind!=-1) return YR_B_PASS;
             out->value=it!=r.profiles.end() && it->second.weaponSplit ? 2 : 1;
+            if (it!=r.profiles.end() && it->second.splitRadius>=0) {
+                const auto& p=it->second;
+                out->count=YR_B_SPLIT_OPTIONS | (p.cylindrical ? YR_B_SPLIT_CYLINDRICAL : 0) |
+                    (p.repeat ? YR_B_SPLIT_REPEAT : 0);
+                out->dx=p.splitRadius;
+                out->dy=p.cellRange;
+                out->vx=p.acceptSelf;
+            }
             return YR_B_SET;
         }
         const auto& f=e->data.fragment;
@@ -133,13 +175,17 @@ int32_t __cdecl ProjectileDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* 
     const auto it=r.profiles.find(s.ops->asset(generation,YR_TYPE_BULLET,nullptr,e->type_index));
     if (it==r.profiles.end()) return YR_B_PASS;
     const auto& p=it->second;
+    if (e->stage==YR_B_SHRAPNEL) {
+        const bool spawn=e->current || (e->data.scene.layer<0 ? p.ground : p.building);
+        out->value=int(spawn)|(p.ignoreHitBuildings ? 2 : 0);
+        return YR_B_SET;
+    }
     if (e->stage==YR_B_CLUSTER_RANGE && e->data.scene.frame>=0 && p.cluster>=0) {
         out->value=p.cluster;return YR_B_STOP;
     }
     if (e->stage==YR_B_BEAM && p.depth) out->value=p.depth;
     else if (e->stage==YR_B_PROJECTILE_PALETTE && p.anim) out->value=1;
     else if (e->stage==YR_B_VOXEL_PALETTE && p.firer && e->data.scene.palette>=0) out->value=e->data.scene.palette;
-    else if (e->stage==YR_B_SHRAPNEL && !e->current && (e->data.scene.layer<0 ? p.ground : p.building)) out->value=1;
     else if (e->stage==YR_B_HOME && p.remember) out->value=1;
     else if (e->stage==YR_B_RESOURCE && p.altitude>=0) out->value=p.altitude;
     else if (e->stage==YR_B_GRAVITY && p.gravity!=INT_MIN) out->value=p.gravity;

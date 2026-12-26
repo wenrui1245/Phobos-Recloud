@@ -46,7 +46,7 @@ struct Art {
     Art(Art&&) noexcept=default;
     Art& operator=(Art&&) noexcept=default;
 };
-std::map<std::string,Art,CaseLess> shieldArt,warheadArt;
+std::map<std::string,Art,CaseLess> shieldArt,warheadArt,attachTypes,removeTypes;
 void loadArt(const PhobosRules::Rules& src,const char* key,decltype(shieldArt)& index) {
     using namespace YRpp::Ini;
     if (auto it=index.find(src.section);it!=index.end()) index.erase(it);
@@ -216,7 +216,7 @@ int32_t __cdecl inherit(const char* shield,const char* carrier,int32_t current) 
 bool failed{};
 int32_t __cdecl begin(const YR_SidebarConfigV2* cfg,YR_ListEntriesV1 values) noexcept {
     registered.clear();immune.clear();byName.clear();policies.clear();inheritance.clear();defaultWeapons.clear();
-    shieldArt.clear();warheadArt.clear();
+    shieldArt.clear();warheadArt.clear();attachTypes.clear();removeTypes.clear();
     failed=false;
     if (!cfg || !cfg->read || !values) return 0;
     auto visit=[](void* ctx,const char* name) noexcept {
@@ -244,13 +244,13 @@ int32_t __cdecl begin(const YR_SidebarConfigV2* cfg,YR_ListEntriesV1 values) noe
     if (failed) registered.clear();
     return !registered.empty();
 }
-int32_t __cdecl bindSigned(const YR_SidebarConfigV2* cfg,const char* type,YR_ShieldRuleV1* out) noexcept {
+int32_t __cdecl named(const YR_SidebarConfigV2* cfg,const char* type,YR_ShieldRuleV1* out) noexcept {
     if (!cfg || !cfg->read || !type || !*type || !out) return 0;
     auto& r=*out;
     r={};
     using PhobosRules::Rules;
-    if (Rules{*cfg,type}.text("ShieldType",r.name)!=PhobosRules::Result::Applied ||
-        !registered.contains(r.name)) return 0;
+    if (strlen(type)>=sizeof r.name || !registered.contains(type)) return 0;
+    strcpy_s(r.name,type);
     const Rules profile{*cfg,r.name};
     r.maximum=profile.number("Strength",0,0,INT32_MAX);
     if (!r.maximum) return 0;
@@ -265,6 +265,43 @@ int32_t __cdecl bindSigned(const YR_SidebarConfigV2* cfg,const char* type,YR_Shi
     r.offset=std::clamp(profile.number("BracketDelta",0,INT32_MIN,INT32_MAX),-128,128);
     return 1;
 }
+int32_t __cdecl bindSigned(const YR_SidebarConfigV2* cfg,const char* type,YR_ShieldRuleV1* out) noexcept {
+    if (!cfg || !cfg->read || !type || !*type || !out) return 0;
+    char name[128]{};
+    if (PhobosRules::Rules{*cfg,type}.text("ShieldType",name)!=PhobosRules::Result::Applied) return 0;
+    return named(cfg,name,out);
+}
+int32_t __cdecl idle(const YR_SidebarConfigV2* cfg,const char* name,PH_ShieldIdleV1* out) noexcept {
+    if (!cfg || !cfg->read || !name || !out || !registered.contains(name)) return 0;
+    *out={};
+    const PhobosRules::Rules src{*cfg,name};
+    src.text("IdleAnim",out->animation);
+    char action[32]{};
+    src.text("IdleAnim.TemporalAction",action);
+    out->temporal_action=!*action || !_stricmp(action,"hides") ? 1 :
+        !_stricmp(action,"temporal") ? 2 : !_stricmp(action,"paused") ? 3 :
+        !_stricmp(action,"pausedtemporal") ? 4 : 0;
+    return 1;
+}
+int32_t __cdecl edit(const YR_SidebarConfigV2* cfg,const char* name,PH_ShieldEditV1* out) noexcept try {
+    if (!cfg || !cfg->read || !name || !out) return 0;
+    *out={};
+    const PhobosRules::Rules src{*cfg,name};
+    loadArt(src,"Shield.AttachTypes",attachTypes);
+    loadArt(src,"Shield.RemoveTypes",removeTypes);
+    if (auto i=attachTypes.find(name);i!=attachTypes.end()) {
+        out->attach=i->second.view.data(); out->attach_count=uint32_t(i->second.view.size());
+    }
+    if (auto i=removeTypes.find(name);i!=removeTypes.end()) {
+        out->remove=i->second.view.data(); out->remove_count=uint32_t(i->second.view.size());
+    }
+    out->remove_all=src.flag("Shield.RemoveAll",0);
+    out->replace_only=src.flag("Shield.ReplaceOnly",0);
+    out->replace_nonrespawning=src.flag("Shield.ReplaceNonRespawning",0);
+    out->inherit_state=src.flag("Shield.InheritStateOnReplace",0);
+    out->minimum_delay=src.number("Shield.MinimumReplaceDelay",0,0,INT32_MAX);
+    return out->attach_count || out->remove_count || out->remove_all;
+} catch (...) {return 0;}
 // Older callers reject an entire shield profile if its heal is negative.
 int32_t __cdecl bind(const YR_SidebarConfigV2* cfg,const char* type,YR_ShieldRuleV1* out) noexcept {
     if (!bindSigned(cfg,type,out)) return 0;
@@ -273,8 +310,8 @@ int32_t __cdecl bind(const YR_SidebarConfigV2* cfg,const char* type,YR_ShieldRul
 }
 }
 extern "C" const YR_ShieldPolicyV1* PhobosShieldAPI() {
-    static const PH_ShieldSignedV1 api{
-        {{{{{{sizeof(api),begin,bind},PhobosRules::bind_defense},warhead,impact},inherit},fracture},breakArt},
-        bindSigned};
-    return &api.base.base.base.base.base.base;
+    static const PH_ShieldRuntimeV1 api{
+        {{{{{{{sizeof(api),begin,bind},PhobosRules::bind_defense},warhead,impact},inherit},fracture},breakArt},
+            bindSigned},edit,named,idle};
+    return &api.base.base.base.base.base.base.base;
 }

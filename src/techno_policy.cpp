@@ -431,6 +431,21 @@ int32_t __cdecl TypePlan(const YR_BindSourceV1* src,const char* id,int32_t kind,
         return src->number(src->context,YR_RULE_VALUE,id,key,YR_INTEGER,fallback);
     };
     PH_TypePlanV1 p{sizeof(p)};
+    if (out->struct_size>=sizeof(PH_DeployArtPlanV1)) {
+        auto& art=*reinterpret_cast<PH_DeployArtPlanV1*>(out);
+        art.deploy_art_present=0;
+        art.deploying_anims[0]=0;
+        if (kind==YR_TECHNO_UNIT && (facts&PH_FACT_SIMPLE)) {
+            art.keep_visible=flag(id,"DeployingAnim.KeepUnitVisible",0);
+            art.reverse_undeploy=flag(id,"DeployingAnim.ReverseForUndeploy",1);
+            art.use_unit_drawer=flag(id,"DeployingAnim.UseUnitDrawer",1);
+            if (unsigned(art.keep_visible|art.reverse_undeploy|art.use_unit_drawer)<=1) {
+                art.deploy_art_present=1;
+                if (src->text) src->text(src->context,YR_RULE_VALUE,id,"DeployingAnims",
+                    art.deploying_anims,sizeof(art.deploying_anims));
+            }
+        }
+    }
     if (facts&PH_FACT_GATTLING) {
         const int below=number("RateDown.Cover.AmmoBelow",-2);
         const int rate=number("RateDown.Cover.Value",0);

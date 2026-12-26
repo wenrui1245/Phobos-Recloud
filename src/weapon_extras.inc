@@ -16,6 +16,7 @@ void BindExtras(WeaponExtras& x,const Rules& c,const Rules& g,const Rules& damag
         x.suppress=(!g.flag("Explodes.KillPassengers",1) ? 1u : 0u) |
             (!g.flag("Explodes.DuringBuildup",1) ? 2u : 0u) |
             (!damage.flag("FireDeathWeaponOnCrushed",0) ? 4u : 0u);
+        x.globalDeathDamage=damage.flag("UseGlobalDeathWeaponDamage",0)!=0;
         x.ready=true;
     }
     if (!x.death) return;
@@ -30,6 +31,9 @@ void BindExtras(WeaponExtras& x,const Rules& c,const Rules& g,const Rules& damag
 }
 void BindExtraWeapon(WeaponExtras& x,const Rules& w,int index) {
     if (!x.ready || (!x.marker && !x.ambient)) return;
+    char ambient[128]{};
+    if (w.text("AmbientDamage.Warhead",ambient)==Result::Applied && *ambient) x.ambientWarheads.insert_or_assign(index,ambient);
+    else x.ambientWarheads.erase(index);
     const int mask=MarkerMask(w,"IvanBomb.Visibility",x.visibility);
     const bool ignore=w.flag("AmbientDamage.IgnoreTarget",x.ignore)!=0;
     if (mask!=x.visibility || ignore!=x.ignore) x.weapons.insert_or_assign(index,WeaponExtras::Weapon{mask,ignore});
@@ -42,6 +46,10 @@ int32_t __cdecl ExtraDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* out) 
     if (!x.ready) return YR_B_PASS;
     if (e->stage==YR_B_DEATH_GATE) {
         if (!e->actor.registration || e->actor.kind>YR_TECHNO_BUILDING || e->type_index<0) return YR_B_PASS;
+        if (e->kind==YR_B_DEATH_GLOBAL_DAMAGE) {
+            if (!x.globalDeathDamage) return YR_B_PASS;
+            out->value=1;return YR_B_SET;
+        }
         const auto it=x.exceptions.find(uint64_t(e->type_index)*4+e->actor.kind);
         const auto flags=it==x.exceptions.end() ? x.suppress : it->second;
         if (e->kind==YR_B_DEATH_CRUSHED) {

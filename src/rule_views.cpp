@@ -229,6 +229,26 @@ int32_t __cdecl placement_rules(const YR_SidebarConfigV2* cfg, const char* secti
     if (ReadField(*cfg, section, "CanBeBuiltOn", YR_INI_RULES, YR_INI_MAP, out->can_be_built_on)) out->present |= 1u << 0;
     if (ReadField(*cfg, section, "ExtraBaseNormal", YR_INI_RULES, YR_INI_MAP, out->extra_base_normal)) out->present |= 1u << 1;
     if (ReadField(*cfg, section, "ExtraBaseForAllyBuilding", YR_INI_RULES, YR_INI_MAP, out->extra_base_for_ally_building)) out->present |= 1u << 2;
+    if (bytes>=offsetof(PH_DeployPlacementV1,can_build_under_units)+sizeof(uint32_t)) {
+        auto& placement=*reinterpret_cast<PH_DeployPlacementV1*>(out);
+        placement.can_build_under_units=0;
+        if (ReadField(*cfg,section,"CanBuildUnderUnits",YR_INI_RULES,YR_INI_MAP,placement.can_build_under_units))
+            out->present|=1u<<9;
+    }
+    // Keep the F140 prefix usable by hosts offering only that older size.
+    constexpr auto limboOffset=offsetof(PH_DeployPlacementV1,limbo_build);
+    if (bytes>=limboOffset+sizeof(uint32_t)) {
+        auto& placement=*reinterpret_cast<PH_DeployPlacementV1*>(out);
+        placement.limbo_build=0;
+        if (ReadField(*cfg,section,"LimboBuild",YR_INI_RULES,YR_INI_MAP,placement.limbo_build))
+            out->present|=1u<<10;
+    }
+    if (bytes>=offsetof(PH_DeployPlacementV1,limbo_build_id)+sizeof(int32_t)) {
+        auto& placement=*reinterpret_cast<PH_DeployPlacementV1*>(out);
+        placement.limbo_build_id=-1;
+        if (ReadField(*cfg,section,"LimboBuildID",YR_INI_RULES,YR_INI_MAP,placement.limbo_build_id))
+            out->present|=1u<<11;
+    }
     if (bytes >= sizeof(PH_DeployFormsV1)) {
         auto& forms=*reinterpret_cast<PH_DeployFormsV1*>(out);
         forms.land[0]=forms.water[0]=0;
@@ -381,6 +401,25 @@ int32_t __cdecl entry_style(const YR_SidebarConfigV2* cfg, const char* section, 
         if (ReadField(*cfg,section,"LowDeployPriority",YR_INI_RULES,YR_INI_MAP,filters.low_deploy)) out->present|=4;
         if (ReadField(*cfg,section,"HighDeployPriority",YR_INI_RULES,YR_INI_MAP,filters.high_deploy)) out->present|=8;
         if (ReadField(*cfg,section,"DeployForbidTypes",YR_INI_RULES,YR_INI_MAP,filters.forbid)) out->present|=16;
+    }
+    if (bytes>=sizeof(PH_EntryCameoV1)) {
+        auto& cameo=*reinterpret_cast<PH_EntryCameoV1*>(out);
+        cameo.always_exist=0;cameo.should_count=UINT32_MAX;cameo.statistics=0;
+        cameo.override_types[0]=cameo.count_types[0]=cameo.count_water_types[0]=0;
+        ReadField(*cfg,"AudioVisual","Cameo.AlwaysExist",YR_INI_RULES,YR_INI_MAP,cameo.always_exist);
+        ReadField(*cfg,section,"Cameo.AlwaysExist",YR_INI_RULES,YR_INI_MAP,cameo.always_exist);
+        ReadField(*cfg,section,"Cameo.ShouldCount",YR_INI_RULES,YR_INI_MAP,cameo.should_count);
+        ReadField(*cfg,"Phobos","ShowBuildingStatistics",YR_INI_PLAYER,YR_INI_PLAYER,cameo.statistics);
+        ReadField(*cfg,section,"Cameo.OverrideTechnos",YR_INI_RULES,YR_INI_MAP,cameo.override_types);
+        // Alternative foundation forms are counted when the main form is not credited.
+        int32_t extra=0,main=1;
+        ReadField(*cfg,section,"PlaceBuilding.Extra",YR_INI_RULES,YR_INI_MAP,extra);
+        ReadField(*cfg,section,"PlaceBuilding.CountAsMain",YR_INI_RULES,YR_INI_MAP,main);
+        if (extra && !main) {
+            ReadField(*cfg,section,"PlaceBuilding.OnLand",YR_INI_RULES,YR_INI_MAP,cameo.count_types);
+            ReadField(*cfg,section,"PlaceBuilding.OnWater",YR_INI_RULES,YR_INI_MAP,cameo.count_water_types);
+        }
+        out->present|=32;
     }
     return out->present ? 1 : 0;
 }

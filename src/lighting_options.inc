@@ -19,6 +19,9 @@ void Bind(State& s,const Rules& c,int kind,int index) noexcept {
         if (!l.bound) {
             const Rules av{c.ini,"AudioVisual"};
             l.rgb8=av.flag("ColorAddUse8BitRGB",0)!=0;
+            l.fixedVoxel=av.flag("UseFixedVoxelLighting",-1);
+            l.smudgeInterval=av.number("SmudgeUpdateTime",0,0,INT_MAX);
+            l.altitude.bind(c.ini);
             l.force=int(1000*av.real("ForceShield.ExtraTintIntensity",0,-4,4));
             l.iron=int(1000*av.real("IronCurtain.ExtraTintIntensity",0,-4,4));
             l.base.level=av.number("CombatLightDetailLevel",-1,0,INT_MAX);
@@ -61,7 +64,11 @@ int32_t __cdecl Event(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept
     const auto& s=*static_cast<const State*>(user);
     const auto& l=s.lighting;
     if (!l.bound) return YR_B_PASS;
+    if (e->stage==YR_B_SMUDGE_STAMP && s.smudgeStamp && e->kind==8) {
+        out->value=l.smudgeInterval;return YR_B_SET;
+    }
     if (e->stage==YR_B_ART_LOCAL && s.localArt) {
+        if (e->kind==8 && l.fixedVoxel>=0) {out->value=l.fixedVoxel;return YR_B_SET;}
         if (e->kind>=3 && e->kind<=6 && l.direction) {
             out->value=e->kind==3 ? 1 : l.light[e->kind-4];return YR_B_SET;
         }

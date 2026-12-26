@@ -51,7 +51,7 @@ struct Switches {
     void reset() noexcept {shown=defaults;}
     void bind(const YR_SidebarConfigV2& cfg) {
         const auto player=[&](const char* name,Display bit) {
-            uint32_t value{};
+            uint32_t value=bit==Range ? uint32_t(YRpp::Ini::RulesFlag(cfg,"AudioVisual","ShowDesignatorRange",false)):0;
             YRpp::Ini::Read<32>(cfg,"Phobos",name,YR_INI_PLAYER,YR_INI_PLAYER,
                 [&](auto text){return YRpp::Ini::Boolean(text,value);});
             return value ? int(bit) : 0;

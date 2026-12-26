@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <string>
 #include <unordered_set>
+#include <vector>
 #include <unordered_map>
 
 namespace PhobosDisplay {
@@ -29,7 +30,8 @@ inline CountReader CountCallback(const YR_BOperationsV1* ops) noexcept {
     return ops && ops->struct_size>=bytes ? ops->prerequisite : nullptr;
 }
 struct Art {
-    char missing[64]{},overlay[64]{"pips.shp"};
+    char selected[4][64]{};
+    char missing[64]{},overlay[64]{"pips.shp"},overlayPalette[64]{};
     std::array<int32_t,4> frames{-1,-1,-1,-1};
     bool customPalette{},fourFrames{};
     std::unordered_map<uint64_t,std::array<char,64>> grey;
@@ -60,9 +62,19 @@ struct Art {
             });
         };
         asset("MissingCameo",missing,true);
+        asset("SelectedVehicleMissingPCX",selected[YR_TECHNO_UNIT],true);
+        asset("SelectedInfantryMissingPCX",selected[YR_TECHNO_INFANTRY],true);
+        asset("SelectedAircraftMissingPCX",selected[YR_TECHNO_AIRCRAFT],true);
+        asset("SelectedBuildingMissingPCX",selected[YR_TECHNO_BUILDING],true);
         asset("Cameo.OverlayShapes",overlay,false);
         YRpp::Ini::Read<128>(c,"AudioVisual","Cameo.OverlayPalette",YR_INI_RULES,YR_INI_MAP,
-            [&](std::string_view v){customPalette=!clear(v) && !equal(v,"palette.pal");return true;});
+            [&](std::string_view v){
+                if (clear(v) || equal(v,"palette.pal")) {customPalette=false;overlayPalette[0]=0;return true;}
+                if (v.size()<5 || v.size()>=sizeof(overlayPalette) || v.find_first_of("/\\:*?\"<>|\r\n\t")!=v.npos ||
+                    !equal(v.substr(v.size()-4),".pal")) return false;
+                if (!PhobosRules::Text::ParseName(v,overlayPalette)) return false;
+                customPalette=true;return true;
+            });
         YRpp::Ini::Read<128>(c,"AudioVisual","Cameo.OverlayFrames",YR_INI_RULES,YR_INI_MAP,
             [&](std::string_view v){
                 std::array<int32_t,4> pending{-1,-1,-1,-1};
@@ -90,6 +102,21 @@ struct Art {
         if (!e || e->struct_size<sizeof(*e) || e->stage!=YR_B_CAMEO ||
             !r || r->struct_size<sizeof(*r) || e->original || e->current || e->type_index<0)
             return YR_B_PASS;
+        // Optional selected-panel PCX. The host still tries the global
+        // fallback if the requested surface cannot actually be loaded.
+        if (e->kind==5) {
+            if (!e->instance && *missing) {
+                r->value=1;r->shape_file=missing;r->count=0;
+                return YR_B_SET;
+            }
+            const int family=e->instance==40 ? YR_TECHNO_UNIT : e->instance==16 ? YR_TECHNO_INFANTRY :
+                e->instance==3 ? YR_TECHNO_AIRCRAFT : e->instance==7 ? YR_TECHNO_BUILDING : -1;
+            if (family<0) return YR_B_PASS;
+            const std::string_view name=selected[family];
+            if (name.size()<5 || !equal(name.substr(name.size()-4),".pcx")) return YR_B_PASS;
+            r->value=1;r->shape_file=selected[family];r->count=0;
+            return YR_B_SET;
+        }
         const char* file=missing;
         int frame=0;
         if (e->kind) {
@@ -108,7 +135,7 @@ struct Art {
             // Only building cards receive 3/4. Their type RTTI (7) and
             // per-family index are distinct, as in radar_rules.inc.
             if (unsigned(e->position.x)>1 || unsigned(e->position.y)>1 ||
-                customPalette || !*overlay) return YR_B_PASS;
+                !*overlay) return YR_B_PASS;
             file=overlay;
             if (e->kind==2 && e->position.x) {
                 // The fourth entry overrides the third even when negative.
@@ -133,12 +160,13 @@ struct Art {
         }
         if (!*file || frame<0) return YR_B_PASS;
         r->value=1;r->shape_file=file;r->count=uint32_t(frame);
+        if (e->kind>=2 && customPalette && *overlayPalette) r->palette_file=overlayPalette;
         return YR_B_SET;
     }
 };
 
 // The page exists only during the host call. Do not touch the simulation
-// generator or seed the CRT. A reservoir avoids saving a second list.
+// generator or seed the CRT. Keep the same reservoir choice for legacy hosts.
 inline void LoadingNote(const YR_BEventV1& e,uint64_t seed) noexcept try {
     if (e.struct_size<sizeof(e) || e.stage!=YR_B_UI_OPTION || e.kind!=YR_B_UI_LOADING_NOTE ||
         e.position.x<32 || e.position.y<36) return;
@@ -150,6 +178,8 @@ inline void LoadingNote(const YR_BEventV1& e,uint64_t seed) noexcept try {
     YRpp::Ini::Read<32>(c,"Basic","UseMapTipsOnly",YR_INI_MAP,YR_INI_MAP,
         [&](auto v){return YRpp::Ini::Boolean(v,only);});
     char selected[32]{};
+    std::vector<std::string> sequence;
+    size_t first=0;
     std::unordered_set<std::string> known;
     auto gather=[&](uint32_t layer,const char* section) {
         // Contiguous Tip0..Tip1023. Stop at the first absent/invalid label.
@@ -162,11 +192,13 @@ inline void LoadingNote(const YR_BEventV1& e,uint64_t seed) noexcept try {
                 std::string folded(v);
                 for (char& ch:folded) if (ch>='a' && ch<='z') ch-=32;
                 if (!known.emplace(std::move(folded)).second) return true;
+                if (e.position.z==1) sequence.emplace_back(v);
                 seed+=0x9e3779b97f4a7c15ULL;
                 auto n=seed;
                 n=(n^(n>>30))*0xbf58476d1ce4e5b9ULL;
                 n=(n^(n>>27))*0x94d049bb133111ebULL;
                 if ((n^(n>>31))%known.size()==0) {
+                    first=known.size()-1;
                     std::memcpy(selected,v.data(),v.size());
                     selected[v.size()]=0;
                 }
@@ -188,6 +220,11 @@ inline void LoadingNote(const YR_BEventV1& e,uint64_t seed) noexcept try {
     });
     YRpp::Ini::Read<32>(c,"General","TipBarTwoLines",YR_INI_RULES,YR_INI_RULES,
         [&](auto v){return YRpp::Ini::Boolean(v,two);});
-    p.stage(selected,(std::min)(width,e.position.x),two && e.position.y>=56 ? 2 : 1);
+    width=(std::min)(width,e.position.x);
+    const int lines=two && e.position.y>=56 ? 2 : 1;
+    if (!p.stage(selected,width,lines)) return;
+    // z=1 advertises a playlist. Copy each unique key once during page setup.
+    for (size_t i=1;i<sequence.size();++i)
+        if (!p.stage(sequence[(first+i)%sequence.size()].c_str(),width,lines)) break;
 } catch (...) {} // a missing hint must never prevent loading
 }

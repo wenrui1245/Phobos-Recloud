@@ -61,6 +61,9 @@ int32_t __cdecl LocalSelection(void* user,const YR_BEventV1* e,YR_BReplyV1* out)
     const auto& k=e->data.input;
     if (!k.key || (k.key&k.modifiers) || k.count>4096 || (k.count && !k.selection)) return YR_B_PASS;
     const auto key=k.key|k.modifiers;
+    if (local.inspectorKey && key==local.inspectorKey) {
+        local.inspector=!local.inspector;out->value=YR_B_REPLACE;out->count=0;out->selection=nullptr;return YR_B_SET;
+    }
     const bool idle=key==local.idle,captured=key==local.captured,one=key==local.one,five=key==local.five;
     const int selections=int(idle)+int(captured)+int(one)+int(five);
     auto& input=static_cast<State*>(user)->input;

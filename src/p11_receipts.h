@@ -6,7 +6,8 @@
 #include <vector>
 
 namespace PhobosIncome {
-// Offline owner-only presentation. Actual deltas arrive after commit.
+// Offline presentation. Actual deltas arrive after commit; audience is checked
+// against the host-authorized visible marker at paint time.
 // The local object service is mandatory for transfer-away-and-back,
 // temporary removal and restore invalidation even without an intervening draw.
 struct Receipts {
@@ -68,19 +69,19 @@ struct Receipts {
         if (!watching || !generation || sites.enabled.empty() || e.struct_size<sizeof(e) ||
             e.stage!=YR_B_SETTLED || e.actor.kind!=YR_TECHNO_BUILDING || !e.actor.registration ||
             e.actor.generation!=generation || e.owner.generation!=generation || e.tick<0 ||
-            (e.kind!=YR_B_SETTLED_ORE && e.kind!=YR_B_SETTLED_GRIND) || !e.original) return;
+            (e.kind!=YR_B_SETTLED_ORE && e.kind!=YR_B_SETTLED_GRIND && e.kind!=YR_B_SETTLED_REPAIR) || !e.original) return;
         const auto key=e.actor.registration;
         int type=-1;
         const auto* style=sites.resolve(e,reader,&type);
         YR_SessionInfoV1 session{};
         YR_OwnerInfoV1 owner{};
-        if (!style || !(style->audience&1) ||
+        if (!style || !style->audience ||
             reader->struct_size<offsetof(YR_TechnoReaderV1,read_session)+sizeof(reader->read_session) ||
             !reader->read_session || !reader->read_owner ||
             reader->read_session(&session)!=YR_TECHNO_OK || session.generation!=generation ||
-            session.local_id!=e.owner.id || session.local_slot!=e.owner.slot || session.local_slot<0 ||
-            reader->read_owner(&e.actor,&owner)!=YR_TECHNO_OK || owner.id!=session.local_id ||
-            owner.slot!=session.local_slot || (owner.flags&YR_OWNER_DEFEATED) ||
+            session.local_slot<0 ||
+            reader->read_owner(&e.actor,&owner)!=YR_TECHNO_OK || owner.id!=e.owner.id ||
+            owner.slot!=e.owner.slot || (owner.flags&YR_OWNER_DEFEATED) ||
             (!style->allowAI && !(owner.flags&YR_OWNER_HUMAN_CONTROL))) {
             windows.erase(key);
             return;
@@ -102,7 +103,7 @@ struct Receipts {
         const auto& w=it->second;
         const auto& m=e.data.marker;
         if (e.owner.generation!=generation || e.owner.id!=w.owner || e.actor.id!=w.id || e.tick<w.last ||
-            !(m.flags&YR_B_MARKER_OWN) || (m.flags&YR_B_MARKER_OBSERVER) || m.strength<=0 ||
+            m.strength<=0 ||
             w.slots.empty() || e.tick>w.slots[w.head].due+Life) {
             windows.erase(it);return;
         }
@@ -115,6 +116,8 @@ struct Receipts {
         const auto style=sites.enabled.find(w.type);
         if (style==sites.enabled.end()) {windows.erase(it);return;}
         const auto& b=style->second;
+        const unsigned relation=m.flags&YR_B_MARKER_OWN ? 1 : m.flags&YR_B_MARKER_ALLY ? 2 : 4;
+        if (!(m.flags&YR_B_MARKER_OBSERVER) && !(b.audience&relation)) return;
         // Only the visible building's unexpired receipts. The host grants
         // this marker after fog, disguise, hidden and lifetime checks.
         unsigned n=w.head;
