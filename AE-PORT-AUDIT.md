@@ -2,7 +2,7 @@
 
 对照 [官方 develop 45f9dc17](https://github.com/Phobos-developers/Phobos/tree/45f9dc1718f9c507d0f5fc23b813b3c47a53e387/src) 和本地 Mix c88edc51。x64 以含本轮修复的工作区源码为准，未做游戏回归。
 
-官方核心和直接相关标签共 119 项，已接入 61 项，部分 5 项，缺失 53 项。已接入表示存在解析和对应的运行逻辑，未验证也计入。部分表示只能走某些入口或只影响显示。缺失表示未定位到对应的 AE 实现。每个标签算一项，编号偏移按模板计，同名多入口合算，兼容别名不重复计数。数量不代表工作量。
+官方核心和直接相关标签共 119 项，已接入 63 项，部分 5 项，缺失 51 项。已接入表示存在解析和对应的运行逻辑，未验证也计入。部分表示只能走某些入口或只影响显示。缺失表示未定位到对应的 AE 实现。每个标签算一项，编号偏移按模板计，同名多入口合算，兼容别名不重复计数。数量不代表工作量。
 
 从 New/Type/AttachEffectTypeClass.cpp、New/Type/Affiliated/TintTypeClass.cpp、Ext/WeaponType/Body.cpp、Ext/HouseType/Body.cpp 和 Ext/Rules/Body.cpp 取项。未把注册段名、脚本事件、其他系统的反伤抑制等间接联动计入。x64 主要核查 src/attach_effect.cpp、src/status_icons.h 及宿主 modern/game/extensions 下的 attach_runtime.inc、effect_commands.inc 和 observation_runtime.inc。
 
@@ -136,8 +136,8 @@
 | 武器条件 | `AttachEffect.CheckOnFirer` | 已接入 |  |
 | 武器条件 | `AttachEffect.IgnoreFromSameSource` | 已接入 |  |
 | 武器条件 | `AttachEffect.SameSourceOnly` | 已接入 |  |
-| 国家 | `AttachEffect.AttachOnOwnerChange` | 缺失 |  |
-| General | `AttachEffects.AttachOnOwnerChange` | 缺失 |  |
+| 国家 | `AttachEffect.AttachOnOwnerChange` | 已接入 | 国家段门控，General 段兜底，Captured/Set_Owner 双入口附加 |
+| General | `AttachEffects.AttachOnOwnerChange` | 已接入 | 作为国家段门控的缺省值消费 |
 
 ## Mix 额外定义
 
