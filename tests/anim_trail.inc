@@ -74,7 +74,11 @@
     std::vector<uint8_t> data(module.state_size);
     Verify(digest && module.save(module.user,data.data(),module.state_size) &&
         module.validate(module.user,data.data(),module.state_size) &&
-        !module.validate(module.user,data.data(),module.state_size-1),"X097 full wire only");
+        !module.validate(module.user,data.data(),module.state_size-1) &&
+        !module.validate(module.user,data.data(),Save24::PreviousSchema20Bytes),"X097 full wire only");
+    Verify(Save24::Read<uint32_t>(data,Save24::Motion.begin)==Save24::MotionVersion &&
+        Save24::Read<uint64_t>(data,Save24::Motion.begin+Save24::HeaderBytes+offsetof(Save24::MotionRow,lease))==0,
+        "X097 schema24 motion v2 row includes the intrinsic zero lease identity");
     const auto restore=[](YR_SavedActorV1 a,YR_TechnoRefV1* out)->int32_t {
         *out={20,64,a.id,a.kind};return 1;
     };
@@ -125,20 +129,20 @@
     Verify(!module.restore(module.user,data.data(),module.state_size,
         [](YR_SavedActorV1,YR_TechnoRefV1*)->int32_t {return 0;}) && !word(module.user),
         "X097 reject failed rebind");
-    data[1505152-1]=1;
+    data[Save24::Delay.begin-1]=1;
     Verify(!module.validate(module.user,data.data(),module.state_size) &&
         !module.restore(module.user,data.data(),module.state_size,restore) && !word(module.user),
         "X097 corrupted padding clears restored rows");
     {
         // Use three populated sections, including an active order for slot 31.
-        data[1505152-1]=0;
+        data[Save24::Delay.begin-1]=0;
         auto mixed=data;
-        std::memcpy(mixed.data()+1275624,withMeals.data()+1275624,65544);
-        std::memcpy(mixed.data()+1341168,pausedRepair.data()+1341168,136);
+        std::memcpy(mixed.data()+Save24::Meal.begin,withMeals.data()+Save24::Meal.begin,Save24::Meal.bytes);
+        std::memcpy(mixed.data()+Save24::Repair.begin,pausedRepair.data()+Save24::Repair.begin,Save24::Repair.bytes);
         Verify(module.validate(module.user,mixed.data(),module.state_size) &&
-            !module.validate(module.user,mixed.data(),1275624) &&
-            !module.validate(module.user,mixed.data(),1341168) &&
-            !module.validate(module.user,mixed.data(),1341304) &&
+            !module.validate(module.user,mixed.data(),Save24::Meal.begin) &&
+            !module.validate(module.user,mixed.data(),Save24::Repair.begin) &&
+            !module.validate(module.user,mixed.data(),Save24::Motion.begin) &&
             !module.validate(module.user,mixed.data(),module.state_size+1),
             "W94 reject previous, partial and oversized blocks");
         Verify(module.restore(module.user,mixed.data(),module.state_size,restore),"W94 restore three active sections");
@@ -148,27 +152,27 @@
         Verify(all && all!=digest && word(module.user)==all &&
             module.save(module.user,copy.data(),module.state_size) && copy==mixed,
             "W94 post-load reconfiguration preserves cooldown, repair and motion");
-        mixed[1505152-1]=1;
+        mixed[Save24::Delay.begin-1]=1;
         Verify(!module.validate(module.user,mixed.data(),module.state_size) && word(module.user)==all &&
             !module.restore(module.user,mixed.data(),module.state_size,restore) && !word(module.user),
             "W94 invalid motion tail rolls back earlier sections");
-        mixed[1505152-1]=0;
+        mixed[Save24::Delay.begin-1]=0;
         Verify(!module.restore(module.user,mixed.data(),module.state_size,
             [](YR_SavedActorV1 a,YR_TechnoRefV1* out)->int32_t {
                 if (a.id==87) return 0;
                 *out={20,64,a.id,a.kind};return 1;
             }) && !word(module.user),"W94 late motion actor failure clears cooldown and repair");
         Verify(module.restore(module.user,mixed.data(),module.state_size,restore) &&
-            !module.restore(module.user,mixed.data(),1275624,restore) && !word(module.user),
+            !module.restore(module.user,mixed.data(),Save24::Meal.begin,restore) && !word(module.user),
             "W94 rejected prior length clears live sections");
-        std::memcpy(mixed.data()+1505152,withDelay.data()+1505152,213000);
+        std::memcpy(mixed.data()+Save24::Delay.begin,withDelay.data()+Save24::Delay.begin,Save24::Delay.bytes);
         Verify(module.validate(module.user,mixed.data(),module.state_size) &&
-            !module.validate(module.user,mixed.data(),1505152) &&
+            !module.validate(module.user,mixed.data(),Save24::Delay.begin) &&
             module.restore(module.user,mixed.data(),module.state_size,restore) &&
             word(module.user)!=all && module.save(module.user,copy.data(),module.state_size) &&
             mixed==copy,"W95 delayed fire and all W94 sections round trip");
         const auto combined=word(module.user);
-        mixed[1718152-1]=1;
+        mixed[Save24::PostHit.begin-1]=1;
         Verify(!module.validate(module.user,mixed.data(),module.state_size) && word(module.user)==combined &&
             !module.restore(module.user,mixed.data(),module.state_size,restore) && !word(module.user),
             "W95 bad delay tail clears all earlier sections");

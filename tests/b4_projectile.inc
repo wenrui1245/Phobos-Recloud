@@ -14,7 +14,10 @@
     Verify(query(7,YR_B_BEAM)==YR_B_SET && answer.value==-70,"shape image depth");
     Verify(query(9,YR_B_PROJECTILE_PALETTE)==YR_B_SET && answer.value==1,"voxel animation palette");
     ev.data.scene.layer=-1;
-    Verify(query(8,YR_B_SHRAPNEL)==YR_B_PASS,"empty ground denied");
+    Verify(query(8,YR_B_SHRAPNEL)==YR_B_SET && !(answer.value&1),"empty ground explicitly denied");
+    ev.current=1;
+    Verify(query(8,YR_B_SHRAPNEL)==YR_B_SET && (answer.value&1),"native shrapnel grant preserved");
+    ev.current=0;
     ev.data.scene.layer=5;
     Verify(query(8,YR_B_SHRAPNEL)==YR_B_SET && answer.value==1,"building permits fragments");
     ev.type_index=100;

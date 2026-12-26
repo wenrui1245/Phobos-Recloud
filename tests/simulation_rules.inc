@@ -9,6 +9,7 @@
 #include "ini_keys.h"
 #include "yrpp_a_refs_api.h"
 #include "ini_keys.h"
+#include "sim_save_fixture.h"
 
 static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,const YR_ExtensionApiV2& api,const PhobosHudRulesV1& hud,const YR_AttachEffectV1* attach,const YR_DisguiseViewV1* audience) {
     #include "ai_initial.inc"
@@ -615,9 +616,22 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
             fall=cb;
             return 18;
         }
+        // This legacy host intentionally lacks these optional callbacks. A
+        // nonzero token would replace voice and bypass the impact-plan fallback.
+        if (stage==YR_B_EXTRA_WARHEADS || stage==YR_B_FLIGHT_RULES || stage==YR_B_FOLLOW_ROUTE ||
+            stage==YR_B_LAYER_MOVED || stage==YR_B_VISUAL_ENDPOINT || stage==YR_B_SMUDGE_STAMP) return 0;
         Verify(stage==YR_B_VOICE && key==module.key && user==module.user,"local voice subscription");
         voice=cb;
         return 17;
+    };
+    // Count accepted subscriptions rather than freezing the optional callback
+    // total. The mock's unsubscribe branches still reject duplicate removals.
+    static auto subscribeMock=events.subscribe;
+    static int acceptedSubscriptions{};
+    events.subscribe=[](uint32_t stage,int32_t priority,uint64_t key,YR_BCallbackV1 cb,void* user)->uint64_t {
+        const auto token=subscribeMock(stage,priority,key,cb,user);
+        if (token) ++acceptedSubscriptions;
+        return token;
     };
     events.unsubscribe=[](uint64_t handle)->int32_t {
         if (handle==12011 && stanceQuery) {stanceQuery=nullptr;return 1;}
@@ -740,7 +754,8 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
         ++layerReads;
         if (layerState<0) return 0;
         if (index==-1) {out->count=2;return 1;}
-        Verify(out->struct_size==sizeof(YR_BLayerInfoV1),"extended layer projection");
+        Verify(out->struct_size==sizeof(YR_BLayerInfoV1) || out->struct_size==sizeof(YR_BLayerArmorV1) ||
+            out->struct_size==sizeof(YR_BLayerIdentityV1),"extended layer projection");
         out->count=2;
         auto& info=*reinterpret_cast<YR_BLayerInfoV1*>(out);
         info.state=layerState;
@@ -778,7 +793,7 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
         ++calls;
         Verify(value && value->struct_size>=sizeof(module) && value->key && value->config && value->schema &&
             value->configure && value->dispatch && value->event_mask==((sync.submit_selection ? 4u:0u)|(phase==8 && sync.submit ? 2u:0u)) &&
-            (phase==8 ? (value->schema==20 && value->state_size==1898424 &&
+            (phase==8 ? (value->schema==Save24::Schema && value->state_size==Save24::Bytes &&
             value->save && value->restore && value->validate && value->clear) : !value->state_size),"module shape");
         module=*value;
         return phase!=2;
@@ -2789,7 +2804,7 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
 #include "p01_motion.inc"
 #include "p01_boarding.inc"
     hooks->disconnect(state);
-    Verify(!voice && !fall && !ui && unsubs==17 && !after && !word,"old prefix and unsubscribe once");
+    Verify(!voice && !fall && !ui && acceptedSubscriptions>0 && unsubs==acceptedSubscriptions && !after && !word,"old prefix and unsubscribe once");
     static int multiplier=128;
     ops.projectile_link=[](const YR_ObjectRefV1* key,YR_ObjectRefV1* other,int* factor)->int32_t {
         if (key->registration!=567) return 0;
@@ -3488,7 +3503,7 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
         std::vector<uint8_t> block(module.state_size);
         Verify(module.save(module.user,block.data(),module.state_size) &&
             module.validate(module.user,block.data(),module.state_size) &&
-            !module.validate(module.user,block.data(),966696),"control schema round trip");
+            !module.validate(module.user,block.data(),Save24::Control.begin),"control schema round trip");
         auto bindControl=[](YR_SavedActorV1 r,YR_TechnoRefV1* t)->int32_t {
             *t={19,uint64_t(r.id+100),r.id,r.kind};return 1;
         };
@@ -3499,10 +3514,10 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
         Verify(word(module.user)==moved,"stale unlink");
         e.actor=second;ask(42,YR_B_CONTROL_CHANGE,YR_B_CONTROL_LOST);
         Verify(!word(module.user),"control lost");
-        block[966696+8+20]^=1;
+        block[Save24::Control.begin+8+20]^=1;
         Verify(!module.restore(module.user,block.data(),module.state_size,bindControl) &&
             !word(module.user),"invalid original house rejected");
-        block[966696+8+20]^=1;
+        block[Save24::Control.begin+8+20]^=1;
         Verify(module.restore(module.user,block.data(),module.state_size,bindControl),"rebind after failure");
         ask(42,YR_B_CONTROL_CHANGE,YR_B_CONTROL_UNLINK);
         Verify(!word(module.user),"voluntary unlink");
@@ -3872,9 +3887,9 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
         std::vector<uint8_t> saved(module.state_size);
         Verify(module.save(module.user,saved.data(),module.state_size) &&
             module.validate(module.user,saved.data(),module.state_size) &&
-            !module.validate(module.user,saved.data(),1024440),"F061 save and reject previous size");
+            !module.validate(module.user,saved.data(),Save24::Grind.begin),"F061 save and reject previous size");
         withGrinder=saved;
-        constexpr size_t offset=1024440;
+        constexpr size_t offset=Save24::Grind.begin;
         saved[offset]^=1;
         Verify(!module.validate(module.user,saved.data(),module.state_size),"F061 wrong version");
         saved[offset]^=1;
@@ -4293,7 +4308,14 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
             return air[33](module.user,&drop,&result);
         };
         drop.type_index=75;
-        Verify(start()==YR_B_PASS,"ascent is not NoLaunch");
+        Verify(start()==YR_B_STOP && result.value==YR_B_REQUEST_ROLLS && result.count==1,
+            "bombard ascent requests the angle before launch");
+        auto ascent=drop;ascent.current=YR_B_ROLLS_READY;
+        double ascentAngle=.75;
+        ascent.data.rolls={{},1,&ascentAngle};
+        result={sizeof(result)};
+        Verify(air[33](module.user,&ascent,&result)==YR_B_STOP && result.value==YR_B_MANAGED &&
+            result.vz>0 && !word(module.user),"bombard ascent does not teleport the projectile");
         drop.type_index=73;
         Verify(start()==YR_B_STOP && result.value==YR_B_MANAGED_ORIGIN && result.dx==100 &&
             result.dy==110 && result.count==160 && !result.vz,"free fall starts over target without a draw");
@@ -4344,7 +4366,9 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
         launch.position={10,10,5};launch.data.flight={};launch.data.flight.warhead=90;
         launch.data.flight.destination={310,10,5};
         YR_BReplyV1 r{sizeof(r)};
-        Verify(air[33](module.user,&launch,&r)==YR_B_PASS,"cruise is a distinct flight profile");
+        Verify(air[33](module.user,&launch,&r)==YR_B_STOP && r.value==YR_B_MANAGED &&
+            r.vx==40 && !r.vy && !r.vz && !word(module.user),"cruise launch at short range");
+        r={sizeof(r)};
         launch.type_index=76;
         Verify(air[33](module.user,&launch,&r)==YR_B_STOP && r.value==YR_B_MANAGED &&
             r.vx==40 && !r.vy && !r.vz && !word(module.user),"velocity proposal alone owns nothing");
@@ -4379,11 +4403,15 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
         Verify(before!=saved && saved==word(module.user),"committed path debited once");
         Verify(module.save(module.user,blob.data(),module.state_size) &&
             module.validate(module.user,blob.data(),module.state_size) &&
-            !module.validate(module.user,blob.data(),802848) && !module.validate(module.user,blob.data(),933928),
+            !module.validate(module.user,blob.data(),Save24::Missile.begin) && !module.validate(module.user,blob.data(),Save24::LegacyMissile32End),
             "prior two schema lengths refused");
-        blob[802848+8+39]=0;
+        constexpr auto flightRow=Save24::Missile.begin+Save24::HeaderBytes;
+        Verify(Save24::Read<uint32_t>(blob,flightRow+12)==0 && Save24::Read<uint32_t>(blob,flightRow+68)==0,
+            "flight records leave both alignment gaps zero");
+        const auto flightFlags=Save24::Read<uint32_t>(blob,Save24::MissileFlags);
+        Save24::Write(blob,Save24::MissileFlags,flightFlags|0x80000000u);
         Verify(!module.validate(module.user,blob.data(),module.state_size),"reserved flight data");
-        blob[802848+8+39]=128;
+        Save24::Write(blob,Save24::MissileFlags,flightFlags);
         rebound=false;
         Verify(!module.restore(module.user,blob.data(),module.state_size,noActors) && !word(module.user),
             "failed missile rebind clears live data");
@@ -4484,7 +4512,10 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
         arc.type_index=80;arc.position={110,10,701};arc.data.path.vz=-40;
         Verify(move()==YR_B_STOP && v.value==YR_B_END_SEGMENT && v.count==700,"floor at future sample");
         arc.data.path.vx=256;
-        Verify(move()==YR_B_PASS && !word(module.user),"fast arc not approximated");
+        Verify(move()==YR_B_STOP && v.value==YR_B_END_SEGMENT && v.dx==366 && v.dy==10 &&
+            v.count==700 && v.vx==256 && v.vz==-44 && !word(module.user),"fast arc clips to sampled floor");
+        arc.data.path.vx=std::numeric_limits<double>::infinity();
+        Verify(move()==YR_B_PASS && !word(module.user),"nonfinite parabola speed falls back");
     }
 #include "p07_flight_more.inc"
 #include "p07_vanish.inc"
@@ -4509,8 +4540,9 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
     module.configure(module.user,&cfg,YR_TECHNO_INFANTRY,13,"Worker");
     static bool transported=false,attackMove=false;
     reader.read_link=[](const YR_TechnoRefV1* ref,int relation,YR_ActorLinkV1* out)->int32_t {
-        Verify(relation==YR_LINK_TRANSPORTER,"stance reads actual transporter");
-        if (transported && ref->id==27) {out->present=1;out->ref={19,60,15,YR_TECHNO_UNIT};}
+        Verify(relation==YR_LINK_TRANSPORTER || relation==YR_LINK_ATTACHMENT_PARENT,"stance reads actual transporter or attachment parent");
+        *out={};
+        if (relation==YR_LINK_TRANSPORTER && transported && ref->id==27) {out->present=1;out->ref={19,60,15,YR_TECHNO_UNIT};}
         return YR_TECHNO_OK;
     };
     ops.tactics=[](const YR_TechnoRefV1* actor,const YR_TechnoRefV1*,uint32_t probes,int slot,YR_BTacticsV1* q)->int32_t {

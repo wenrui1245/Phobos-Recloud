@@ -17,9 +17,10 @@
     const auto pending=word(module.user);
     Verify(module.save(module.user,blob.data(),module.state_size),"pending intercept save");
     module.clear(module.user);++shotRegistration;
-    blob[802848]=4;
+    Verify(Save24::Read<uint32_t>(blob,Save24::Missile.begin)==Save24::MissileVersion,"schema24 missile v10 witness");
+    Save24::Write(blob,Save24::Missile.begin,uint32_t(4));
     Verify(!module.validate(module.user,blob.data(),module.state_size),"reject lifetime-only v4");
-    blob[802848]=5;
+    Save24::Write(blob,Save24::Missile.begin,Save24::MissileVersion);
     Verify(module.restore(module.user,blob.data(),module.state_size,noActors) && word(module.user)==pending,"intercept rebind");
     shot.stage=YR_B_FLIGHT;shot.tick=21;shot.actor={};
     Verify(air[35](module.user,&shot,&a)==YR_B_STOP && a.value==YR_B_EXPLODE,"blast on incoming update");

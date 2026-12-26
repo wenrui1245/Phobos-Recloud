@@ -247,6 +247,7 @@ void ReceiptLabels() {
         if (!strcmp(section,"AudioVisual") && !strcmp(key,"DisplayIncome.AllowAI")) return std::snprintf(dest,cap,"no");
         if (strcmp(section,"ORE")) return 0;
         if (!strcmp(key,"DisplayIncome")) return std::snprintf(dest,cap,"yes");
+        if (!strcmp(key,"DisplayIncome.Houses")) return std::snprintf(dest,cap,"owner");
         if (!strcmp(key,"DisplayIncome.Delay")) return std::snprintf(dest,cap,"%d",delay);
         if (!strcmp(key,"DisplayIncome.Offset")) return std::snprintf(dest,cap,"8,-9");
         return 0;
@@ -271,8 +272,9 @@ void ReceiptLabels() {
     add(10,100);Verify(receipts.windows.empty(),"U019 no offline session, no notification");
     receipts.notice(&life);
     controlled=false;add(10,100);controlled=true;
-    slot=2;add(10,100);slot=3;
-    Verify(receipts.windows.empty(),"U019 AI and nonlocal veto");
+    Verify(receipts.windows.empty(),"U019 AI veto");
+    slot=-1;add(10,100);slot=3;
+    Verify(receipts.windows.empty(),"U019 missing local player veto");
     reader.struct_size=offsetof(YR_TechnoReaderV1,read_session);add(10,100);reader.struct_size=sizeof(reader);
     Verify(receipts.windows.empty(),"U019 missing live local owner prefix");
     YR_BRenderV1 canvas{640,480};
@@ -298,9 +300,13 @@ void ReceiptLabels() {
     add(123,1);life.event=YR_NOTICE_LEFT;receipts.notice(&life);
     Verify(!show(135),"U019 temporary removal");
     add(136,2);ownerId=8;Verify(!show(150) && receipts.windows.empty(),"U019 changed owner before draw");ownerId=7;
-    add(151,3);marker.data.marker.flags|=YR_B_MARKER_OBSERVER;
-    Verify(!show(165) && receipts.windows.empty(),"U019 observer transition fails closed");
-    marker.data.marker.flags=YR_B_MARKER_OWN;
+    slot=2;add(151,3);marker.data.marker.flags=0;
+    Verify(!show(165) && receipts.windows.size()==1,"U019 owner-only income hidden from enemies on paint");
+    marker.data.marker.flags=YR_B_MARKER_ALLY;
+    Verify(!show(165),"U019 owner-only income hidden from allies");
+    marker.data.marker.flags=YR_B_MARKER_OBSERVER;
+    Verify(show(165)==1,"U019 visible observer receives the same authorized marker");
+    slot=3;marker.data.marker.flags=YR_B_MARKER_OWN;
     delay=1;bind();
     for (int i=200;i<400;++i) add(i,i);
     Verify(receipts.windows.at(24).slots.size()==77 && show(399)==76,"U019 bounded live windows");
@@ -603,7 +609,8 @@ void DigitalMarkers() {
     YR_TechnoReaderV1 reader{sizeof(reader),Snapshot};
     YR_BRenderV1 canvas{640,480};
     static int calls,tiles,x,y,width,metric,index;
-    static bool fail,yellow,background;
+    static bool fail,yellow,background,shield;
+    static int shieldReads;
     canvas.blend=[](const YR_BRasterV1* row)->int32_t {
         ++tiles;x=row->x;y=row->y;width=row->width;
         background=row->pixels[0]==0xff000000u;
@@ -616,29 +623,34 @@ void DigitalMarkers() {
     auto& m=e.data.marker;
     m.strength=20;m.maximum=30;m.offset=4;m.render=&canvas;
     m.measure=[](int k,int i,int* n,int* max)->int32_t {
+        if (k==YR_B_MARKER_SHIELD) {
+            ++shieldReads;
+            if (!shield) return 0;
+        }
         ++calls;metric=k;index=i;*n=4;*max=10;return fail?0:1;
     };
-    calls=tiles=reads=0;
-    fail=false;
+    calls=tiles=reads=shieldReads=0;
+    fail=shield=false;
     auto show=[&](int flags){m.flags=flags;digits.draw(e,&reader,.5,.25);};
     constexpr int mine=YR_B_MARKER_NATIVE|YR_B_MARKER_DETAILS|YR_B_MARKER_OWN;
     show(mine&~YR_B_MARKER_DETAILS);show(mine&~YR_B_MARKER_NATIVE);
+    Verify(!reads && !tiles && !calls && !shieldReads,"U005 unsupported view does not read");
     show(YR_B_MARKER_DETAILS|YR_B_MARKER_NATIVE|YR_B_MARKER_HOVER);
-    Verify(!reads && !tiles && !calls,"U005 unauthorized or unsupported view does not read");
+    Verify(reads==1 && !tiles && !calls && !shieldReads,"U005 enemy type lookup without unauthorized measurements");
     show(mine|YR_B_MARKER_SELECTED);show(mine|YR_B_MARKER_OBSERVER|YR_B_MARKER_HOVER);
-    Verify(!calls && !tiles,"U005 observer veto and hover only");
+    Verify(!calls && !tiles && !shieldReads,"U005 observer veto and hover only");
     show(mine|YR_B_MARKER_HOVER);
     Verify(tiles==1 && calls==1 && metric==PH_VALUE_SPAWNS && index==2 && x==96 && y==60 &&
         yellow && background && width==25,"U005 actual default label, anchor, override and color");
     fail=true;show(mine|YR_B_MARKER_HOVER);fail=false;
     e.actor.registration=25;show(mine|YR_B_MARKER_HOVER);e.actor.registration=24;
-    Verify(calls==2 && tiles==1,"U005 no reuse on measure failure or expiry");
-    mode=2;bind();
+    Verify(calls==2 && shieldReads==2 && tiles==1,"U005 no reuse on measure failure or expiry");
+    shield=true;mode=2;bind();
     show(mine|YR_B_MARKER_SELECTED);
     Verify(tiles==2 && metric==YR_B_MARKER_SHIELD && x==118 && y==50 && width==19 && !background,
         "U005 shield replacement and percent");
     mode=3;bind();show(mine|YR_B_MARKER_HOVER);
-    Verify(tiles==4,"U005 explicit list in order");
+    Verify(tiles==4 && shieldReads==4,"U005 explicit list shares one shield measurement");
     e.position.x=INT_MAX;show(mine|YR_B_MARKER_HOVER);
     e.position.x=100;e.position.y=0;show(mine|YR_B_MARKER_HOVER);
     Verify(tiles==4,"U005 no partial or overflow raster");

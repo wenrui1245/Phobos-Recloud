@@ -227,9 +227,15 @@ struct Digital {
         // Only this actor's configured labels can request a metric. No
         // cross-event references. The host still controls each read.
         int shieldNow=0,shieldMax=0;
-        const bool hasShield=m.measure(YR_B_MARKER_SHIELD,0,&shieldNow,&shieldMax)==1;
+        bool measuredShield=false,hasShield=false;
         for (const Style& b : styles) {
             if (!(show&b.show) || (observer ? !b.observer : !(b.mask&relation))) continue;
+            // Shield offsets apply to every label. Query once, and only when
+            // an authorized label actually needs this actor's measurements.
+            if (!measuredShield) {
+                measuredShield=true;
+                hasShield=m.measure(YR_B_MARKER_SHIELD,0,&shieldNow,&shieldMax)==1;
+            }
             int value=0,max=0;
             const bool shield=b.metric==YR_B_MARKER_SHIELD;
             if (shield) {

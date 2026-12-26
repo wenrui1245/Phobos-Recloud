@@ -36,7 +36,8 @@ struct MissileBook {
         double vx{},vy{},vz{};
         bool waiting{},accepted{};
     } launch;
-    static_assert(sizeof(Saved)==72);
+    static_assert(sizeof(Saved)==72 && sizeof(Cursor)==48 && sizeof(YR_SavedObjectV1)==12 &&
+        offsetof(Saved,data)==16 && offsetof(Saved,stamp)==64);
     static constexpr uint32_t capacity=4096,bytes=8+capacity*sizeof(Saved);
     std::map<int,Live> shots;
     struct OrbitGroup {std::vector<int> members;};
@@ -168,10 +169,15 @@ struct MissileBook {
         // One ordered pass over opted-in shots at save. Only committed
         // distance and last aim survive; native binding owns the velocity.
         for (const auto& [id,v]:shots) {
-            Saved row{{},v.data,v.stamp};
-            if (!refs || refs->persist(&v.ref,&row.key)!=1 ||
-                row.key.kind!=YR_REF_BULLET || row.key.identity!=id) return false;
-            std::memcpy(data,&row,sizeof(row));data+=sizeof(row);
+            YR_SavedObjectV1 key{};
+            if (!refs || refs->persist(&v.ref,&key)!=1 ||
+                key.kind!=YR_REF_BULLET || key.identity!=id) return false;
+            // Keep both alignment gaps zero. A whole-struct memcpy would also
+            // persist the compiler's unspecified stack padding in the image.
+            std::memcpy(data,&key,sizeof(key));
+            std::memcpy(data+offsetof(Saved,data),&v.data,sizeof(v.data));
+            std::memcpy(data+offsetof(Saved,stamp),&v.stamp,sizeof(v.stamp));
+            data+=sizeof(Saved);
         }
         return true;
     }

@@ -56,7 +56,10 @@ void CheckRuleViews(Registry& game,CheckFn check) {
         game.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldBreakPlansV1))==tP01 &&
         game.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldArtV1))==tP01 &&
         game.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldSignedV1))==tP01 &&
-        !game.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldSignedV1)+1),"PhobosShieldRulesV1 prefix and bounds");
+        game.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldRuntimeV1))==tP01 &&
+        !game.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldRuntimeV1)+1),"PhobosShieldRulesV1 prefix and bounds");
+    const auto* runtime=reinterpret_cast<const PH_ShieldRuntimeV1*>(tP01);
+    check(runtime->edit && runtime->named && runtime->idle,"PhobosShieldRulesV1 runtime callbacks");
     check(tP01->base.struct_size>=sizeof(*tP01),"PhobosShieldRulesV1 size");
     {
         auto read=tP01->bind_defense;
@@ -174,7 +177,9 @@ void CheckRuleViews(Registry& game,CheckFn check) {
     check(tV07 && game.FindService("Phobos.HUD",1,sizeof(PhobosFactoryHudV1))==tV07 &&
           !game.FindService("Phobos.HUD",2,sizeof(PhobosFactoryHudV1)) &&
           game.FindService("Phobos.HUD",1,sizeof(YR_ClientFactoryV1))==tV07 &&
-          !game.FindService("Phobos.HUD",1,sizeof(YR_ClientFactoryV1)+1),"PhobosHudRulesV1 prefix and bounds");
+          game.FindService("Phobos.HUD",1,sizeof(YR_PlatformHudV1))==tV07 &&
+          !game.FindService("Phobos.HUD",1,sizeof(YR_PlatformHudV1)+1),"PhobosHudRulesV1 prefix and bounds");
+    check(reinterpret_cast<const YR_PlatformHudV1*>(tV07)->menu_layout,"PhobosHudRulesV1 platform layout");
     check(tV07->base.base.struct_size>=sizeof(*tV07),"PhobosHudRulesV1 size");
     {
         auto read=tV07->display_options;

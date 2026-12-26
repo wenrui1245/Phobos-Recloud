@@ -54,7 +54,7 @@
     std::vector<uint8_t> image(module.state_size);
     Verify(module.save(module.user,image.data(),module.state_size) &&
         module.validate(module.user,image.data(),module.state_size) &&
-        !module.validate(module.user,image.data(),1275624),"repair snapshot rejects previous schema length");
+        !module.validate(module.user,image.data(),Save24::Meal.begin),"repair snapshot rejects previous schema length");
     pausedRepair=image;
     ++change.sequence;dispatch();
     Verify(!word(module.user) && read(false)==1,"second command restores initial state");
@@ -65,12 +65,12 @@
     Verify(read(false)==-1 && read(true)==-1 && word(module.user)==off,"disabled rules never mutate restored slots");
     bindRepair("yes");
     Verify(read(false)==0 && word(module.user)==off,"type rebinding preserves restored state");
-    image[1341304-1]^=1;
+    image[Save24::Motion.begin-1]^=1;
     Verify(!module.validate(module.user,image.data(),module.state_size) &&
         !module.restore(module.user,image.data(),module.state_size,empty) &&
         read(false)==1 && !word(module.user),"failed restore clears all live repair slots");
-    image[1341304-1]^=1;
-    image[1341168+3]=128;
+    image[Save24::Motion.begin-1]^=1;
+    image[Save24::Repair.begin+3]=128;
     Verify(!module.validate(module.user,image.data(),module.state_size),"invalid house ID");
     ++change.sequence;dispatch();module.clear(module.user);
     Verify(!word(module.user) && read(false)==1,"scenario clear removes synchronized state");

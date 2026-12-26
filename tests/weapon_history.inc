@@ -96,15 +96,15 @@
     withHistory.resize(length);
     Verify(module.save(module.user,withHistory.data(),length) &&
         module.validate(module.user,withHistory.data(),length) &&
-        !module.validate(module.user,withHistory.data(),1046224) &&
+        !module.validate(module.user,withHistory.data(),Save24::Weapon.begin) &&
         !module.validate(module.user,withHistory.data(),length-1),"P06 exact layout");
-    auto* header=withHistory.data()+1046224;
+    auto* header=withHistory.data()+Save24::Weapon.begin;
     header[0]^=1;
     Verify(!module.validate(module.user,withHistory.data(),length),"P06 unknown version");
     header[0]^=1;
-    header[8+12]=32;
+    header[Save24::WeaponSlot]=32;
     Verify(!module.validate(module.user,withHistory.data(),length),"P06 bad owner slot");
-    header[8+12]=1;
+    header[Save24::WeaponSlot]=1;
     Verify(!module.restore(module.user,withHistory.data(),length,
         [](YR_SavedActorV1 id,YR_TechnoRefV1* out)->int32_t {*out={19,112,id.id+1,id.kind};return 1;}) &&
         !word(module.user),"P06 failed rebinding clears all");

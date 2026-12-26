@@ -21,7 +21,17 @@
     v.position={10,10,0};v.data.flight.vx=0;v.data.flight.weapon=-1;v.type_index=94;
     Verify(call(33,YR_B_INITIAL)==YR_B_PASS,"reject malformed vector");
     v.type_index=95;
-    Verify(call(33,YR_B_INITIAL)==YR_B_PASS,"no unpersisted connection mirroring");
+    parity=0;
+    Verify(call(33,YR_B_INITIAL)==YR_B_STOP && r.value==YR_B_MANAGED_ORIGIN &&
+        r.dx==20 && r.dy==6 && r.count==5,"Tracing connection point for even burst");
+    parity=1;
+    Verify(call(33,YR_B_INITIAL)==YR_B_STOP && r.value==YR_B_MANAGED_ORIGIN &&
+        r.dx==20 && r.dy==14 && r.count==5,"Tracing connection point for odd burst");
+    v.position={20,14,5};
+    call(28,YR_B_CREATE);
+    Verify(word(module.user)!=0,"Tracing connection committed");
+    call(29,YR_B_RETIRE);
+    v.position={10,10,0};
     v.type_index=93;v.data.flight.destination={410,10,0};
     Verify(call(33,YR_B_INITIAL)==YR_B_STOP && r.dx==20 && r.dy==14 && r.count==5,"Tracing mirrored birth");
     v.position={20,14,5};

@@ -18,6 +18,8 @@ static void CheckP07ArcCoordinate()
         return value ? std::snprintf(buf,cap,"%s",value) : 0;
     },nullptr};
     ParabolaPath arc;
+    // These shots do not bounce. Keep one live book across their launch and path ticks.
+    PhobosSimulation::MissileBook flights{};
     YR_BOperationsV1 ops{};
     ops.surface=[](uint64_t,YR_BPointV1,YR_BSurfaceV1* tile)->int32_t {tile->height=832;return 1;};
     ops.actor=[](const YR_TechnoRefV1* target,int32_t,YR_BActorV1* state)->int32_t {
@@ -29,7 +31,7 @@ static void CheckP07ArcCoordinate()
     e.owner.generation=1;e.target={1,1,1040417,1};e.instance=1040500;
     e.stage=YR_B_INITIAL;e.position=from;e.data.flight.destination=to;e.data.flight.warhead=1009439;
     YR_BReplyV1 v{sizeof(v)};
-    const bool launched=arc.read({cfg,"Cannon"}) && arc.decide(e,v,ops) && v.value==YR_B_MANAGED;
+    const bool launched=arc.read({cfg,"Cannon"}) && arc.decide(e,v,ops,flights,nullptr,nullptr) && v.value==YR_B_MANAGED;
     Verify(launched && std::abs(v.vx+6.160154)<1.e-13 && std::abs(v.vz+.9951276099305)<1.e-13,
         "P07 arc launch over 619 leptons");
     if (!launched) return;
@@ -37,7 +39,7 @@ static void CheckP07ArcCoordinate()
     e.data.path={from,to,v.vx,v.vy,v.vz};
     auto move=[&]() {
         v={sizeof(v)};
-        if (!arc.decide(e,v,ops)) return false;
+        if (!arc.decide(e,v,ops,flights,nullptr,nullptr)) return false;
         e.position={v.dx,v.dy,int(v.count)};
         e.data.path.vx=v.vx;e.data.path.vy=v.vy;e.data.path.vz=v.vz;
         return true;
@@ -86,6 +88,8 @@ static void CheckP07SpeedGravity()
     Verify(bound && plan.gravity==1.e-6,"P07 Speed at solver bound halves Floater once");
     if (!bound) return;
 
+    // These shots do not bounce. Keep one live book across their launch and path ticks.
+    PhobosSimulation::MissileBook flights{};
     YR_BOperationsV1 ops{};
     ops.surface=[](uint64_t,YR_BPointV1,YR_BSurfaceV1* tile)->int32_t {tile->height=700;return 1;};
     YR_BEventV1 e{sizeof(e)};
@@ -97,7 +101,7 @@ static void CheckP07SpeedGravity()
         input={"0.000002",mode};
         ParabolaPath combined;
         YR_BReplyV1 reply{sizeof(reply)};
-        Verify(combined.read(rules) && combined.decide(e,reply,ops) &&
+        Verify(combined.read(rules) && combined.decide(e,reply,ops,flights,nullptr,nullptr) &&
             reply.value==YR_B_MANAGED && reply.vx==100. && !reply.vy &&
             std::abs(reply.vz-(up+5.e-7))<1.e-12,mode);
         input.gravity="0.0000000002";
@@ -106,12 +110,12 @@ static void CheckP07SpeedGravity()
     checkCombined("SpeedAndHeight",std::sqrt(2.e-6*600.));
     checkCombined("SpeedAndAngle",100./std::sqrt(3.));
     input={"0.000002"};
-    Verify(plan.decide(e,v,ops) && v.value==YR_B_MANAGED && v.vx==100 && !v.vy &&
+    Verify(plan.decide(e,v,ops,flights,nullptr,nullptr) && v.value==YR_B_MANAGED && v.vx==100 && !v.vy &&
         std::abs(v.vz-2.5e-6)<1.e-18,"P07 Speed launch includes half a tick");
     e.stage=YR_B_PATH;e.data.path={e.position,aim,v.vx,v.vy,v.vz};
     auto advance=[&](const ParabolaPath& current) {
         v={sizeof(v)};
-        if (!current.decide(e,v,ops)) return false;
+        if (!current.decide(e,v,ops,flights,nullptr,nullptr)) return false;
         e.position={v.dx,v.dy,int(v.count)};
         e.data.path.vz=v.vz;
         return true;

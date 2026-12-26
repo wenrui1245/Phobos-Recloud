@@ -42,7 +42,7 @@
     looping=true;
     module.configure(module.user,nullptr,0,-1,nullptr);
     module.configure(module.user,&cfg,YR_TECHNO_UNIT,19,"T");
-    image[1259224+16+52]^=1;
+    image[Save24::Radiation.begin+16+52]^=1;
     Verify(!module.validate(module.user,image.data(),module.state_size),"substituted projectile rejected on load");
     ops.asset=savedAsset;
     module.clear(module.user);

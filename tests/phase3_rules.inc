@@ -309,9 +309,12 @@ void CheckPhase3Rules(Game& game, CheckFn check) {
         check(fn && fn(&s,&out,sizeof(out)) == 1 && out.present == YR_SCENARIO_KEEP_BUILDINGS
               && out.keep_buildings == 1, "scenario typed binding");
         constexpr auto prefix = offsetof(YR_ScenarioRulesDataV1,keep_defenses);
-        out.keep_defenses = out.keep_aircraft = -1;
-        check(fn(&s,&out,prefix) && out.keep_defenses==-1 && fn(&s,&out,sizeof(out)-1) &&
-            out.keep_aircraft==-1, "scenario accepts complete fields only");
+        out.keep_defenses = out.keep_aircraft = out.fire_sale_delay = out.gather_mcv = -1;
+        check(fn(&s,&out,prefix) && out.keep_defenses==-1 &&
+            fn(&s,&out,offsetof(YR_ScenarioRulesDataV1,fire_sale_delay)-1) && out.keep_aircraft==-1 &&
+            fn(&s,&out,offsetof(YR_ScenarioRulesDataV1,gather_mcv)-1) && out.keep_aircraft==0 && out.fire_sale_delay==-1 &&
+            fn(&s,&out,sizeof(out)-1) && out.fire_sale_delay==0 && out.gather_mcv==-1,
+            "scenario accepts complete fields only");
         check(!fn(&s,&out,prefix-1) && !fn(nullptr,&out,sizeof(out)) && !fn(&s,nullptr,sizeof(out)),
             "scenario short output and missing context");
         f.map = "";
@@ -602,23 +605,28 @@ void CheckPhase3Rules(Game& game, CheckFn check) {
         f = {YR_INI_PLAYER,"Phobos.Weather","Rain","yes",nullptr};
         YR_SceneRulesDataV1 out{};
         const auto fn = apiArtRules->scene;
-        check(fn && fn(&s,&out,sizeof(out)) == 1 && out.present == YR_SCENE_RAIN
-              && out.rain == 1, "scene typed binding");
-        check(!fn(&s,&out,sizeof(out)-1) && !fn(nullptr,&out,sizeof(out)) && !fn(&s,nullptr,sizeof(out)),
-              "scene short output and missing context");
+        constexpr uint32_t defaults=YR_SCENE_LIGHT_FIX|YR_SCENE_RAIN_SOUND|YR_SCENE_SNOW_SOUND|
+            YR_SCENE_GAME_TIME|YR_SCENE_WEATHER_CONFIG|YR_SCENE_WEATHER_DETAIL;
+        constexpr uint32_t prefix=offsetof(YR_SceneRulesDataV1,game_time);
+        check(fn && fn(&s,&out,sizeof(out)) == 1 && out.present == (defaults|YR_SCENE_RAIN)
+              && out.rain == 1 && out.light_fix==1 && !out.game_time && out.game_time_opacity==40,
+              "scene typed binding and explicit weather defaults");
+        out.game_time=-1;
+        check(!fn(&s,&out,prefix-1) && !fn(nullptr,&out,sizeof(out)) && !fn(&s,nullptr,sizeof(out)) &&
+            fn(&s,&out,prefix) && out.rain && out.game_time==-1,"scene prefix and missing context");
         f.map = "";
-        check(!fn(&s,&out,sizeof(out)) && out.present == YR_SCENE_RAIN, "scene explicit empty");
+        check(fn(&s,&out,sizeof(out)) && out.present==defaults && !out.rain, "scene explicit empty");
         f.map="0";
-        check(fn(&s,&out,sizeof(out)) && out.present==YR_SCENE_RAIN && !out.rain,"map stops rain");
+        check(fn(&s,&out,sizeof(out)) && out.present==(defaults|YR_SCENE_RAIN) && !out.rain,"map stops rain");
         f.map=nullptr;
         check(fn(&s,&out,sizeof(out)) && out.rain,"next map restores player rain");
         f={YR_INI_PLAYER,"Phobos","LightConvert.AutoFix","false","true"};
-        check(fn(&s,&out,sizeof(out)) && out.present==YR_SCENE_LIGHT_FIX && !out.light_fix,
+        check(fn(&s,&out,sizeof(out)) && out.present==defaults && !out.light_fix,
             "map cannot override local light cache setting");
         f.value="on";f.map=nullptr;
         check(fn(&s,&out,sizeof(out)) && out.light_fix==1,"enable light cache");
         f={YR_INI_PLAYER,"Phobos.Weather","CloudMode","2","-1"};
-        check(fn(&s,&out,sizeof(out)) && out.present==YR_SCENE_CLOUD_MODE && !out.cloud_mode,
+        check(fn(&s,&out,sizeof(out)) && out.present==(defaults|YR_SCENE_CLOUD_MODE) && !out.cloud_mode,
             "negative map cloud mode is off");
         f.map="3";
         check(fn(&s,&out,sizeof(out)) && !out.cloud_mode,"unknown cloud mode is off");
@@ -627,21 +635,21 @@ void CheckPhase3Rules(Game& game, CheckFn check) {
         f.map=nullptr;
         check(fn(&s,&out,sizeof(out)) && out.cloud_mode==2,"player fog restored");
         f={YR_INI_PLAYER,"Phobos.Weather","RainSound","RainLoop","MapRain"};
-        check(fn(&s,&out,sizeof(out)) && out.present==YR_SCENE_RAIN_SOUND &&
-            !strcmp(out.rain_sound,"MapRain") && !out.snow_sound[0],"borrowed map sound copied");
+        check(fn(&s,&out,sizeof(out)) && out.present==defaults &&
+            !strcmp(out.rain_sound,"MapRain") && !strcmp(out.snow_sound,"_Amb_WindCold"),"borrowed map sound copied");
         auto bad=s;
         bad.has=[](void*,uint32_t,const char*,const char*)->int32_t {return -1;};
         f={YR_INI_PLAYER,"Phobos","LightConvert.AutoFix","yes",nullptr};
-        check(!fn(&bad,&out,sizeof(out)) && out.present==YR_SCENE_RAIN_SOUND &&
+        check(!fn(&bad,&out,sizeof(out)) && out.present==defaults &&
             !strcmp(out.rain_sound,"MapRain"),"failed map lookup never publishes a partial scene");
         bad=s;bad.struct_size=sizeof(bad)-1;
-        check(!fn(&bad,&out,sizeof(out)) && out.present==YR_SCENE_RAIN_SOUND,"short scene source unchanged");
+        check(!fn(&bad,&out,sizeof(out)) && out.present==defaults,"short scene source unchanged");
         f={YR_INI_PLAYER,"Phobos.Weather","Fire","true",nullptr};
-        check(fn(&s,&out,sizeof(out)) && out.present==YR_SCENE_FIRE && out.fire &&
-            !out.rain_sound[0] && !out.rain && !out.cloud_mode,"only fire after reset");
+        check(fn(&s,&out,sizeof(out)) && out.present==(defaults|YR_SCENE_FIRE) && out.fire &&
+            !strcmp(out.rain_sound,"RainLoop") && !out.rain && !out.cloud_mode,"only fire after reset");
         f.key="Snow";
-        check(fn(&s,&out,sizeof(out)) && out.present==YR_SCENE_SNOW && out.snow,"snow only");
+        check(fn(&s,&out,sizeof(out)) && out.present==(defaults|YR_SCENE_SNOW) && out.snow,"snow only");
         f.key="Thunder";
-        check(fn(&s,&out,sizeof(out)) && out.present==YR_SCENE_THUNDER && out.thunder,"thunder without rain");
+        check(fn(&s,&out,sizeof(out)) && out.present==(defaults|YR_SCENE_THUNDER) && out.thunder,"thunder without rain");
     }
 }

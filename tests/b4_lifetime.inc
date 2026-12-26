@@ -10,9 +10,10 @@
         Verify(signature && signature==word(module.user) && module.save(module.user,blob.data(),module.state_size),
             "duplicate CREATE cannot restart flight lifetime");
         module.clear(module.user);++shotRegistration;
-        blob[802848]=3;
+        Verify(Save24::Read<uint32_t>(blob,Save24::Missile.begin)==Save24::MissileVersion,"schema24 missile v10 witness");
+        Save24::Write(blob,Save24::Missile.begin,uint32_t(3));
         Verify(!module.validate(module.user,blob.data(),module.state_size),"old unstamped flight block");
-        blob[802848]=5;
+        Save24::Write(blob,Save24::Missile.begin,Save24::MissileVersion);
         rebound=false;
         Verify(!module.restore(module.user,blob.data(),module.state_size,noActors) && !word(module.user),"failed flight rebind clears timers");
         rebound=true;

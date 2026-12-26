@@ -35,21 +35,21 @@
     const auto size=module.state_size;
     std::vector<uint8_t> bytes(size);
     Verify(before && module.save(module.user,bytes.data(),size) && module.validate(module.user,bytes.data(),size) &&
-        !module.validate(module.user,bytes.data(),1505152),"N174 new boundary");
-    auto* base=bytes.data()+1505152;
+        !module.validate(module.user,bytes.data(),Save24::Delay.begin),"N174 new boundary");
+    auto* base=bytes.data()+Save24::Delay.begin;
     // Header + actor + saved animation + type/house/owner/weapon.
-    base[8+8+12+16]=127;
+    base[Save24::DelaySlot]=127;
     Verify(!module.validate(module.user,bytes.data(),size),"N174 reject invalid saved slot");
-    base[8+8+12+16]=0;
-    base[8+8]=YR_REF_BULLET;
+    base[Save24::DelaySlot]=0;
+    base[Save24::DelayAnimKind]=YR_REF_BULLET;
     Verify(!module.validate(module.user,bytes.data(),size),"N174 reject foreign reference");
-    base[8+8]=YR_REF_ANIM;
+    base[Save24::DelayAnimKind]=YR_REF_ANIM;
     auto actorBind=[](YR_SavedActorV1 a,YR_TechnoRefV1* out)->int32_t {
         *out={19,888,a.id,a.kind};return 1;
     };
-    base[8+12]=5;
+    base[Save24::DelayAnimOrdinal]=5;
     Verify(!module.restore(module.user,bytes.data(),size,actorBind) && !word(module.user),"N174 bad animation rolls back");
-    base[8+12]=4;
+    base[Save24::DelayAnimOrdinal]=4;
     Verify(module.restore(module.user,bytes.data(),size,actorBind) && word(module.user)==before,"N174 clock restore");
     wait.tick=204;
     Verify(ask(1)==-99 && word(module.user)==before,"N174 stale handle");
@@ -62,7 +62,7 @@
     Verify(ask(1)==4 && ask(8)==0 && ask(3)==50 && !word(module.user),"N174 cancel on retarget");
     scene.palette=988;
     Verify(ask(9)==-99,"N174 reused animation id cannot release");
-    Verify(ask(1)==4 && ask(8)==0 && module.save(module.user,bytes.data(),size) && !base[8+8],
+    Verify(ask(1)==4 && ask(8)==0 && module.save(module.user,bytes.data(),size) && !base[Save24::DelayAnimKind],
         "N174 expired animation left out of save");
     withDelay=bytes;
     onRetire(module.user,174);

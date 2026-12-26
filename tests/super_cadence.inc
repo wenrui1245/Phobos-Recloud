@@ -31,13 +31,13 @@
     const auto noActor=[](YR_SavedActorV1,YR_TechnoRefV1*)->int32_t {return 0;};
     Verify(initial && module.save(module.user,saved.data(),module.state_size) &&
         module.validate(module.user,saved.data(),module.state_size) &&
-        !module.validate(module.user,saved.data(),1024048),"cadence current and previous layout");
+        !module.validate(module.user,saved.data(),Save24::Cadence.begin),"cadence current and previous layout");
     module.clear(module.user);
     Verify(!word(module.user) && module.restore(module.user,saved.data(),module.state_size,noActor) &&
         word(module.user)==initial,"restore saved house timer");
     bind();
     Verify(run(53)==0 && run(54)==1,"type rebind keeps remaining ticks");
-    constexpr size_t start=1024048;
+    constexpr size_t start=Save24::Cadence.begin;
     saved[start+8+12+4]^=1;
     Verify(!module.restore(module.user,saved.data(),module.state_size,noActor) &&
         !word(module.user),"failed timer rebind clears earlier state");

@@ -7,6 +7,8 @@
         return childrenHooks[i](module.user,&ev,&a);
     };
     auto& f=ev.data.flight;f.weapon=80;f.warhead=90;f.weapon_name="gun";
+    Verify(run(0,YR_B_SPLIT_TARGETS)==YR_B_PASS,"unrelated kind does not request split policy");
+    ev.kind=-1;
     Verify(run(0,YR_B_SPLIT_TARGETS)==YR_B_SET && a.value==2,"split uses weapon AAOnly");
     ev.type_index=100;
     Verify(run(0,YR_B_SPLIT_TARGETS)==YR_B_SET && a.value==1,"split uses parent AA");

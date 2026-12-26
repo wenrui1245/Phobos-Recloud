@@ -30,7 +30,7 @@
     const auto remaining=word(module.user);
     Verify(remaining!=start && remaining!=baseline && debits==old+1,"N117 first eligible tick");
     std::vector<uint8_t> saved(module.state_size),copy(module.state_size);
-    constexpr uint32_t offset=1275624;
+    constexpr uint32_t offset=Save24::Meal.begin;
     const auto ok=[&](const auto& data){return module.validate(module.user,data.data(),module.state_size);};
     Verify(module.save(module.user,saved.data(),module.state_size) && ok(saved) &&
         !module.validate(module.user,saved.data(),offset),"N117 snapshot and prior length");

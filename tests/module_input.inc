@@ -10,7 +10,11 @@ static void CheckModuleInput() {
             ++sent;return result;
         },
         [](uint32_t id,const uint8_t* data,uint32_t size)->int32_t {
-            Verify(id>=3 && id<=6 && !size && !data,"selection input payload");
+            if (id==In::Aggressive || id==In::CeaseFire) {
+                int32_t value=-1;
+                if (data && size==sizeof(value)) std::memcpy(&value,data,sizeof(value));
+                Verify(value==1,"selection stance carries a validated set value");
+            } else Verify((id==In::ManualReload || id==In::Reversing) && !size && !data,"selection input payload");
             ++sent;return result;
         }};
     YR_ServicesV1 registry{sizeof(registry),1,nullptr,nullptr,
@@ -68,6 +72,9 @@ static void CheckModuleInput() {
     policy.bind(nullptr,sync,routes);
     Verify(!policy.api && !post() && sent==5 && executed==2,"disconnected routes");
     policy.bind(&registry,sync,{In::Bit(In::Aggressive),routes.key,routes.execute});
-    in.key=In::Aggressive;result=1;Verify(post() && sent==6,"explicit rebind");
+    in.key=In::Aggressive;result=1;
+    Verify(!post() && sent==5,"stance command without a selection resolver");
+    policy.stanceSelection=[](int32_t stance)->int32_t {return stance==1 ? 1:-1;};
+    Verify(post() && sent==6,"explicit rebind");
     in.key=In::AutoRepair;Verify(!post() && sent==6,"whitelist only");
 }

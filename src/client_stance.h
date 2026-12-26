@@ -65,7 +65,7 @@ struct Stance {
             out.value=e.kind==4 ? it->second.aggressive:e.kind==5 ? it->second.cease:it->second.defaults;
             return YR_B_SET;
         }
-        if (!handle || e.stage!=YR_B_STANCE ||
+        if (!handle || e.stage!=YR_B_STANCE || (defaults.empty() && (!api || !api->read)) ||
             (e.kind!=YR_B_STANCE_SCAN && e.kind!=YR_B_STANCE_RETALIATE) ||
             e.original!=1 || e.current!=1 || !e.actor.generation || !e.actor.registration ||
             e.actor.id<=0 || unsigned(e.actor.kind)>YR_TECHNO_BUILDING ||

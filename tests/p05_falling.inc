@@ -42,7 +42,7 @@
     scan.data.descent.limit=2;Verify(!count(),"D263 do not truncate");
     scan.data.descent.limit=32;
     std::vector<uint8_t> save(module.state_size);
-    constexpr uint32_t offset=1849256;
+    constexpr uint32_t offset=Save24::Descent.begin;
     Verify(module.save(module.user,save.data(),module.state_size) &&
         module.validate(module.user,save.data(),module.state_size) &&
         !module.validate(module.user,save.data(),offset),"D263 round trip and old size");

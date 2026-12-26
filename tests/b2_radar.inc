@@ -25,11 +25,11 @@
     std::vector<uint8_t> image(module.state_size);
     Verify(module.save(module.user,image.data(),module.state_size) &&
         module.validate(module.user,image.data(),module.state_size) &&
-        !module.validate(module.user,image.data(),1024048),"jam snapshot and old layout");
+        !module.validate(module.user,image.data(),Save24::Cadence.begin),"jam snapshot and old layout");
     withJammer=image;
-    image[1046224-1]=1;
+    image[Save24::Weapon.begin-1]=1;
     Verify(!module.validate(module.user,image.data(),module.state_size),"jam tail validation");
-    image[1046224-1]=0;
+    image[Save24::Weapon.begin-1]=0;
     Verify(!module.restore(module.user,image.data(),module.state_size,
         [](YR_SavedActorV1,YR_TechnoRefV1*)->int32_t{return 0;}) && !word(module.user),"expired jammer cleanup");
     Verify(module.restore(module.user,image.data(),module.state_size,

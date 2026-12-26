@@ -74,32 +74,32 @@
     std::vector<uint8_t> image(module.state_size);
     Verify(module.save(module.user,image.data(),module.state_size) &&
         module.validate(module.user,image.data(),module.state_size) &&
-        !module.validate(module.user,image.data(),1046224),"field round trip and reject old block");
-    constexpr uint32_t at=1259224;
+        !module.validate(module.user,image.data(),Save24::Weapon.begin),"field round trip and reject old block");
+    constexpr uint32_t at=Save24::Radiation.begin;
     {
         // Restore populated adjacent sections. A late failure must also remove
         // the already rebound weapon timeline and the field query index.
         const auto bind=[](YR_SavedActorV1 id,YR_TechnoRefV1* out)->int32_t {
             *out={19,uint64_t(900+id.id),id.id,id.kind};return 1;
         };
-        Verify(at==1259224 && withHistory.size()==image.size() &&
+        Verify(at==Save24::Radiation.begin && withHistory.size()==image.size() &&
             module.restore(module.user,withHistory.data(),module.state_size,bind),"W91 weapon section alone");
         const auto weaponDigest=word(module.user);
         auto both=withHistory;
-        std::memcpy(both.data()+at,image.data()+at,16400);
+        std::memcpy(both.data()+at,image.data()+at,Save24::Radiation.bytes);
         Verify(weaponDigest && digest && module.validate(module.user,both.data(),module.state_size) &&
-            !module.validate(module.user,both.data(),1259224) && !module.validate(module.user,both.data(),1062624) &&
+            !module.validate(module.user,both.data(),Save24::Radiation.begin) && !module.validate(module.user,both.data(),Save24::LegacyPreWeaponBytes) &&
             module.restore(module.user,both.data(),module.state_size,bind) &&
             word(module.user)==(weaponDigest^digest) && ask(1)==YR_B_SET && a.value==100,
             "W91 combined sections and exact length");
         auto again=image;
         Verify(module.save(module.user,again.data(),module.state_size) && both==again,"W91 canonical round trip");
-        both[1275624-1]=1;
+        both[Save24::Meal.begin-1]=1;
         Verify(!module.validate(module.user,both.data(),module.state_size) &&
             word(module.user)==(weaponDigest^digest) &&
             !module.restore(module.user,both.data(),module.state_size,bind) &&
             !word(module.user) && ask(1)==YR_B_PASS,"W91 late invalid field clears weapon section");
-        both[1275624-1]=0;
+        both[Save24::Meal.begin-1]=0;
         Verify(module.restore(module.user,both.data(),module.state_size,bind) &&
             !module.restore(module.user,both.data(),module.state_size,
                 [](YR_SavedActorV1 id,YR_TechnoRefV1* out)->int32_t {

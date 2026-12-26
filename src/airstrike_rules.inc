@@ -9,7 +9,23 @@ void BindDropTeams(State& s,const Rules& g) {
     decltype(s.teams) plans;
     // Use the existing team catalog pass for release overrides too.
     constexpr auto key="SetRecruitableOnLiberate";
-    const int fallback=s.recruit.release ? g.flag(key,-1) : -1;
+    // Both settings use the same rule. Negative preserves the native
+    // decision, zero forbids recruitment and positive values allow it.
+    const auto releaseRule=[&](const char* section,uint32_t layer,int fallback) {
+        int value=fallback;
+        YRpp::Ini::Read<80>(g.ini,section,key,layer,YR_INI_MAP,[&](auto text) {
+            int parsed{};
+            if (!YRpp::Ini::Integer(text,parsed)) {
+                uint32_t flag{};
+                if (!YRpp::Ini::Boolean(text,flag)) return false;
+                parsed=int(flag);
+            }
+            value=parsed;
+            return true;
+        });
+        return value;
+    };
+    const int fallback=s.recruit.release ? releaseRule(g.section,YR_INI_RULES,-1) : -1;
     decltype(s.recruit.byTeam) overrides;
     bool complete=true;
     for (int i=0;i<count;++i) {
@@ -19,17 +35,7 @@ void BindDropTeams(State& s,const Rules& g) {
             continue;
         }
         if (s.recruit.release) {
-            int value=fallback;
-            YRpp::Ini::Read<80>(g.ini,id,key,YR_INI_AI,YR_INI_MAP,[&](auto text) {
-                int parsed{};
-                if (!YRpp::Ini::Integer(text,parsed)) {
-                    uint32_t flag{};
-                    if (!YRpp::Ini::Boolean(text,flag)) return false;
-                    parsed=int(flag);
-                }
-                value=parsed;
-                return true;
-            });
+            const int value=releaseRule(id,YR_INI_AI,fallback);
             if ((value>0)!=(fallback>0) || (value<0)!=(fallback<0)) overrides.emplace(i,value);
         }
         if (!s.plane) continue;

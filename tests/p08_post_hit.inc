@@ -85,20 +85,20 @@
     digest=word(module.user);
     Verify(module.save(module.user,image.data(),module.state_size) &&
         module.validate(module.user,image.data(),module.state_size) &&
-        !module.validate(module.user,image.data(),1718152),"post hit segment and old length");
-    constexpr uint32_t at=1718152;
+        !module.validate(module.user,image.data(),Save24::PostHit.begin),"post hit segment and old length");
+    constexpr uint32_t at=Save24::PostHit.begin;
     withPostHit=image;
     {
         auto mixed=image;
         Verify(withDelay.size()==mixed.size(),"W97 complete delay fixture");
-        std::memcpy(mixed.data()+1505152,withDelay.data()+1505152,213000);
+        std::memcpy(mixed.data()+Save24::Delay.begin,withDelay.data()+Save24::Delay.begin,Save24::Delay.bytes);
         Verify(module.validate(module.user,mixed.data(),module.state_size) &&
             module.restore(module.user,mixed.data(),module.state_size,rebind),"W97 delay with mark and arc");
         const auto combined=word(module.user);
         auto copy=image;
         Verify(combined && combined!=digest && module.save(module.user,copy.data(),module.state_size) &&
             copy==mixed,"W97 mixed canonical image and digest");
-        mixed[at+131104-1]=1;
+        mixed[at+Save24::PostHit.bytes-1]=1;
         Verify(!module.validate(module.user,mixed.data(),module.state_size) && word(module.user)==combined &&
             !module.restore(module.user,mixed.data(),module.state_size,rebind) &&
             !word(module.user),"W97 invalid final padding clears earlier clocks");
@@ -148,7 +148,7 @@
     auto size=ops.struct_size;ops.struct_size=offsetof(YR_BOperationsV1,step);
     hit(93,130);Verify(!word(module.user),"short step prefix");
     ops.struct_size=size;
-    hit(92,131);after(module.user,37,136);
+    hit(92,131);after(module.user,37,Save24::Repair.bytes);
     auto drained=[&] {
         if (!module.save(module.user,image.data(),module.state_size)) return false;
         uint32_t marks{},paths{};
@@ -157,7 +157,7 @@
         return marks==0 && paths==0;
     };
     Verify(drained(),"expired clock removed before death event");
-    Verify(!word(module.user) && ask(0,136)==YR_B_PASS,"expired effect removed from digest");
+    Verify(!word(module.user) && ask(0,Save24::Repair.bytes)==YR_B_PASS,"expired effect removed from digest");
     hit(94,140);party.id=61;Verify(ask(1,140)==YR_B_PASS && !word(module.user),"capture cancels shift");
     party.id=60;hit(94,142);hit(92,142);onRetire(module.user,15);
     Verify(!word(module.user),"recipient retirement clears both effects");

@@ -28,16 +28,16 @@
     std::vector<uint8_t> image(module.state_size);
     Verify(module.save(module.user,image.data(),module.state_size) &&
         module.validate(module.user,image.data(),module.state_size) &&
-        !module.validate(module.user,image.data(),1849256) && !module.validate(module.user,image.data(),1882032),"save actor and global clocks");
-    constexpr uint32_t at=1882032;
+        !module.validate(module.user,image.data(),Save24::Descent.begin) && !module.validate(module.user,image.data(),Save24::Interval.begin),"save actor and global clocks");
+    constexpr uint32_t at=Save24::Interval.begin;
     withInterval=image;
     {
         auto mixed=image;
         Verify(withFalling.size()==mixed.size() && withRadiation.size()==mixed.size() &&
             withPostHit.size()==mixed.size(),"W101 complete active segment fixtures");
-        std::memcpy(mixed.data()+1259224,withRadiation.data()+1259224,16400);
-        std::memcpy(mixed.data()+1718152,withPostHit.data()+1718152,131104);
-        std::memcpy(mixed.data()+1849256,withFalling.data()+1849256,32776);
+        std::memcpy(mixed.data()+Save24::Radiation.begin,withRadiation.data()+Save24::Radiation.begin,Save24::Radiation.bytes);
+        std::memcpy(mixed.data()+Save24::PostHit.begin,withPostHit.data()+Save24::PostHit.begin,Save24::PostHit.bytes);
+        std::memcpy(mixed.data()+Save24::Descent.begin,withFalling.data()+Save24::Descent.begin,Save24::Descent.bytes);
         const auto bind=[](YR_SavedActorV1 key,YR_TechnoRefV1* actor)->int32_t {
             *actor={19,uint64_t(900+key.id),key.id,key.kind};return 1;
         };
@@ -52,7 +52,7 @@
             module.save(module.user,roundTrip.data(),module.state_size) && roundTrip==mixed,
             "W101 mixed clocks and descent order survive catalogue rebind");
         auto corrupt=mixed;
-        corrupt[at+16392-1]=1;
+        corrupt[at+Save24::Interval.bytes-1]=1;
         Verify(!module.validate(module.user,corrupt.data(),module.state_size) &&
             word(module.user)==combined && !module.restore(module.user,corrupt.data(),module.state_size,bind) &&
             !word(module.user),"W101 dirty tail rejects without partial state");
@@ -72,7 +72,7 @@
     Verify(module.validate(module.user,bad.data(),module.state_size) && word(module.user)==beforeIntervalCheck &&
         !module.restore(module.user,bad.data(),module.state_size,bindInterval) && !word(module.user),
         "interval upper bound belongs to target restore");
-    bad=image;bad[at+16392-1]=1;
+    bad=image;bad[at+Save24::Interval.bytes-1]=1;
     Verify(!module.validate(module.user,bad.data(),module.state_size),"reject unused interval tail");
     Verify(!module.restore(module.user,image.data(),module.state_size,
         [](YR_SavedActorV1,YR_TechnoRefV1*)->int32_t{return 0;}) && !word(module.user),"failed binding clears global clocks too");

@@ -9,6 +9,8 @@
 #include "../src/client_altitude.h"
 #include "extension.h"
 #include "client_plans.h"
+#include "ai_field_api.h"
+#include "team_decisions_api.h"
 #include "power_enhancer.h"
 #include "attach_effect.h"
 #include "interceptor_policy.h"
@@ -125,6 +127,7 @@ int wmain(int argc, wchar_t** argv)
     auto hooks = services(1);
     struct Tables {
         RuleViewTables rules{};
+        unsigned teamVersions{},fieldVersions{};
         const YR_GroupOrderV1* group{};
     const YR_UnitOverrideV1* unit{};
         Phase3RuleTables extra{};
@@ -166,7 +169,16 @@ int wmain(int argc, wchar_t** argv)
     YR_ServicesV1 registry{sizeof(registry), 1, &tables,
         [](void* ctx, const char* name, uint32_t version, const void* table, uint32_t bytes) -> int32_t {
             auto& t = *static_cast<Tables*>(ctx);
-            if (!table || version != 1) return 1;
+            if (!name || !table) return 1;
+            if (!strcmp(name,PH_TEAM_DECISIONS_SERVICE) || !strcmp(name,PH_AI_FIELD_SERVICE)) {
+                const bool field=!strcmp(name,PH_AI_FIELD_SERVICE);
+                auto& versions=field ? t.fieldVersions : t.teamVersions;
+                if ((version!=1 && version!=2) || (versions&(1u<<version)) ||
+                    bytes<(field ? sizeof(PhobosAIFieldV1) : sizeof(PhobosTeamDecisionsV1))) return 1;
+                versions|=1u<<version;
+                return 0;
+            }
+            if (version!=1) return 1;
             t.rules.Store(name,table,bytes);
             if (!strcmp(name,YR_LOCAL_SESSION_SERVICE) && bytes>=sizeof(YR_LocalSessionV1))
                 t.debug=static_cast<const YR_LocalSessionV1*>(table);
@@ -240,8 +252,12 @@ int wmain(int argc, wchar_t** argv)
             auto& peer = static_cast<Tables*>(ctx)->peer;
             return !strcmp(name,"Kaleidoscope.HUD") && version == 1 && bytes <= sizeof(peer) ? &peer : nullptr;
         }};
-    Verify(!hooks->publish(state,&registry) && tables.hud && tables.sw && tables.selected && tables.factory,
-        "HUD tables");
+    Verify(!hooks->publish(state,&registry),"publish extension services");
+    Verify(tables.teamVersions==6 && tables.fieldVersions==6,"legacy and current AI service contracts");
+    Verify(tables.hud!=nullptr,"HUD table");
+    Verify(tables.sw!=nullptr,"superweapon sidebar table");
+    Verify(tables.selected!=nullptr,"selected display table");
+    Verify(tables.factory!=nullptr,"factory bar table");
     Verify(tables.group && tables.group->enter(YR_GROUP_HOVER,2,0,0,0)==1 &&
         tables.group->enter(YR_GROUP_CLICK,3,1,1,0)==1 && !tables.group->enter(0,2,0,0,0) &&
         !tables.group->enter(YR_GROUP_HOVER,1,0,1,0) && !tables.group->enter(YR_GROUP_CLICK,2,-1,0,0),
