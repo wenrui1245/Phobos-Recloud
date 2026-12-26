@@ -142,7 +142,7 @@ struct GroupedRule {
     unsigned endMask{},nextMask{};
     bool endOnce{},nextOnce{};
     int duration{};
-    YR_AttachDamageRuleV1 tint{};
+    YR_AttachConvertRuleV1 tint{};
     std::string idleAnimation;
     std::vector<std::string> animations;
     std::vector<const char*> art;
@@ -185,7 +185,7 @@ uint32_t __cdecl enabled() noexcept { return uint32_t(definitions.size()); }
 const YR_AttachRuleV1* __cdecl rule(const char* id) noexcept {
     if (!id || definitions.empty()) return nullptr;
     const auto it=definitions.find(id);
-    return it==definitions.end() ? nullptr : &it->second.tint.base.base.base.prefix.prefix.prefix.base;
+    return it==definitions.end() ? nullptr : &it->second.tint.base.base.base.base.prefix.prefix.prefix.base;
 }
 const YR_AttachBindingV1* __cdecl binding(const char* id,uint32_t kind) noexcept {
     if (!id || kind>YR_AE_WEAPON || rows[kind].empty()) return nullptr;
@@ -250,17 +250,17 @@ void register_type(const Read& ini,bool unified) {
     // Mix AttachEffectTypeClass reads these on the effect itself. A unit's
     // AutoDeath triggers must never gate a counter or a protocol reward.
     const auto mode=ini.text("AutoDeath.Behavior");
-    auto& output=data.tint.base.base;
+    auto& output=data.tint.base.base.base;
     const bool iron=ini.flag("PenetratesIronCurtain");
-    data.tint.base.penetrates=(iron?1u:0u)|(ini.flag("PenetratesForceShield",iron)?2u:0u);
+    data.tint.base.base.penetrates=(iron?1u:0u)|(ini.flag("PenetratesForceShield",iron)?2u:0u);
     int32_t rgb[3]{};
     if (PhobosRules::Text::ParseRGB(ini.text("Tint.Color"),rgb))
-        data.tint.base.rgb=(rgb[0]<<16)|(rgb[1]<<8)|rgb[2];
-    data.tint.base.intensity=int(1000.*std::clamp(signedNumber("Tint.Intensity",0.),-4.,4.));
-    if (data.tint.base.rgb || data.tint.base.intensity) {
+        data.tint.base.base.rgb=(rgb[0]<<16)|(rgb[1]<<8)|rgb[2];
+    data.tint.base.base.intensity=int(1000.*std::clamp(signedNumber("Tint.Intensity",0.),-4.,4.));
+    if (data.tint.base.base.rgb || data.tint.base.base.intensity) {
         unsigned mask=15;
-        if (PhobosCargo::Houses({ini.cfg,ini.id},"Tint.VisibleToHouses",mask)) data.tint.base.visible=mask;
-        data.tint.base.cumulative=ini.flag("Tint.Cumulative",true);
+        if (PhobosCargo::Houses({ini.cfg,ini.id},"Tint.VisibleToHouses",mask)) data.tint.base.base.visible=mask;
+        data.tint.base.base.cumulative=ini.flag("Tint.Cumulative",true);
     }
     output.base.prefix.behavior=!_stricmp(mode.c_str(),"vanish") ? YR_AE_DEATH_VANISH :
         !_stricmp(mode.c_str(),"kill") ? YR_AE_DEATH_KILL : !_stricmp(mode.c_str(),"sell") ? YR_AE_DEATH_SELL : 0;
@@ -286,6 +286,7 @@ void register_type(const Read& ini,bool unified) {
     if (unified) output.base.initial=(std::max)(0,ini.integer("Delay.Init"));
     r.name=it->first.c_str();
     output.base.prefix.prefix.transfer=ini.boolean("AllowTransfer",-1);
+    data.tint.transfer_convert=ini.boolean("AllowTransfer.Convert",-1);
     data.allow=ini.list("AffectTypes");
     data.deny=ini.list("IgnoreTypes");
     for (const auto& id:data.allow) data.accepted.push_back(id.c_str());
@@ -308,7 +309,7 @@ void register_type(const Read& ini,bool unified) {
     r.experience=ini.number("ExperienceMultiplier");
     r.fire_count=(std::max)(1,ini.integer("DiscardOn.Firing.Count",1));
     r.damage_count=(std::max)(1,ini.integer("DiscardOn.ReceivedDamage.Count",1));
-    data.tint.damage_house=HouseMask(ini,"DiscardOn.ReceivedDamage.AffectsHouse");
+    data.tint.base.damage_house=HouseMask(ini,"DiscardOn.ReceivedDamage.AffectsHouse");
     r.ammo_min=ini.integer("DiscardOn.Ammo.MinimumAmount",-1);
     r.ammo_max=ini.integer("DiscardOn.Ammo.MaximumAmount",-1);
     r.health_min=ini.number("DiscardOn.Health.AbovePercent",-1);
@@ -672,7 +673,7 @@ int PhobosAttach::Change(const YR_BEventV1& event,YR_BReplyV1& out,const YR_BOpe
     const auto it=definitions.find(c.layer->name);
     if (it==definitions.end()) return YR_B_PASS;
     const auto& d=it->second;
-    const bool cumulative=d.tint.base.base.base.prefix.prefix.prefix.base.cumulative!=0;
+    const bool cumulative=d.tint.base.base.base.base.prefix.prefix.prefix.base.cumulative!=0;
     const OneShot* fx=nullptr;
     const char* next=nullptr;
     if (event.kind==YR_B_ACTIVATE_LAYER) {
