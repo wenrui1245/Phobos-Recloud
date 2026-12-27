@@ -105,11 +105,13 @@ const wchar_t* __cdecl Localize(void*, const char* key) { return !strcmp(key, "T
 #include "rule_views.inc"
 #include "phase3_rules.inc"
 #include "p07_speed.inc"
+#include "straight_lead.inc"
 
 int wmain(int argc, wchar_t** argv)
 {
     Verify(argc == 2, "DLL argument");
     CheckP07SpeedGravity();
+    CheckStraightLead();
     auto lib = LoadLibraryW(argv[1]);
     Verify(lib != nullptr, "LoadLibrary");
     auto query = reinterpret_cast<YR_ExtensionQuery>(GetProcAddress(lib, YR_EXTENSION_QUERY_EXPORT));

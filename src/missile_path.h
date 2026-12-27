@@ -15,6 +15,10 @@ struct MissileBook {
     using Point=YR_BPointV1;
     // firer==-1 stores a sampled Bombard middle, 0 a missile distance, >0 remaining
     // stores the absolute expiry frame for a virtual projectile.
+    // Lead shots use remaining as the phase and aim as the last sample
+    // or the final intercept. Both travel in the existing save/CRC stream.
+    static constexpr int straightLead=-4;
+    enum LeadStep { AwaitSample, Sampled, Locked };
     struct Cursor {int remaining;Point aim;int firer{},airborne{};double preaim{};int groupType=-1,groupOrder=-1;int chase{},flags{};};
     struct VirtualWeapon {int range=2560,life=120;};
     std::unordered_map<int,VirtualWeapon> virtualWeapons; // immutable rules catalogue, not save state
@@ -191,7 +195,8 @@ struct MissileBook {
             Saved row{};
             std::memcpy(&row,data,sizeof(row));data+=sizeof(row);
             if ((row.stamp>2 && !(row.stamp&0x80000000u)) || row.key.kind!=YR_REF_BULLET || row.key.identity<=last ||
-                row.data.firer< -3 || (row.data.firer==-3 && row.data.preaim) || (row.data.firer==-2 && (!row.stamp || row.data.remaining ||
+                row.data.firer<straightLead || (row.data.firer==straightLead &&
+                    (row.data.remaining>Locked || row.data.preaim)) || (row.data.firer==-3 && row.data.preaim) || (row.data.firer==-2 && (!row.stamp || row.data.remaining ||
                     row.data.aim.x || row.data.aim.y || row.data.aim.z)) || unsigned(row.data.airborne)>1 || (row.data.firer<=0 && row.data.airborne) ||
                 (row.data.firer==-1 && row.data.remaining) ||
                 !std::isfinite(row.data.preaim) || std::abs(row.data.preaim)>1.e9 ||

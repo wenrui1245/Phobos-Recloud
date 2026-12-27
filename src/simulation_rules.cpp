@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "simulation_rules.h"
+#include "straight_lead.h"
 #include "ai_initial.inc"
 #include "anim_damage.h"
 #include "rule_views.h"
@@ -801,6 +802,11 @@ int32_t __cdecl DirectFlight(void* user,const YR_BEventV1* e,YR_BReplyV1* out) n
     }
     const auto plan=s.straight.find(ordinal);
     if (plan==s.straight.end()) return YR_B_PASS;
+    if (plan->second.lead && e->stage==YR_B_PATH && s.refs && !s.flights.shots.empty()) {
+        const auto it=s.flights.shots.find(e->instance);
+        if (it!=s.flights.shots.end() && it->second.data.firer==MissileBook::straightLead)
+            return StraightLead::step(plan->second,*e,*out,*s.ops,*s.refs,it->second,s.launchRoll) ? YR_B_STOP : YR_B_PASS;
+    }
     const YR_BPointV1* middle=nullptr;
     if (plan->second.scatter.needed()) {
         if (!s.refs || !s.shotBirth || !s.shotRetire) return YR_B_PASS;

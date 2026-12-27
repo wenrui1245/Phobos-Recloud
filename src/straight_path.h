@@ -9,8 +9,8 @@
 #include <cstring>
 
 namespace PhobosSimulation {
-// Mix StraightTrajectory::FireTrajectory and OnDetonateUpdate. This
-// subset has immutable aim, no offsets, no prediction, no random draws.
+// Mix StraightTrajectory::FireTrajectory and OnDetonateUpdate.
+// Direct fire locks its aim once, after an optional two-sample lead.
 struct StraightPath {
     using Point=YR_BPointV1;
     double speed=100.;
@@ -25,7 +25,8 @@ struct StraightPath {
     };
     double height{},percent=1.,gravity{};
     int trigger=-1;
-    bool early{},through{};
+    bool early{},through{},lead{};
+    int leadLimit{};
     int riseSpeed{};
     BombardRoll scatter;
     bool read(const PhobosRules::Rules& c,bool bombard,bool direct=false,bool homing=false) {
@@ -45,7 +46,10 @@ struct StraightPath {
         const auto result=c.text("Trajectory.OffsetCoord",offset);
         if (result==Result::Invalid || (!bombard && result==Result::Applied && std::strcmp(offset,"0,0,0"))) return false;
         through=c.flag("Trajectory.Straight.PassThrough",0)!=0;
-        if ((through && (!direct || c.flag("ApplyRangeModifiers",0))) || (!bombard && !homing && c.flag("Trajectory.LeadTimeCalculate",0)) ||
+        lead=direct && !bombard && !homing && c.flag("Trajectory.LeadTimeCalculate",0);
+        if (lead) leadLimit=c.number("Trajectory.LeadTimeMaximum",0,0,INT_MAX);
+        if ((through && (!direct || c.flag("ApplyRangeModifiers",0))) ||
+            (!direct && !bombard && !homing && c.flag("Trajectory.LeadTimeCalculate",0)) ||
             c.number("Trajectory.Straight.ConfineAtHeight",0,INT_MIN,INT_MAX)>0 ||
             (!bombard && c.flag("Inaccurate",0)) || c.flag("Parachuted",0) ||
             c.flag("FlakScatter",0) || c.flag("Inviso",0) ||
@@ -149,7 +153,8 @@ struct StraightPath {
         if (!valid(target) || squared({out.dx,out.dy,int32_t(out.count)},target)>double(snap)*snap) return;
         out.dx=target.x;out.dy=target.y;out.count=uint32_t(target.z);
     }
-    bool decide(const YR_BEventV1& e,YR_BReplyV1& out,const YR_BOperationsV1& ops,Pending& pending,const Point* sampled=nullptr) const {
+    bool decide(const YR_BEventV1& e,YR_BReplyV1& out,const YR_BOperationsV1& ops,Pending& pending,const Point* sampled=nullptr,
+                const Point* lockedAim=nullptr,bool launchingLead=false) const {
         const auto here=e.position;
         if (!valid(here)) return false;
         const bool launch=e.stage==YR_B_INITIAL;
@@ -157,7 +162,7 @@ struct StraightPath {
         if (launch && e.data.flight.warhead<0) return false;
         const auto muzzle=launch ? here : e.data.path.source;
         auto from=muzzle;
-        const auto to=launch ? e.data.flight.destination : e.data.path.destination;
+        const auto to=launch ? e.data.flight.destination : lockedAim ? *lockedAim : e.data.path.destination;
         if (!valid(from) || !valid(to)) return false;
         bool turning=false;
         if (height) {
@@ -281,7 +286,7 @@ struct StraightPath {
             return true;
         }
         const auto& p=e.data.path;
-        if (!turning && (p.vx!=x || p.vy!=y || p.vz!=z)) return false;
+        if (!turning && !launchingLead && (p.vx!=x || p.vy!=y || p.vz!=z)) return false;
         // Each accepted full step adds the same integer delta. Invert it
         // from the host's saved position, validating all components. Any
         // deflection or foreign velocity relinquishes control immediately.

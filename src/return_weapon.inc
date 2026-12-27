@@ -85,6 +85,11 @@ int32_t __cdecl ReturnLife(void* user,const YR_BEventV1* e,YR_BReplyV1*) noexcep
             ref.id==e->instance && ref.generation==p.generation)
             s.flights.add(ref,{0,p.ticket.middle,-1,0});
     }
+    if (e->stage==YR_B_CREATE && s.refs && s.chutesReady && s.trailPath && s.ops && s.ops->actor &&
+        !s.straight.empty() && StraightLead::mobile(*e)) {
+        const auto it=s.straight.find(CombatOrdinal(s,*e,YR_TYPE_BULLET,e->type_index));
+        if (it!=s.straight.end() && it->second.lead) StraightLead::start(*e,*s.refs,s.flights);
+    }
     if (e->stage==YR_B_CREATE && s.refs && s.chutesReady && !s.virtualShots.empty()) {
         auto it=s.virtualShots.find(CombatOrdinal(s,*e,YR_TYPE_BULLET,e->type_index));
         if (it!=s.virtualShots.end()) {
