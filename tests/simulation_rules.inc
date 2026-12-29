@@ -2053,6 +2053,7 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
             if (!strncmp(section,"VPATH",5)) {
                 const int index=section[5]-'0';
                 if (!strcmp(key,"Trajectory")) value=index ? "Tracing":"Engrave";
+                if (!index && !strcmp(key,"PeacefulVanish")) value="no";
                 if (!strcmp(key,"Trajectory.Engrave.SourceCoord")) value="-50,6";
                 if (!strcmp(key,"Trajectory.Engrave.TargetCoord")) value="50,6,20";
                 if (!strcmp(key,"Trajectory.Tracing.ChasableDistance")) value="0.5";
@@ -3585,6 +3586,10 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
     step.actor={6,4,123,YR_TECHNO_AIRCRAFT};
     step.instance=81;
     step.data.order_policy.projectile_name="BOMB";
+    // Parachuted BOMB cannot bind Straight. Only a successfully bound
+    // trajectory suppresses default strafing, regardless of the INI name.
+    Verify(air[7](module.user,&step,&reply)==YR_B_PASS,"rejected trajectory retains default strafe");
+    step.data.order_policy.projectile_name="DART";
     Verify(air[7](module.user,&step,&reply)==YR_B_SET && !reply.value,"custom path blocks default strafe");
     step.instance=80;
     Verify(air[7](module.user,&step,&reply)==YR_B_SET && reply.value==1,"weapon strafe takes precedence");
@@ -4452,9 +4457,11 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
         Verify(call(34,YR_B_PATH)==YR_B_STOP && r.value==YR_B_END_SEGMENT && r.dx==110,
             "cliff stops at last point");
         v.data.flight={};v.data.flight.warhead=90;
+        v.tick=43;
+        Verify(call(35,YR_B_FLIGHT)==YR_B_PASS,"engrave still live before expiry");
         v.tick=44;
-        Verify(call(35,YR_B_FLIGHT)==YR_B_STOP && r.value==YR_B_EXPLODE,
-            "engrave duration floor(distance/speed)+1");
+        Verify(call(35,YR_B_FLIGHT)==YR_B_STOP && r.value==YR_B_REMOVE,
+            "engrave defaults to peaceful expiry after floor(distance/speed)+1");
         call(29,YR_B_RETIRE);
         v.type_index=79;v.tick=50;v.position={10,10,0};
         v.data.flight.destination={180,10,0};v.target={19,77,22,YR_TECHNO_UNIT};

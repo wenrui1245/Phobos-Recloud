@@ -51,7 +51,7 @@
         "sampled descent reaches the aimed point");
     const auto end=f;
     module.clear(module.user);++shotRegistration;
-    Verify(Save24::Read<uint32_t>(blob,Save24::Missile.begin)==Save24::MissileVersion,"schema24 missile v12 witness");
+    Verify(Save24::Read<uint32_t>(blob,Save24::Missile.begin)==Save24::MissileVersion,"schema25 missile v13 witness");
     Save24::Write(blob,Save24::Missile.begin,uint32_t(2));
     Verify(!module.validate(module.user,blob.data(),module.state_size) &&
         !module.restore(module.user,blob.data(),module.state_size,noActors) && !word(module.user),"reject v2 flight layout");

@@ -17,7 +17,9 @@
     const auto pending=word(module.user);
     Verify(module.save(module.user,blob.data(),module.state_size),"pending intercept save");
     module.clear(module.user);++shotRegistration;
-    Verify(Save24::Read<uint32_t>(blob,Save24::Missile.begin)==Save24::MissileVersion,"schema24 missile v12 witness");
+    Verify(Save24::Read<uint32_t>(blob,Save24::Missile.begin)==Save24::MissileVersion,"schema25 missile v13 witness");
+    Save24::Write(blob,Save24::Missile.begin,uint32_t(12));
+    Verify(!module.validate(module.user,blob.data(),module.state_size),"reject pre-disperse v12");
     Save24::Write(blob,Save24::Missile.begin,uint32_t(4));
     Verify(!module.validate(module.user,blob.data(),module.state_size),"reject lifetime-only v4");
     Save24::Write(blob,Save24::Missile.begin,Save24::MissileVersion);

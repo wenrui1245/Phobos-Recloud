@@ -18,7 +18,7 @@ inline constexpr Section Cargo{0,65544},Runs{65544,81928},Scale{147472,294920},T
     Grind{1155512,16400},Jam{1171912,5384},Weapon{1177296,213000},Radiation{1390296,16400},
     Meal{1406696,65544},Repair{1472240,136},Motion{1472376,196616},Delay{1668992,213000},
     PostHit{1881992,131104},Descent{2013096,32776},Interval{2045872,16392},FreeTrail{2062264,28680};
-inline constexpr uint32_t Bytes=2090944,HeaderBytes=8,MissileVersion=12,MotionVersion=2;
+inline constexpr uint32_t Bytes=2090944,HeaderBytes=8,MissileVersion=13,MotionVersion=2;
 static_assert(Cargo.end()==Runs.begin && Runs.end()==Scale.begin && Scale.end()==Taunt.begin &&
     Taunt.end()==Return.begin && Return.end()==Missile.begin && Missile.end()==Control.begin &&
     Control.end()==Cadence.begin && Cadence.end()==Grind.begin && Grind.end()==Jam.begin &&
