@@ -67,6 +67,7 @@ int32_t __cdecl ReturnLife(void* user,const YR_BEventV1* e,YR_BReplyV1*) noexcep
     if (e->stage==YR_B_RETIRE) {
         if (s.launchRoll.id==e->instance) s.launchRoll={};
         if (!s.trails.active.empty()) s.trails.active.erase(PhobosTrails::Runtime::bullet|uint32_t(e->instance));
+        s.motionArt.free.retire(e->instance);
         if (!s.flights.shots.empty()) s.flights.retire(e->instance);
         if (!s.returnState.shots.empty()) s.returnState.retire(e->instance);
         return YR_B_PASS;
@@ -82,20 +83,28 @@ int32_t __cdecl ReturnLife(void* user,const YR_BEventV1* e,YR_BReplyV1*) noexcep
             !StraightPath::squared(e->position,p.origin) &&
             !StraightPath::squared(f.destination,p.ticket.target) &&
             s.refs->find(YR_REF_BULLET,e->instance,&ref)==1 &&
-            ref.id==e->instance && ref.generation==p.generation)
-            s.flights.add(ref,{0,p.ticket.middle,-1,0});
+            ref.id==e->instance && ref.generation==p.generation && s.ops) {
+            const auto plan=s.straight.find(CombatOrdinal(s,*e,YR_TYPE_BULLET,e->type_index));
+            if (plan!=s.straight.end()) StraightLead::startTurn(plan->second,*e,*s.ops,s.flights,ref,&p.ticket.middle);
+        }
     }
     if (e->stage==YR_B_CREATE && s.refs && s.chutesReady && s.trailPath && s.ops && s.ops->actor &&
-        !s.straight.empty() && StraightLead::mobile(*e)) {
+        !s.straight.empty()) {
         const auto it=s.straight.find(CombatOrdinal(s,*e,YR_TYPE_BULLET,e->type_index));
-        if (it!=s.straight.end() && it->second.lead) StraightLead::start(*e,*s.refs,s.flights);
+        if (it!=s.straight.end() && it->second.turnLead && !it->second.scatter.needed() && StraightLead::mobile(*e)) {
+            YR_ObjectRefV1 ref{};
+            if (StraightLead::find(*e,*s.refs,ref)) StraightLead::startTurn(it->second,*e,*s.ops,s.flights,ref);
+        }
+        if (it!=s.straight.end() && (it->second.geometry() || it->second.confine ||
+            (it->second.lead && StraightLead::mobile(*e))))
+            StraightLead::start(*e,*s.refs,s.flights,&it->second,s.ops);
     }
     if (e->stage==YR_B_CREATE && s.refs && s.chutesReady && !s.virtualShots.empty()) {
         auto it=s.virtualShots.find(CombatOrdinal(s,*e,YR_TYPE_BULLET,e->type_index));
         if (it!=s.virtualShots.end()) {
             YR_BReplyV1 ignored{sizeof(ignored)};
             it->second.begin(*e,ignored,*s.ops,s.flights,*s.refs,
-                CombatOrdinal(s,*e,YR_TYPE_WEAPON,e->data.flight.weapon));
+                CombatOrdinal(s,*e,YR_TYPE_WEAPON,e->data.flight.weapon),s.reader);
         }
     }
     if (e->stage==YR_B_CREATE && s.refs && s.chutesReady && !s.missiles.empty()) {

@@ -20,11 +20,12 @@ constexpr uint32_t delayOffset=motionOffset+PhobosTrails::Animated::bytes;
 constexpr uint32_t postHitOffset=delayOffset+DelayedFire::bytes;
 constexpr uint32_t descentOffset=postHitOffset+PostHit::bytes;
 constexpr uint32_t intervalOffset=descentOffset+State::Descent::bytes;
-constexpr uint32_t blockBytes=intervalOffset+ImpactInterval::bytes;
+constexpr uint32_t freeTrailOffset=intervalOffset+ImpactInterval::bytes;
+constexpr uint32_t blockBytes=freeTrailOffset+PhobosTrails::Animated::FreeBook::bytes;
 static_assert(weaponOffset==1177296 && radiationOffset==1390296 && mealOffset==1406696);
 static_assert(repairOffset==1472240 && motionOffset==1472376 && delayOffset==1668992);
 static_assert(postHitOffset==1881992 && descentOffset==2013096);
-static_assert(intervalOffset==2045872 && blockBytes==2062264);
+static_assert(intervalOffset==2045872 && freeTrailOffset==2062264 && blockBytes==2090944);
 static_assert(blockBytes<=YR_MODULE_STATE);
 
 uint64_t RunWord(const Runs::Cursor& c) {

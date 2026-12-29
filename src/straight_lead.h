@@ -14,9 +14,14 @@ struct StraightLead {
         return refs.find && refs.find(YR_REF_BULLET,e.instance,&ref)==1 &&
             ref.id==e.instance && ref.kind==YR_REF_BULLET && ref.registration && ref.generation==e.owner.generation;
     }
-    static void start(const YR_BEventV1& e,const YR_ReferencesV1& refs,MissileBook& flights) {
+    static void start(const YR_BEventV1& e,const YR_ReferencesV1& refs,MissileBook& flights,const StraightPath* plan=nullptr,const YR_BOperationsV1* ops=nullptr) {
         YR_ObjectRefV1 ref{};
-        if (find(e,refs,ref)) flights.add(ref,{MissileBook::AwaitSample,e.data.flight.destination,MissileBook::straightLead});
+        MissileBook::Cursor c{MissileBook::AwaitSample,e.data.flight.destination,MissileBook::straightLead};
+        if (plan) {
+            if (!plan->lead || !mobile(e)) c.remaining=MissileBook::Locked;
+            if (!ops || !plan->capture(e,*ops,c.burst)) return;
+        }
+        if (find(e,refs,ref)) flights.add(ref,c);
     }
     // Mix measures displacement on consecutive Updates, not between creation
     // and the first Update. Add the predicted displacement to the original aim.
@@ -52,6 +57,64 @@ struct StraightLead {
         Point result{int(tx),int(ty),int(tz)};
         return StraightPath::squared(from,result)>=1. ? result : aim;
     }
+    static bool targetSample(const YR_BEventV1& e,const YR_BOperationsV1& ops,Point& result) {
+        YR_BActorV1 actor{sizeof(actor)};
+        if (!mobile(e) || !ops.actor || ops.actor(&e.target,-1,&actor)!=1 ||
+            actor.struct_size<sizeof(actor) || actor.strength<=0 || !StraightPath::valid(actor.position)) return false;
+        result=actor.position;
+        return true;
+    }
+    static void startTurn(const StraightPath& plan,const YR_BEventV1& e,const YR_BOperationsV1& ops,
+                          MissileBook& book,const YR_ObjectRefV1& ref,const Point* sampled=nullptr) {
+        MissileBook::Cursor c{0,{},-1};
+        if (sampled) c.aim=*sampled;
+        if (plan.turnLead && targetSample(e,ops,c.initialTarget)) {
+            if (!sampled) {
+                const auto a=e.position,b=e.data.flight.destination;
+                int high=INT_MIN,draw=-1;
+                if (!plan.apex(e.instance,high,draw)) return;
+                const double h=high!=INT_MIN ? double(high) : plan.height+std::lerp(double(a.z),double(b.z),plan.percent);
+                if (!StraightPath::valid(a) || !StraightPath::valid(b) || h>32767. || h< -32767.) return;
+                c.aim={a.x+int((b.x-a.x)*plan.percent),a.y+int((b.y-a.y)*plan.percent),int(h)};
+            }
+            c.drift=c.initialTarget;c.phase=MissileBook::Sampled;
+        }
+        if (sampled || c.phase) book.add(ref,c);
+    }
+    static bool turnStep(const StraightPath& plan,const YR_BEventV1& e,YR_BReplyV1& out,
+                         const YR_BOperationsV1& ops,MissileBook::Live& live,StraightPath::Pending& pending) {
+        const auto& c=live.data;
+        if (c.phase==MissileBook::Locked) return plan.decide(e,out,ops,pending,&c.aim,&c.drift);
+        const auto& p=e.data.path;
+        StraightPath::Burst slot{};double angle{};
+        BombardTurn rise;
+        if (!plan.fan(e.instance,slot,angle) || !plan.ascent(rise,p.source,c.aim,slot,angle)) return false;
+        auto next=c;
+        const bool turning=!StraightPath::squared(e.position,rise.end) &&
+            p.vx==rise.x*rise.tail && p.vy==rise.y*rise.tail && p.vz==rise.z*rise.tail;
+        Point current{};
+        const bool found=targetSample(e,ops,current);
+        if (turning) {
+            // Keep scatter and the original lateral offset. Only advance
+            // the center by the target's displacement since the launch.
+            Point aim=p.destination;
+            if (found && StraightPath::translate(aim,{current.x-c.initialTarget.x,
+                    current.y-c.initialTarget.y,current.z-c.initialTarget.z})) {
+                if (plan.gravity) {
+                    double ticks=std::round(std::sqrt(std::abs(2.*(c.aim.z-current.z)/plan.gravity)));
+                    if (plan.leadLimit>0) ticks=(std::min)(ticks,double(plan.leadLimit));
+                    const double x=(current.x-c.drift.x)*ticks,y=(current.y-c.drift.y)*ticks,z=(current.z-c.drift.z)*ticks;
+                    if (std::abs(x)<=INT_MAX && std::abs(y)<=INT_MAX && std::abs(z)<=INT_MAX)
+                        StraightPath::translate(aim,{int(x),int(y),int(z)});
+                } else aim=predict(plan,e.position,aim,c.drift,current);
+            }
+            next.drift=aim.z<rise.end.z ? aim:p.destination;
+            next.phase=MissileBook::Locked;
+        } else if (found) next.drift=current;
+        if (!plan.decide(e,out,ops,pending,&c.aim,turning ? &next.drift:nullptr)) return false;
+        live.proposed=next;live.tick=e.tick;live.vx=out.vx;live.vy=out.vy;live.vz=out.vz;
+        return true;
+    }
     static bool step(const StraightPath& plan,const YR_BEventV1& e,YR_BReplyV1& out,
                      const YR_BOperationsV1& ops,const YR_ReferencesV1& refs,
                      MissileBook::Live& live,StraightPath::Pending& rolls) {
@@ -59,27 +122,28 @@ struct StraightLead {
         if (!find(e,refs,ref) || ref.generation!=live.ref.generation || ref.registration!=live.ref.registration) return false;
         const auto& p=e.data.path;
         const auto& c=live.data;
-        if (c.remaining==MissileBook::Locked) return plan.decide(e,out,ops,rolls,nullptr,&c.aim);
-        if (StraightPath::squared(e.position,p.source) || !plan.decide(e,out,ops,rolls)) return false;
-        YR_BActorV1 actor{sizeof(actor)};
-        const bool tracked=mobile(e) && ops.actor && ops.actor(&e.target,-1,&actor)==1 &&
-            actor.struct_size>=sizeof(actor) && actor.strength>0 && StraightPath::valid(actor.position);
         auto next=c;
-        if (c.remaining==MissileBook::AwaitSample && tracked) {
-            next.remaining=MissileBook::Sampled;
-            next.aim=actor.position;
-            // Hold at the muzzle. Preserve the launch vector for facing and
-            // check it again before replacing it with the predicted vector.
-            out.value=YR_B_MANAGED;
-            out.dx=e.position.x;out.dy=e.position.y;out.count=uint32_t(e.position.z);
-            out.vx=p.vx;out.vy=p.vy;out.vz=p.vz;
+        if (c.remaining==MissileBook::Locked) {
+            if (!plan.decide(e,out,ops,rolls,nullptr,&c.aim,false,&c.burst,c.travelled,&next.travelled)) return false;
+            if (!plan.confine) return true;
         } else {
-            next.remaining=MissileBook::Locked;
-            next.aim=p.destination;
-            if (tracked) {
-                auto aim=predict(plan,p.source,p.destination,c.aim,actor.position);
-                if (StraightPath::squared(aim,p.destination) &&
-                    plan.decide(e,out,ops,rolls,nullptr,&aim,true)) next.aim=aim;
+            if (StraightPath::squared(e.position,p.source)) return false;
+            YR_BActorV1 actor{sizeof(actor)};
+            const bool tracked=mobile(e) && ops.actor && ops.actor(&e.target,-1,&actor)==1 &&
+                actor.struct_size>=sizeof(actor) && actor.strength>0 && StraightPath::valid(actor.position);
+            if (c.remaining==MissileBook::AwaitSample && tracked) {
+                next.remaining=MissileBook::Sampled;
+                next.aim=actor.position;
+                out.value=YR_B_MANAGED;
+                out.dx=e.position.x;out.dy=e.position.y;out.count=uint32_t(e.position.z);
+                out.vx=p.vx;out.vy=p.vy;out.vz=p.vz;
+            } else {
+                next.remaining=MissileBook::Locked;
+                next.aim=tracked ? predict(plan,p.source,p.destination,c.aim,actor.position) : p.destination;
+                if (!plan.decide(e,out,ops,rolls,nullptr,&next.aim,true,&c.burst,0,&next.travelled)) {
+                    next.aim=p.destination;
+                    if (!plan.decide(e,out,ops,rolls,nullptr,&next.aim,true,&c.burst,0,&next.travelled)) return false;
+                }
             }
         }
         // Commit only after the host confirms the segment, as for missiles.

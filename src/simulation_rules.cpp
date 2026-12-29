@@ -15,6 +15,7 @@
 #include <bit>
 #include <climits>
 #include <cfloat>
+#include <cstdio>
 #include <limits>
 #include <vector>
 
@@ -233,6 +234,8 @@ void Cabin(const YR_ActionsV1& api,const Rules& type,const Rules& general,const 
     bit("OpenTopped.FireWhileMoving",YR_CABIN_STOP_CARRIER,false);
     bit("OpenTransport.FireWhileMoving",YR_CABIN_STOP_RIDER,false);
     bit("OpenTopped.IgnoreRangefinding",YR_CABIN_IGNORE_RANGE,true);
+    if (api.struct_size>=sizeof(YR_ProjectileActionsV1) && type.flag("OpenTopped",0))
+        bit("OpenTopped.UseTransportRangeModifiers",YR_CABIN_TRANSPORT_RANGE_MODIFIERS,true);
     const int sync=type.flag("Passengers.SyncOwner",general.flag("Passengers.SyncOwner",-1));
     if (sync>=0) {
         any=true;
@@ -774,7 +777,15 @@ int32_t __cdecl DirectFlight(void* user,const YR_BEventV1* e,YR_BReplyV1* out) n
         if (!p.ticket.count) return StraightPath::resume(*e,*out,p) ? YR_B_STOP : YR_B_PASS;
         if (p.ticket.accepted) return YR_B_PASS;
         const auto plan=s.straight.find(CombatOrdinal(s,*e,YR_TYPE_BULLET,e->type_index));
-        if (plan!=s.straight.end() && plan->second.rolled(*e,*out,p)) return YR_B_STOP;
+        if (plan!=s.straight.end() && plan->second.rolled(*e,*out,p)) {
+            if (plan->second.dropLead && (e->original&YR_SHOT_DEFERRED_INITIAL)) {
+                const auto middle=p.ticket.middle;
+                p={};
+                YR_ObjectRefV1 ref{};
+                if (!s.refs || !StraightLead::find(*e,*s.refs,ref) || !s.flights.bindDrop(ref,middle)) return YR_B_PASS;
+            }
+            return YR_B_STOP;
+        }
         p={};return YR_B_PASS;
     }
     s.launchRoll={};
@@ -788,8 +799,8 @@ int32_t __cdecl DirectFlight(void* user,const YR_BEventV1* e,YR_BReplyV1* out) n
         auto v=s.virtualShots.find(ordinal);
         if (v!=s.virtualShots.end()) {
             if (e->stage==YR_B_INITIAL) return v->second.begin(*e,*out,*s.ops,s.flights,*s.refs,
-                CombatOrdinal(s,*e,YR_TYPE_WEAPON,e->data.flight.weapon)) ? YR_B_STOP : YR_B_PASS;
-            return v->second.update(*e,*out,*s.ops,s.flights,*s.refs,s.bounce) ? YR_B_STOP : YR_B_PASS;
+                CombatOrdinal(s,*e,YR_TYPE_WEAPON,e->data.flight.weapon),s.reader) ? YR_B_STOP : YR_B_PASS;
+            return v->second.update(*e,*out,*s.ops,s.flights,*s.refs,s.bounce,s.reader) ? YR_B_STOP : YR_B_PASS;
         }
     }
     if (!s.missiles.empty()) {
@@ -802,23 +813,31 @@ int32_t __cdecl DirectFlight(void* user,const YR_BEventV1* e,YR_BReplyV1* out) n
     }
     const auto plan=s.straight.find(ordinal);
     if (plan==s.straight.end()) return YR_B_PASS;
-    if (plan->second.lead && e->stage==YR_B_PATH && s.refs && !s.flights.shots.empty()) {
+    const bool tracked=plan->second.geometry() || plan->second.confine || plan->second.lead;
+    if (tracked && e->stage==YR_B_INITIAL && s.flights.shots.size()>=MissileBook::capacity) return YR_B_PASS;
+    if (tracked && e->stage==YR_B_PATH && s.refs) {
         const auto it=s.flights.shots.find(e->instance);
         if (it!=s.flights.shots.end() && it->second.data.firer==MissileBook::straightLead)
             return StraightLead::step(plan->second,*e,*out,*s.ops,*s.refs,it->second,s.launchRoll) ? YR_B_STOP : YR_B_PASS;
+        if (plan->second.geometry() || plan->second.confine) return YR_B_PASS;
     }
     const YR_BPointV1* middle=nullptr;
-    if (plan->second.scatter.needed()) {
+    if (plan->second.scatter.needed() || plan->second.turnLead) {
         if (!s.refs || !s.shotBirth || !s.shotRetire) return YR_B_PASS;
         if (e->stage==YR_B_INITIAL) {
-            if (s.flights.shots.size()>=MissileBook::capacity) return YR_B_PASS;
+            if (s.flights.shots.size()>=MissileBook::capacity &&
+                (!(e->original&YR_SHOT_DEFERRED_INITIAL) || !s.flights.shots.contains(e->instance))) return YR_B_PASS;
         } else if (e->stage==YR_B_PATH) {
             const auto it=s.flights.shots.find(e->instance);
             YR_ObjectRefV1 ref{};
+            if (it==s.flights.shots.end() && !plan->second.scatter.needed())
+                return plan->second.decide(*e,*out,*s.ops,s.launchRoll) ? YR_B_STOP:YR_B_PASS;
             if (it==s.flights.shots.end() || it->second.data.firer!=-1 ||
                 s.refs->find(YR_REF_BULLET,e->instance,&ref)!=1 || ref.id!=e->instance ||
                 ref.kind!=YR_REF_BULLET || ref.generation!=e->owner.generation ||
                 ref.generation!=it->second.ref.generation || ref.registration!=it->second.ref.registration) return YR_B_PASS;
+            if (plan->second.turnLead && it->second.data.phase)
+                return StraightLead::turnStep(plan->second,*e,*out,*s.ops,it->second,s.launchRoll) ? YR_B_STOP:YR_B_PASS;
             middle=&it->second.data.aim;
         } else return YR_B_PASS;
     }
@@ -849,7 +868,9 @@ int32_t __cdecl TrailEvent(void* user,const YR_BEventV1* e,YR_BReplyV1*) noexcep
         if (local.subtitles.center || state.subtitles.generation)
             state.subtitles.frame(*e,local.subtitles,state.receipts.generation);
         if (!trails.segments.empty()) trails.render(*e,local.hideTrails);
-    } else if (e->stage==YR_B_MOTION && !trails.types.empty()) {
+    } else if (e->stage==YR_B_MOTION) {
+        if (state.motionArt.needsSight) state.motionArt.observeSight(*e);
+        if (trails.types.empty()) return YR_B_PASS;
         if (e->data.motion.removed || !e->actor.registration || e->actor.generation!=e->owner.generation ||
             e->actor.id!=e->instance || e->type_index<0 || unsigned(e->actor.kind)>YR_TECHNO_BUILDING) {
             trails.retire(uint32_t(e->instance));
@@ -858,7 +879,7 @@ int32_t __cdecl TrailEvent(void* user,const YR_BEventV1* e,YR_BReplyV1*) noexcep
             if (PhobosAttach::Trails()) trails.observeAttached(*e,local.hideTrails);
             else trails.detach(uint32_t(e->instance));
         }
-    } else if (e->stage==YR_B_PATH_RESULT && trails.hasShots && e->kind==YR_B_PROJECTILE) {
+    } else if (e->stage==YR_B_PATH_RESULT && !state.trailPlan && trails.hasShots && e->kind==YR_B_PROJECTILE) {
         const int ordinal=CombatOrdinal(state,*e,YR_TYPE_BULLET,e->type_index);
         trails.observe(*e,PhobosTrails::Runtime::bullet|uint32_t(ordinal),local.hideTrails);
     }
@@ -870,10 +891,10 @@ int32_t __cdecl VisualEvent(void* user,const YR_BEventV1* e,YR_BReplyV1* out) no
     const auto& s=*static_cast<State*>(user);
     if (e->stage==YR_B_SPRITE && (e->kind==0 || e->kind==YR_B_GROUND))
         return GroundEvent(user,e,out);
-    if (!s.animsReady) return YR_B_PASS;
-    if (e->stage==YR_B_ANIM_DRAW && local.hideTrails && s.motionArt.hidden(*e)) {
+    if (e->stage==YR_B_ANIM_DRAW && s.motionArt.hidden(*e,local.hideTrails)) {
         out->value=2;return YR_B_SET;
     }
+    if (!s.animsReady) return YR_B_PASS;
     YR_BReplyV1 result{sizeof(result)};
     const int rc=s.visuals.decide(*e,result,s.reader,s.sightHouse);
     if (rc==YR_B_SET) *out=result;
@@ -1071,7 +1092,8 @@ int32_t __cdecl Save(void* user,uint8_t* data,uint32_t n) noexcept {
         static_cast<State*>(user)->delay.save(data+delayOffset,*Cargo(user).modules) &&
         static_cast<State*>(user)->postHit.save(data+postHitOffset,*Cargo(user).modules) &&
         Falling::Save(*static_cast<State*>(user),data+descentOffset) &&
-        static_cast<State*>(user)->impacts.counters.save(data+intervalOffset,*Cargo(user).modules);
+        static_cast<State*>(user)->impacts.counters.save(data+intervalOffset,*Cargo(user).modules) &&
+        static_cast<State*>(user)->motionArt.free.save(data+freeTrailOffset);
 }
 bool HistoryRead(State* s,const uint8_t* data,bool restore=false,YR_RebindActorV1 bind=nullptr) noexcept {
     return s && WeaponHistory::read(data,s->history.enabled && s->burstControl,s->history.enabled && s->timer,
@@ -1096,7 +1118,8 @@ int32_t __cdecl Validate(void* user,const uint8_t* data,uint32_t n) noexcept {
         Falling::Read(data+descentOffset,static_cast<State*>(user)->descent.edge &&
             static_cast<State*>(user)->descent.query) &&
         ImpactInterval::read(data+intervalOffset,static_cast<State*>(user)->impacts,
-            static_cast<State*>(user)->jamRetire && static_cast<State*>(user)->impacts.impact);
+            static_cast<State*>(user)->jamRetire && static_cast<State*>(user)->impacts.impact) &&
+        PhobosTrails::Animated::FreeBook::read(data+freeTrailOffset,static_cast<State*>(user)->trailPlan!=0);
 }
 int32_t __cdecl Restore(void* user,const uint8_t* data,uint32_t n,YR_RebindActorV1 rebind) noexcept {
     if (!user) return 0;
@@ -1153,7 +1176,9 @@ int32_t __cdecl Restore(void* user,const uint8_t* data,uint32_t n,YR_RebindActor
         static_cast<State*>(user)->postHit.restore(data+postHitOffset,rebind) &&
         Falling::Read(data+descentOffset,drops.edge && drops.query,&drops,rebind) &&
         ImpactInterval::read(data+intervalOffset,art,static_cast<State*>(user)->jamRetire && art.impact,
-            &art.counters,rebind)) return 1;
+            &art.counters,rebind) &&
+        PhobosTrails::Animated::FreeBook::read(data+freeTrailOffset,static_cast<State*>(user)->trailPlan!=0,
+            &static_cast<State*>(user)->motionArt.free)) return 1;
     static_cast<State*>(user)->meals.clear();
     static_cast<State*>(user)->grindBook.clear();
     cadence.clear();
@@ -1214,7 +1239,8 @@ uint64_t __cdecl Word(void* user) noexcept {
         static_cast<State*>(user)->cadence.digest ^ static_cast<State*>(user)->grindBook.digest ^ static_cast<State*>(user)->jamClock.digest ^
         static_cast<State*>(user)->history.digest ^ static_cast<State*>(user)->radiation.word() ^
         static_cast<State*>(user)->meals.clocks.digest ^ static_cast<State*>(user)->repair.digest ^
-        static_cast<State*>(user)->motionArt.digest ^ static_cast<State*>(user)->delay.digest ^
+        static_cast<State*>(user)->motionArt.digest ^ static_cast<State*>(user)->motionArt.free.digest ^
+        static_cast<State*>(user)->delay.digest ^
         static_cast<State*>(user)->postHit.book.digest ^ static_cast<State*>(user)->descent.digest ^
         static_cast<State*>(user)->impacts.counters.digest : 0;
 }
@@ -1269,6 +1295,7 @@ void __cdecl Configure(void* user,const YR_SidebarConfigV2* cfg,int kind,int ind
         state.pods.clear();state.chutes.clear();state.chutesReady=false;state.runs.reset();
         state.straight.clear();state.missiles.clear();state.virtualShots.clear();state.arcs.clear();state.launchRoll={};
         state.trails.clear();state.trails.types.clear();state.trails.hasShots=false;
+        state.trails.catalogRead=false;state.trails.catalog.clear();state.motionArt.free.shots=false;state.motionArt.needsSight=false;
         state.motionArt.types.clear();state.motionArt.clearAttached();state.motionArt.resetDisplay(); // restore may precede type configuration
         // A type rebind can follow Restore. Keep the launch factors and
         // owned targets until their retirement or the module Clear.
@@ -1483,7 +1510,7 @@ void __cdecl Configure(void* user,const YR_SidebarConfigV2* cfg,int kind,int ind
         Badge::Globals(state.badgeOptions,Rules{c.ini,"AudioVisual"});
     if (state.ops) Light::Bind(state,c,kind,index);
     if (sharedArt || state.sequenceRate || state.turretFrame || state.turretImage) Sequence::Bind(state,c,kind,index);
-    if (state.landing || state.extraShadow || state.wake || state.promotion || state.waterSequence || state.sparkle || state.debrisDelay)
+    if (state.landing || state.extraShadow || state.wake || state.promotion || state.waterSequence || state.sparkle || state.debrisDelay || state.trailPlan)
         ActorArt::Bind(state,c,kind,index);
     if (!state.effects.bound) state.input.chat=general.flag("AllowChatBoxInSinglePlayer",0);
     if (sharedArt || state.sequenceRate || state.pivot)
@@ -1602,7 +1629,7 @@ void __cdecl Configure(void* user,const YR_SidebarConfigV2* cfg,int kind,int ind
     if (state.special && state.temporalPower<0)
         state.temporalPower=general.flag("Temporal.KillPoweredAnim",1);
     if (state.special) try {ConfigureLanding(state,c,general,kind,index);} catch (...) {state.missions.clear();}
-    if (state.landing || state.chute || state.ordnance || state.trailPath || state.initial || state.projectiles.gravity ||
+    if (state.landing || state.chute || state.ordnance || state.trailPath || state.trailPlan || state.initial || state.projectiles.gravity ||
         state.projectiles.terminal || state.projectiles.aim || state.projectiles.ray || state.projectiles.obstacle || state.projectiles.home || state.projectiles.dispersion || state.projectiles.instant || state.projectiles.altitude || state.projectiles.pitch ||
         state.intercepts.contact || state.projectiles.parentFx || state.projectiles.effects || state.projectiles.fragment || state.projectiles.split ||
         state.projectiles.cluster || state.projectiles.beam || state.projectiles.shrapnel || state.projectiles.palette || state.projectiles.scheme) {
@@ -1778,7 +1805,7 @@ bool Connect(State& state,const YR_ServicesV1* registry) noexcept {
     module.event_mask=options.wire_mask=state.commands.routes.enabled;
     if (options.wire_mask) options.input=LocalCommand;
     if (carrier) {
-        module.schema=24;
+        module.schema=25;
         module.state_size=blockBytes;
         module.save=Save;module.validate=Validate;module.restore=Restore;module.clear=Clear;
         options.state_word=Word;
@@ -1816,6 +1843,12 @@ bool Connect(State& state,const YR_ServicesV1* registry) noexcept {
         const auto* full=static_cast<const YR_QuickActionsV1*>(
             registry->find(registry->context,YR_ACTIONS_SERVICE,1,sizeof(YR_QuickActionsV1)));
         if (full && &full->base.base.base==actions && full->quick_quote) state.quickActions=full;
+    }
+    if (actions->struct_size>=sizeof(YR_ProjectileActionsV1)) {
+        const auto* full=static_cast<const YR_ProjectileActionsV1*>(
+            registry->find(registry->context,YR_ACTIONS_SERVICE,1,sizeof(YR_ProjectileActionsV1)));
+        if (full && &full->base.base.base.base==actions && full->bind_trajectory && full->shot_metrics)
+            state.projectileActions=full;
     }
     state.jamRetire=retirement;
     state.api=actions;
@@ -2212,7 +2245,12 @@ bool Connect(State& state,const YR_ServicesV1* registry) noexcept {
                 if (!state.quote && !animate) {events->unsubscribe(state.mealMotion);state.mealMotion=0;}
             }
         }
-        if (state.shotRetire) state.trailPath=events->subscribe(YR_B_PATH_RESULT,0,provider,TrailEvent,&state);
+        if (state.shotRetire) {
+            state.trailPath=events->subscribe(YR_B_PATH_RESULT,0,provider,TrailEvent,&state);
+            state.trailPlan=events->subscribe(YR_B_TRAIL_PLAN,0,provider,MotionArt::FreeStep,&state);
+            if (state.trailPlan && state.motionArt.refs)
+                state.trailResult=events->subscribe(YR_B_TRAIL_RESULT,0,provider,MotionArt::Receipt,&state);
+        }
         if (state.trailPath && state.initial && state.refs && ops->surface &&
             ops->struct_size>=offsetof(YR_BOperationsV1,tactics)+sizeof(ops->tactics) && ops->tactics)
             state.checkFlight=events->subscribe(YR_B_FLIGHT,0,provider,DirectFlight,&state);
@@ -2356,6 +2394,7 @@ void Disconnect(State& state) noexcept {
     remove(state.visuals.keep);remove(state.visuals.anchor);remove(state.visuals.sprite);
     remove(state.visuals.extend);remove(state.visuals.draw);state.visuals.reset();
     remove(state.quote);remove(state.motionArt.receipt);remove(state.mealMotion);
+    remove(state.trailResult);remove(state.trailPlan);
     remove(state.trailPath);remove(state.trailMotion);remove(state.trailPaint);
     remove(state.ordnance);remove(state.shotBirth);remove(state.shotRetire);remove(state.pod);
     remove(state.chute);

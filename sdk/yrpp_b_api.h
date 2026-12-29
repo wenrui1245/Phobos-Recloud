@@ -360,6 +360,9 @@ enum {
     YR_B_EXTRA_WARHEADS,
     // Chained final floating-point threat, after native and Phobos bonuses.
     YR_B_EXTRA_THREAT,
+    // Non-techno movement. Optional synchronized Anim.While emissions
+    // follow the same contract as MOTION_PLAN / MOTION_RESULT.
+    YR_B_TRAIL_PLAN, YR_B_TRAIL_RESULT,
     YR_B_LIMIT
 };
 enum { YR_B_ANIM_ONCE=1, YR_B_ANIM_POWER=2, YR_B_ANIM_BY_INVOKER=4 };
@@ -496,7 +499,9 @@ enum { YR_B_BLAST_CYLINDER=1,YR_B_BLAST_SKIP_AIR=2,YR_B_BLAST_SKIP_GROUND=4 };
 enum { YR_B_WARP_MULTIPLIERS=1, YR_B_WARP_VERSUS=2 };
 enum { YR_B_AT_DETONATION=1, YR_B_AT_RECEIVE };
 enum { YR_B_POLICY_PROJECTILE=1,YR_B_POLICY_AREA,YR_B_POLICY_RECEIVE,
-    YR_B_POLICY_FOOTPRINT,YR_B_POLICY_DIRECT };
+    YR_B_POLICY_FOOTPRINT,YR_B_POLICY_DIRECT,
+    YR_B_POLICY_SHRAPNEL }; // DENY suppresses fragments only, not the parent impact.
+enum { YR_B_SHRAPNEL_EMIT=1, YR_B_SHRAPNEL_UNIQUE=2, YR_B_SHRAPNEL_WEAPON=4 };
 enum { YR_B_POLICY_MERGE=8,YR_B_POLICY_SINGLE=16 };
 // KEEP_ONE requires SCALE. A nonzero factor truncating a nonzero input
 // to zero retains one point of the original sign. Zero factor stays zero.
@@ -633,6 +638,7 @@ enum { YR_B_SPLIT_OPTIONS=1, YR_B_SPLIT_CYLINDRICAL=2, YR_B_SPLIT_REPEAT=4 };
 // CELLS is non-split airburst. SET count=OPTIONS, value 1 evenly spaced
 // or 2 random Cluster cells. Without OPTIONS launch at every valid cell.
 // FILTER checks one candidate with the child weapon. SET 0 vetoes.
+// Only for FILTER, flight.damage carries YR_B_TARGET_* facts (zero = unknown).
 enum { YR_B_SPLIT_CELLS=1, YR_B_SPLIT_FILTER=2 };
 // PULSE_SLOT is a pure, repeatable query (including cursor previews).
 // actor/instance = site/ref ID, owner = launching house, type_index = super,
@@ -997,7 +1003,8 @@ enum { YR_B_DRIVING=1,YR_B_HOVERING,YR_B_SAILING,YR_B_WALKING,YR_B_GRAPPLE,YR_B_
 // kind is the launch route below. SET an effect mask (0..63). PASS keeps
 // native visuals. Does not create another bullet or reissue an attack.
 // Animation and particle creation require synchronized providers.
-enum { YR_B_AIRBURST_CHILD=1, YR_B_FRAGMENT_CHILD=2, YR_B_PAYLOAD_CHILD=3 };
+// DISPERSE is a projectile salvo, distinct from a generic payload.
+enum { YR_B_AIRBURST_CHILD=1, YR_B_FRAGMENT_CHILD=2, YR_B_PAYLOAD_CHILD=3, YR_B_DISPERSE_CHILD=4 };
 enum { YR_B_FX_LASER=1, YR_B_FX_BOLT=2, YR_B_FX_RAD=4, YR_B_FX_SYSTEM=8,
        YR_B_FX_MUZZLE=16, YR_B_FX_REPORT=32 };
 // RECRUIT_CHECK: an available actor is about to cover one missing
@@ -1206,6 +1213,9 @@ enum { YR_B_REQUEST_ROLLS=1001, YR_B_ROLLS_READY=1002 };
 // before advancing RNG. Same ROLLS_READY reentry and lifetime as above,
 // with integer results exactly represented in the double samples.
 enum { YR_B_HAS_RANGED=0x10000, YR_B_REQUEST_RANGES=1003 };
+// FLIGHT_RULES reply.count, scoped to the requested projectile only.
+// PATH event.original marks a target change before steering this tick.
+enum { YR_B_SEEK_FORWARD=1, YR_B_SEEK_LOCKED=2, YR_B_DISPERSE_HOUSES=4, YR_B_USE_DISPERSE_COORD=8, YR_B_PATH_NEW_TARGET=0x40000 };
 typedef struct YR_BRangeV1 { int32_t low,high,kind; } YR_BRangeV1;
 typedef struct YR_BSuccessorV1 { int32_t index,action,flags; } YR_BSuccessorV1;
 // SW_PLAN uses the same rolls, reply.successors and 32-row bound. Called
@@ -1731,6 +1741,9 @@ typedef struct YR_BPrimitiveV1 {
     uint32_t shape,color; // RGB565. Coordinates are relative to tactical viewport.
     int32_t x,y,x2,y2;
 } YR_BPrimitiveV1;
+// MOTION / MOTION_PLAN original flags. A spawned rocket can already be
+// rising vertically before the locomotor reports it as airborne.
+enum { YR_B_MOTION_MISSILE=1 };
 // MOTION is a local read-only observation at the already scheduled unit
 // update. instance is the native ID, kind is the RTTI category. Discard
 // history on removal, generation change, missed frames or type change.
@@ -1750,6 +1763,18 @@ typedef struct YR_BEmissionV1 {
     uint32_t count;
     const int32_t* animations;
 } YR_BEmissionV1;
+// TRAIL_PLAN, kind PROJECTILE (committed path) or DEBRIS (VoxelAnim).
+// Only DEBRIS supplies a borrowed rules ID and a removal notice. Bullets
+// use RETIRE. The generation belongs to the scenario even without a house.
+// Local hide/visibility and house_rgb must not influence animation plans.
+typedef struct YR_BFreeTrailV1 {
+    uint32_t struct_size;
+    int32_t removed,invisible,house_rgb; // 0xRRGGBB, -1 if ownerless
+    uint64_t generation;
+    const char* type_name;
+    YR_BPointV1 source;
+    int32_t rebase; // managed trajectory relocated its origin this tick
+} YR_BFreeTrailV1;
 typedef struct YR_BMotionSampleV1 {
     uint32_t struct_size;
     YR_BPointV1 point;
@@ -1778,6 +1803,13 @@ typedef struct YR_BRasterV1 {
     uint32_t count;
     const uint32_t* pixels;
 } YR_BRasterV1;
+// Visible trail segments only. x/y are tactical pixels and z is the
+// original world height in leptons. Borrowed for this call, no simulation.
+typedef struct YR_BTrailSegmentV1 {
+    uint32_t struct_size;
+    YR_BPointV1 a,b;
+    uint32_t rgb,thickness,opacity; // 0xRRGGBB, radius 1..4096, alpha 1..256
+} YR_BTrailSegmentV1;
 typedef struct YR_BRenderV1 {
     int32_t width,height,camera_x,camera_y;
     // Foreground only, immediately consumed. At most 4096 primitives/provider.
@@ -1787,6 +1819,10 @@ typedef struct YR_BRenderV1 {
     int32_t (__cdecl *stamp)(const YR_BStampV1*,uint32_t);
     int32_t (__cdecl *project)(YR_BPointV1 world,YR_BPointV1* screen);
     int32_t (__cdecl *blend)(const YR_BRasterV1*);
+    // YR_B_RENDER only. original is the available YR_BRenderV1 byte
+    // count, zero on legacy hosts. Never inspect this tail on MARKER.
+    // One primitive per segment. Returns the number of accepted segments.
+    int32_t (__cdecl *lasers)(const YR_BTrailSegmentV1*,uint32_t);
 } YR_BRenderV1;
 // MARKER is local and synchronous, only for visible actors. position.x/y
 // are tactical pixels. render is borrowed only within this callback.
@@ -2110,6 +2146,7 @@ typedef struct YR_BEventV1 {
         YR_BCampaignV1 campaign;
         YR_BRenderV1 render;
     YR_BMotionV1 motion;
+    YR_BFreeTrailV1 trail;
     struct { int32_t ordinal,animation,created,status; } emission;
         YR_BDispatchV1 dispatch;
         YR_BLineV1 line;
@@ -2251,6 +2288,12 @@ typedef struct YR_BFlightRulesV1 {
     int32_t interceptable,house_mask[YR_B_FLOW_MAX];
     char armor[96];
 } YR_BFlightRulesV1;
+// Optional tail for Bombard. A provider with this prefix supplies the
+// unshifted fraction and random half-width, both expressed as ratios.
+typedef struct YR_BBombardRulesV1 {
+    YR_BFlightRulesV1 base;
+    double percent,shift;
+} YR_BBombardRulesV1;
 
 typedef struct YR_BExtraRowV1 { int32_t warhead,damage,full; double chance; } YR_BExtraRowV1;
 typedef struct YR_BExtraPlanV1 {

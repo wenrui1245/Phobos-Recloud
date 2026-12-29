@@ -610,7 +610,10 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
             s1_runtime.Connect(registry);
 #endif
             if (!PhobosSimulation::Connect(static_cast<Sidebar*>(state)->simulation,registry)) return 1;
-            DebugSession::active=&static_cast<Sidebar*>(state)->logger;
+            auto& sidebar=*static_cast<Sidebar*>(state);
+            sidebar.simulation.trajectoryLog=sidebar.logger.log;
+            sidebar.simulation.trajectoryLogContext=sidebar.logger.log_context;
+            DebugSession::active=&sidebar.logger;
             PhobosCinema::Connect(static_cast<Sidebar*>(state)->cinema, registry);
             auto& peer = static_cast<Sidebar*>(state)->hud.base.base.base.base.companion;
             peer = YRpp::FindV1<KaleidoscopeHudV1>(registry, "Kaleidoscope.HUD");

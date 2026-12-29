@@ -247,6 +247,7 @@ struct ActorEffects {
     bool ready{};
     std::unordered_map<uint64_t,Row> types;
     std::map<std::string,int,CaseLess> debris;
+    std::map<std::string,uint64_t,CaseLess> debrisTrails;
 };
 struct SequenceArt {
     struct Rate {int ticks=-1,mode{};};
@@ -811,7 +812,8 @@ struct State {
     ProjectileRules projectiles;
     uint64_t endpoint{},flightRules{};
     struct FlightPlan {
-        YR_BFlightRulesV1 data{};
+        YR_BBombardRulesV1 profile{};
+        bool useDisperseCoord{};
         std::string warhead;
         std::vector<std::string> weapons,turns;
         uint64_t generation{};
@@ -837,7 +839,7 @@ struct State {
     MissileBook flights;
     PhobosTrails::Runtime trails;
     PhobosTrails::Animated motionArt;
-    uint64_t trailMotion{},trailPath{},trailPaint{};
+    uint64_t trailMotion{},trailPath{},trailPaint{},trailPlan{},trailResult{};
     ReturnState returnState;
     YR_BPayloadV1 returnPayload{};
     bool chutesReady{};
@@ -876,6 +878,9 @@ struct State {
     std::unordered_map<uint64_t,VoiceNames> sounds;
     const YR_CarrierActionsV1* carrier{};
     const YR_QuickActionsV1* quickActions{};
+    const YR_ProjectileActionsV1* projectileActions{};
+    void (__cdecl *trajectoryLog)(void*,const char*){};
+    void* trajectoryLogContext{};
     PhobosCargo::Runtime cargo;
     const YR_ActionsV1* api{};
     ModuleInput commands;

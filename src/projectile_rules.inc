@@ -106,10 +106,14 @@ int32_t __cdecl ProjectileDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* 
         return YR_B_STOP;
     }
     if (e->stage==YR_B_SECONDARY) {
-        if (e->kind!=YR_B_AIRBURST_CHILD && e->kind!=YR_B_FRAGMENT_CHILD) return YR_B_PASS;
+        if (e->kind!=YR_B_AIRBURST_CHILD && e->kind!=YR_B_FRAGMENT_CHILD &&
+            e->kind!=YR_B_DISPERSE_CHILD) return YR_B_PASS;
         const auto& f=e->data.flight;
         if (f.weapon<0 || f.warhead<0) return YR_B_PASS;
         int mask=YR_B_FX_LASER|YR_B_FX_BOLT|YR_B_FX_RAD|YR_B_FX_SYSTEM;
+        // Mix fires both sets for DisperseWeapons, regardless of the
+        // AirburstWeapon.UseFiringEffects setting on any other parent.
+        if (e->kind==YR_B_DISPERSE_CHILD) mask|=YR_B_FX_MUZZLE|YR_B_FX_REPORT;
         if (e->kind==YR_B_AIRBURST_CHILD && f.weapon_name) {
             // A child can be shared. Without a parent key only unanimous
             // settings are safe. Never use the last launched parent.
@@ -177,7 +181,9 @@ int32_t __cdecl ProjectileDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* 
     const auto& p=it->second;
     if (e->stage==YR_B_SHRAPNEL) {
         const bool spawn=e->current || (e->data.scene.layer<0 ? p.ground : p.building);
-        out->value=int(spawn)|(p.ignoreHitBuildings ? 2 : 0);
+        out->value=(spawn ? YR_B_SHRAPNEL_EMIT : 0) |
+            (p.ignoreHitBuildings ? YR_B_SHRAPNEL_UNIQUE : 0) |
+            (p.weaponFragment ? YR_B_SHRAPNEL_WEAPON : 0);
         return YR_B_SET;
     }
     if (e->stage==YR_B_CLUSTER_RANGE && e->data.scene.frame>=0 && p.cluster>=0) {

@@ -78,7 +78,7 @@
         !module.validate(module.user,data.data(),Save24::PreviousSchema20Bytes),"X097 full wire only");
     Verify(Save24::Read<uint32_t>(data,Save24::Motion.begin)==Save24::MotionVersion &&
         Save24::Read<uint64_t>(data,Save24::Motion.begin+Save24::HeaderBytes+offsetof(Save24::MotionRow,lease))==0,
-        "X097 schema24 motion v2 row includes the intrinsic zero lease identity");
+        "X097 schema25 motion v2 row includes the intrinsic zero lease identity");
     const auto restore=[](YR_SavedActorV1 a,YR_TechnoRefV1* out)->int32_t {
         *out={20,64,a.id,a.kind};return 1;
     };

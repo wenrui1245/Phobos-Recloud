@@ -19,7 +19,8 @@
     Verify(query(8,YR_B_SHRAPNEL)==YR_B_SET && (answer.value&1),"native shrapnel grant preserved");
     ev.current=0;
     ev.data.scene.layer=5;
-    Verify(query(8,YR_B_SHRAPNEL)==YR_B_SET && answer.value==1,"building permits fragments");
+    Verify(query(8,YR_B_SHRAPNEL)==YR_B_SET && answer.value==(YR_B_SHRAPNEL_EMIT|YR_B_SHRAPNEL_WEAPON),
+        "building permits weapon-filtered fragments");
     ev.type_index=100;
     Verify(query(6,YR_B_CLUSTER_RANGE)==YR_B_STOP && answer.value==((256<<16)|256),"equal range");
     ev.data.scene.layer=-1;ev.data.scene.palette=-1;

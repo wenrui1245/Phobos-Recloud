@@ -54,6 +54,15 @@ int32_t __cdecl FrenzyHit(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noex
     if (id<0) return YR_B_PASS;
     const auto it=p.rules.find(id);
     const auto* r=it==p.rules.end() ? nullptr : &it->second;
+    if (e->kind==YR_B_POLICY_SHRAPNEL) {
+        if (!r || !s.ops || !s.ops->asset || !ValidHitTarget(*e) || h.projectile<0 ||
+            (!r->denies(*e) && (h.rank>=3 || (r->shrapnelRanks & (1<<h.rank))))) return YR_B_PASS;
+        // No projectile profile means Mix's default: obey the parent warhead.
+        const auto& profiles=s.projectiles.profiles;
+        const auto profile=profiles.find(s.ops->asset(e->target.generation,YR_TYPE_BULLET,nullptr,h.projectile));
+        if (profile!=profiles.end() && !profile->second.obeyShrapnel) return YR_B_PASS;
+        out->value=YR_B_POLICY_DENY;return YR_B_SET;
+    }
     if (e->kind==YR_B_POLICY_FOOTPRINT && r && r->merge) {
         out->value=YR_B_POLICY_MERGE;return YR_B_SET;
     }

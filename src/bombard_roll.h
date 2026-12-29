@@ -20,18 +20,24 @@ struct BombardRoll {
         YR_BRangeV1 rows[3]{};
         unsigned count{};
         bool accepted{};
+        int apex=INT_MIN; // cached before lead and scatter when supported
     };
-    bool request(Ticket& t,Point from,Point to,double percent,bool gravity,YR_BReplyV1& out) const {
-        if (linear && shift>0. && percent==shift && (from.x!=to.x || from.y!=to.y))
+    bool request(Ticket& t,Point from,Point to,double percent,bool gravity,YR_BReplyV1& out,int cached=-1) const {
+        if (cached<0 && linear && shift>0. && percent<=shift && (from.x!=to.x || from.y!=to.y))
             return false; // chosen percent can suppress the sign draw
         t.muzzle=from;t.target=to;
-        t.rows[0]={0,int(200.*shift),0};
+        if (cached>int(200.*shift)) return false;
+        t.rows[0]=cached<0 ? YR_BRangeV1{0,int(200.*shift),0}:YR_BRangeV1{cached,cached,0};
         t.count=1;
         if (!gravity) {
             t.rows[t.count++]={minimum,maximum,0};
             if (!linear) t.rows[t.count++]={0,0,1};
-            else if ((from.x!=to.x || from.y!=to.y) && (percent!=0. || shift!=0.))
-                t.rows[t.count++]={0,1,0};
+            else {
+                const double fraction=cached>=0 ? percent-shift+cached/100. : percent;
+                const double axis=std::hypot(double(to.x)-from.x,double(to.y)-from.y);
+                if ((cached<0 && shift>0. && axis>0.) || axis*std::abs(fraction)>1.e-10)
+                    t.rows[t.count++]={0,1,0};
+            }
         }
         out.value=YR_B_REQUEST_RANGES;out.count=t.count;out.ranges=t.rows;
         return true;
@@ -43,7 +49,7 @@ struct BombardRoll {
         if (!values || !integer(values[0],t.rows[0])) return false;
         const double w=(percent-shift)+values[0]/100.;
         const auto from=t.muzzle,to=t.target;
-        const double z=height+std::lerp(double(from.z),double(to.z),std::clamp(w,0.,1.));
+        const double z=t.apex!=INT_MIN ? double(t.apex):height+std::lerp(double(from.z),double(to.z),std::clamp(w,0.,1.));
         if (z< -32767. || z>32767.) return false;
         t.middle={to.x,to.y,int(z)};
         if (gravity) return t.middle.z>to.z;

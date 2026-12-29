@@ -18,11 +18,56 @@ struct MissileBook {
     // Lead shots use remaining as the phase and aim as the last sample
     // or the final intercept. Both travel in the existing save/CRC stream.
     static constexpr int straightLead=-4;
+    // Virtual shots only. Engrave stores the start tick instead of a chase
+    // range, and its launch bearing instead of a Tracing orbit phase.
+    static constexpr int engrave=2;
+    static constexpr int maxDrift=46340+1024*256; // rotated fixed offset + bounded host scatter
     enum LeadStep { AwaitSample, Sampled, Locked };
-    struct Cursor {int remaining;Point aim;int firer{},airborne{};double preaim{};int groupType=-1,groupOrder=-1;int chase{},flags{};};
+    struct Cursor {int remaining;Point aim;int firer{},airborne{};double preaim{};int groupType=-1,groupOrder=-1;int chase{},flags{};
+        StraightPath::Burst burst{};
+        Point drift{}; // Missile world-space offset, independent of the moving aim.
+        int travelled{},phase{};
+        Point initialTarget{}; // Bombard only: unshifted target at creation
+    };
     struct VirtualWeapon {int range=2560,life=120;};
     std::unordered_map<int,VirtualWeapon> virtualWeapons; // immutable rules catalogue, not save state
-    struct Saved {YR_SavedObjectV1 key;Cursor data;uint32_t stamp;};
+    // The module has a fixed 2 MiB stream. These variants never coexist:
+    // virtual orbit, missile displacement, or straight/arc launch state.
+    struct Stored {
+        int remaining;Point aim;int firer,airborne;double preaim;
+        int first,second,chase,flags;
+        static Stored pack(const Cursor& c) {
+            Stored s{c.remaining,c.aim,c.firer,c.airborne,c.preaim,c.groupType,c.groupOrder,c.chase,c.flags};
+            if (!c.firer) {s.first=c.drift.x;s.second=c.drift.y;s.airborne=c.drift.z;}
+            // A Bombard consumes neither the virtual lifetime nor the orbit
+            // fields. Store its two target samples alongside the fixed apex.
+            if (c.firer==-1 && c.phase) {
+                s.remaining=c.initialTarget.x;s.airborne=c.initialTarget.y;s.preaim=c.initialTarget.z;
+                s.first=c.drift.x;s.second=c.drift.y;s.chase=c.drift.z;s.flags=c.phase;
+            }
+            if (c.firer==straightLead || c.firer==-3) {
+                s.first=c.burst.packed();s.second=c.burst.count;s.chase=c.travelled;s.flags=c.phase;
+            }
+            return s;
+        }
+        Cursor unpack() const {
+            Cursor c{remaining,aim,firer,airborne,preaim,-1,-1,chase,flags};
+            if (!firer) {c.drift={first,second,airborne};c.airborne=0;}
+            else if (firer==-1 && flags) {
+                if (!(preaim>=-32767. && preaim<=32767. && preaim==std::trunc(preaim))) {
+                    c.remaining=-1;return c;
+                }
+                c.initialTarget={remaining,airborne,int(preaim)};c.drift={first,second,chase};c.phase=flags;
+                c.remaining=c.airborne=c.chase=c.flags=0;c.preaim=0.;
+            }
+            else if (firer==straightLead || firer==-3) {
+                c.burst={first<0 ? -(first+1):first,second,first<0};
+                c.travelled=chase;c.phase=flags;c.chase=c.flags=0;
+            } else {c.groupType=first;c.groupOrder=second;}
+            return c;
+        }
+    };
+    struct Saved {YR_SavedObjectV1 key;Stored data;uint32_t stamp;};
     struct Live {
         YR_ObjectRefV1 ref;
         Cursor data,proposed{};
@@ -40,7 +85,7 @@ struct MissileBook {
         double vx{},vy{},vz{};
         bool waiting{},accepted{};
     } launch;
-    static_assert(sizeof(Saved)==72 && sizeof(Cursor)==48 && sizeof(YR_SavedObjectV1)==12 &&
+    static_assert(sizeof(Saved)==72 && sizeof(Stored)==48 && sizeof(YR_SavedObjectV1)==12 &&
         offsetof(Saved,data)==16 && offsetof(Saved,stamp)==64);
     static constexpr uint32_t capacity=4096,bytes=8+capacity*sizeof(Saved);
     std::map<int,Live> shots;
@@ -54,6 +99,12 @@ struct MissileBook {
         if (v.data.preaim) {uint64_t bits{};std::memcpy(&bits,&v.data.preaim,8);mix(int(bits));mix(int(bits>>32));}
         if (v.data.groupType>=0) {mix(v.data.groupType);mix(v.data.groupOrder);}
         mix(v.data.chase);mix(v.data.flags);
+        mix(v.data.burst.packed());mix(v.data.burst.count);
+        mix(v.data.drift.x);mix(v.data.drift.y);mix(v.data.drift.z);
+        mix(v.data.travelled);mix(v.data.phase);
+        if (v.data.firer==-1 && v.data.phase) {
+            mix(v.data.initialTarget.x);mix(v.data.initialTarget.y);mix(v.data.initialTarget.z);
+        }
         if (v.stamp) mix(int(v.stamp));
         return x;
     }
@@ -153,6 +204,19 @@ struct MissileBook {
         }
         return added;
     }
+    // A deferred INITIAL runs after CREATE. Preserve a lifetime stamp
+    // already recorded at birth without allocating a second shot.
+    bool bindDrop(YR_ObjectRefV1 ref,Point middle) {
+        if (!StraightPath::valid(middle)) return false;
+        const auto it=shots.find(ref.id);
+        Cursor c{0,middle,-1};
+        if (it==shots.end()) return add(ref,c);
+        auto& v=it->second;
+        if (v.ref.registration!=ref.registration || v.ref.generation!=ref.generation ||
+            v.data.firer!=-2 || !(v.stamp&0x80000000u)) return false;
+        digest^=word(v);v.data=c;digest^=word(v);
+        return true;
+    }
     bool accept(const YR_BEventV1& e) {
         auto it=shots.find(e.instance);
         if (it==shots.end()) return false;
@@ -168,7 +232,7 @@ struct MissileBook {
     static bool squaredBounce(Point a,Point b) {return a.x!=b.x || a.y!=b.y || a.z!=b.z;}
     bool save(uint8_t* data,const YR_ReferencesV1* refs) const {
         std::memset(data,0,bytes);
-        uint32_t version=10,n=uint32_t(shots.size());
+        uint32_t version=13,n=uint32_t(shots.size());
         std::memcpy(data,&version,4);std::memcpy(data+4,&n,4);data+=8;
         // One ordered pass over opted-in shots at save. Only committed
         // distance and last aim survive; native binding owns the velocity.
@@ -179,7 +243,8 @@ struct MissileBook {
             // Keep both alignment gaps zero. A whole-struct memcpy would also
             // persist the compiler's unspecified stack padding in the image.
             std::memcpy(data,&key,sizeof(key));
-            std::memcpy(data+offsetof(Saved,data),&v.data,sizeof(v.data));
+            const auto stored=Stored::pack(v.data);
+            std::memcpy(data+offsetof(Saved,data),&stored,sizeof(stored));
             std::memcpy(data+offsetof(Saved,stamp),&v.stamp,sizeof(v.stamp));
             data+=sizeof(Saved);
         }
@@ -189,27 +254,36 @@ struct MissileBook {
         const auto* end=data+bytes;
         uint32_t version,n;
         std::memcpy(&version,data,4);std::memcpy(&n,data+4,4);data+=8;
-        if (version!=10 || n>capacity || (n && runtime && !refs)) return false;
+        if (version!=13 || n>capacity || (n && runtime && !refs)) return false;
         int last=0;
         for (uint32_t i=0;i<n;++i) {
             Saved row{};
             std::memcpy(&row,data,sizeof(row));data+=sizeof(row);
+            const auto c=row.data.unpack();
             if ((row.stamp>2 && !(row.stamp&0x80000000u)) || row.key.kind!=YR_REF_BULLET || row.key.identity<=last ||
-                row.data.firer<straightLead || (row.data.firer==straightLead &&
-                    (row.data.remaining>Locked || row.data.preaim)) || (row.data.firer==-3 && row.data.preaim) || (row.data.firer==-2 && (!row.stamp || row.data.remaining ||
-                    row.data.aim.x || row.data.aim.y || row.data.aim.z)) || unsigned(row.data.airborne)>1 || (row.data.firer<=0 && row.data.airborne) ||
-                (row.data.firer==-1 && row.data.remaining) ||
-                !std::isfinite(row.data.preaim) || std::abs(row.data.preaim)>1.e9 ||
-                (row.data.firer<=0 && row.data.preaim<0.) || row.data.groupType< -1 ||
-                (row.data.groupType>=0 && (row.data.firer<=0 || row.data.groupOrder<0)) ||
-                (row.data.groupType<0 && row.data.groupOrder!=-1) || row.data.chase<0 || (row.data.firer>0 && row.data.chase>8388384) ||
-                (row.data.firer>0 ? unsigned(row.data.flags)>1 : row.data.firer==0 ?
-                    (row.data.flags&~126)!=0 || (!(row.data.flags&16) && row.data.chase>65535) : row.data.chase || row.data.flags) ||
-                row.data.remaining<0 || !StraightPath::valid(row.data.aim)) return false;
+                c.firer<straightLead || (c.firer==straightLead &&
+                    (c.remaining>Locked || c.preaim)) || (c.firer==-3 && c.preaim) || (c.firer==-2 && (!row.stamp || c.remaining ||
+                    c.aim.x || c.aim.y || c.aim.z)) || unsigned(c.airborne)>1 || (c.firer<=0 && c.airborne) ||
+                (c.firer==-1 && c.remaining) ||
+                !std::isfinite(c.preaim) || std::abs(c.preaim)>1.e9 ||
+                (c.firer<=0 && c.preaim<0.) || c.groupType< -1 ||
+                (c.groupType>=0 && (c.firer<=0 || c.groupOrder<0)) ||
+                (c.groupType<0 && c.groupOrder!=-1) || c.chase<0 || (c.firer>0 && ((c.flags&engrave) ?
+                    (c.groupType!=-1 || c.chase>c.remaining || std::abs(c.preaim)>std::numbers::pi) : c.chase>8388384)) ||
+                (c.firer>0 ? unsigned(c.flags)>3 : c.firer==0 ?
+                    (c.flags&~126)!=0 || (!(c.flags&16) && c.chase>65535) : c.chase || c.flags) ||
+                c.burst.count<1 || c.travelled<0 ||
+                (c.burst.flip && (c.burst.count>4096 || c.burst.index>=c.burst.count)) ||
+                unsigned(c.phase)>Locked || (c.phase && c.firer!=-3 && c.firer!=-1) ||
+                (c.firer==-1 && (!StraightPath::valid(c.drift) || !StraightPath::valid(c.initialTarget))) ||
+                (c.travelled && c.firer!=straightLead) ||
+                std::abs(double(c.drift.x))>maxDrift || std::abs(double(c.drift.y))>maxDrift ||
+                std::abs(double(c.drift.z))>32767 ||
+                c.remaining<0 || !StraightPath::valid(c.aim)) return false;
             last=row.key.identity;
             if (runtime) {
                 YR_ObjectRefV1 ref{};
-                if (refs->bind(&row.key,&ref)!=1 || ref.id!=last || !runtime->add(ref,row.data,row.stamp)) return false;
+                if (refs->bind(&row.key,&ref)!=1 || ref.id!=last || !runtime->add(ref,c,row.stamp)) return false;
             }
         }
         while (data!=end) if (*data++) return false;
@@ -227,26 +301,26 @@ struct MissilePath : StraightPath {
     int cruiseRange=1280,cruiseAltitude=800;
     int scatterMin{},scatterMax{};
     Point preaim{};
-    Point axis{0,0,1};
-    double rotation{};
-    bool mirror=true;
+    bool ignoreWater{};
     bool facingCoord{};
     bool suicideTurn{};
     double volatility{};
     int volatilityPeriod=4;
-    bool read(const PhobosRules::Rules& c) {
-        if (!StraightPath::read(c,false,false,true)) return false;
+    unsigned searchFlags(const MissileBook::Cursor& cursor) const {
+        // Standard missiles finish pre-aim at bit 2. Unique curves switch
+        // out of their climb/descent loop at bit 64 instead.
+        if (!(cursor.flags&(unique ? 64:2))) return 0;
+        return YR_B_SEEK_FORWARD | (locked ? YR_B_SEEK_LOCKED:0);
+    }
+    bool read(const PhobosRules::Rules& c,Metrics query=nullptr) {
+        if (!StraightPath::read(c,false,false,true,query)) return false;
         using namespace PhobosRules;
         locked=c.flag("Trajectory.Missile.LockDirection",0)!=0;
         lead=c.flag("Trajectory.LeadTimeCalculate",1)!=0;
-        mirror=c.flag("Trajectory.MirrorCoord",1)!=0;
         facingCoord=c.flag("Trajectory.Missile.FacingCoord",0)!=0;
         suicideTurn=c.flag("Trajectory.Missile.SuicideShortOfROT",0)!=0;
         volatility=c.real("Trajectory.Missile.VolatilityRange",0.,0.,32767.)*256.;
         volatilityPeriod=c.number("Trajectory.Missile.VolatilityPeriod",4,1,INT_MAX);
-        rotation=c.real("Trajectory.RotateCoord",0.,-360.,360.);
-        if (!VirtualOffset::parse(c,"Trajectory.AxisOfRotation",axis) ||
-            (rotation && !axis.x && !axis.y && !axis.z)) return false;
         char pre[96]{};
         auto field=c.text("Trajectory.Missile.PreAimCoord",pre);
         if (field==Result::Invalid) return false;
@@ -270,8 +344,7 @@ struct MissilePath : StraightPath {
         collision=c.flag("Trajectory.Missile.CollisionDetection",0)!=0;
         cruiseRange=int((std::max)(.5,c.real("Trajectory.Missile.CruiseUnableRange",5.,0.,32767.))*256.);
         cruiseAltitude=c.number("Trajectory.Missile.CruiseAltitude",800,0,32767);
-        if (
-            c.flag("Trajectory.Missile.IgnoreWaterSurface",0)) return false;
+        ignoreWater=c.flag("Trajectory.Missile.IgnoreWaterSurface",0)!=0;
         auto real=[&](const char* key,double& v) {
             return YRpp::Ini::Read<80>(c.ini,c.section,key,YR_INI_RULES,YR_INI_MAP,
                 [&](std::string_view text){return Text::ParseReal(text,v) && std::isfinite(v);})!=Result::Invalid;
@@ -281,7 +354,7 @@ struct MissilePath : StraightPath {
         if (c.flag("Floater",0)) gravity*=.5;
         unique=c.flag("Trajectory.Missile.UniqueCurve",0)!=0;
         if (unique) {
-            speed=192.;acceleration=4.;turn=10.;snap=154;detonate=128;
+            inaccurate=false;speed=192.;acceleration=4.;turn=10.;snap=154;detonate=128;
             cruise=collision=alongLevel=locked=suicideTurn=false;volatility=0.;
             preaim={};scatterMin=scatterMax=0;launch=4.;rotation=0.;limit=0.;
             return true;
@@ -361,8 +434,39 @@ struct MissilePath : StraightPath {
             return true;
         }
         if (e.data.flight.warhead<0 || !valid(e.position) || !valid(e.data.flight.destination)) return false;
-        const Point to=e.data.flight.destination;
-        const double d=std::sqrt(squared(e.position,to));
+        Point to=e.data.flight.destination,drift{};
+        const bool pre=preaim.x || preaim.y || preaim.z;
+        double angle=0.;
+        Burst slot{};
+        if (!unique && (shifted() || pre)) {
+            YR_BLauncherV1 launcher{{sizeof(launcher)}};
+            const bool firer=e.actor.registration && e.actor.generation==e.owner.generation &&
+                ops.actor && ops.actor(&e.actor,-1,&launcher.base)==1 &&
+                launcher.base.struct_size>=sizeof(launcher) && valid(launcher.base.position);
+            const bool captured=shotBurst(e.instance,slot);
+            if (!captured && e.actor.registration && !firer && (rotation || (mirror && (preaim.y || aimOffset.y)))) return false;
+            const auto source=firer ? launcher.base.position : e.position;
+            angle=std::atan2(double(to.y)-source.y,double(to.x)-source.x);
+            if (e.actor.registration && (facingCoord || (to.x==source.x && to.y==source.y))) {
+                YR_BFacingV1 frame{sizeof(frame)};
+                if (!axes || !axes->facing || axes->facing(&e.actor,1,&frame)!=1 || frame.struct_size<sizeof(frame)) return false;
+                angle=std::atan2(frame.y,frame.x);
+            }
+            if (!captured && firer)
+                slot={(std::max)(0,launcher.burst),(std::max)(1,launcher.weapon_burst)};
+        }
+        if (shifted() && !unique) {
+            drift=displacement(angle,slot);
+            if (!translate(to,drift)) return false;
+        }
+        if (inaccurate) {
+            if (!spread(e.instance,to)) return false;
+            drift.x=to.x-e.data.flight.destination.x;
+            drift.y=to.y-e.data.flight.destination.y;
+        }
+        // Mix records OriginalDistance before lateral aim offsets. The fuel
+        // budget and pre-aim reduction must not grow with the offset.
+        const double d=std::sqrt(squared(e.position,e.data.flight.destination));
         if (d<1. || d>=INT_MAX || budget(d)<0) return false;
         if (unique) {
             int height=int(d);
@@ -383,22 +487,8 @@ struct MissilePath : StraightPath {
         double dx=to.x-e.position.x,dy=to.y-e.position.y,dz=to.z-e.position.z;
         double preDistance=std::sqrt(double(preaim.x)*preaim.x+double(preaim.y)*preaim.y+double(preaim.z)*preaim.z);
         if (preDistance>0.) {
-            YR_BLauncherV1 launcher{{sizeof(launcher)}};
-            const bool needsBurst=rotation || (mirror && preaim.y);
-            const bool firer=e.actor.registration && e.actor.generation==e.owner.generation &&
-                ops.actor && ops.actor(&e.actor,-1,&launcher.base)==1 &&
-                launcher.base.struct_size>=sizeof(launcher) && valid(launcher.base.position);
-            if (needsBurst && e.actor.registration && !firer) return false;
-            const auto source=firer ? launcher.base.position : e.position;
-            double angle=std::atan2(double(to.y)-source.y,double(to.x)-source.x);
-            if (e.actor.registration && (facingCoord || (to.x==source.x && to.y==source.y))) {
-                YR_BFacingV1 frame{sizeof(frame)};
-                if (!axes || !axes->facing || axes->facing(&e.actor,1,&frame)!=1 || frame.struct_size<sizeof(frame)) return false;
-                angle=std::atan2(frame.y,frame.x);
-            }
             const double co=std::cos(angle),si=std::sin(angle);
-            const int burst=firer ? (std::max)(0,launcher.burst):0;
-            const bool odd=mirror && (burst&1);
+            const bool odd=mirror && slot.mirrored();
             const double side=sampled ? sampled->y : (odd ? -double(preaim.y):double(preaim.y));
             const Point selected=sampled ? *sampled:preaim;
             double px=selected.x*co+side*si,py=selected.x*si-side*co,pz=selected.z;
@@ -407,19 +497,7 @@ struct MissilePath : StraightPath {
                 px=dx*(1.-mult)+px*mult;py=dy*(1.-mult)+py*mult;pz=dz*(1.-mult)+pz*mult;
             }
             dx=px;dy=py;dz=pz;
-            if (rotation && firer && launcher.weapon_burst>1) {
-                // Mix DisperseBurstSubstitution: paired mirror bursts share
-                // their half-index and reverse the rotation axis on odd shots.
-                double ax=axis.x*co+axis.y*si,ay=axis.x*si-axis.y*co,az=axis.z;
-                const double norm=std::sqrt(ax*ax+ay*ay+az*az)*(odd ? -1.:1.);
-                ax/=norm;ay/=norm;az/=norm;
-                const double theta=rotation*(double(mirror ? burst/2:burst)/(launcher.weapon_burst-1.)-.5)*std::numbers::pi/180.;
-                const double cs=std::cos(theta),sn=std::sin(theta),dot=ax*dx+ay*dy+az*dz;
-                const double rx=dx*cs+(ay*dz-az*dy)*sn+ax*dot*(1.-cs);
-                const double ry=dy*cs+(az*dx-ax*dz)*sn+ay*dot*(1.-cs);
-                const double rz=dz*cs+(ax*dy-ay*dx)*sn+az*dot*(1.-cs);
-                dx=rx;dy=ry;dz=rz;
-            }
+            spin(dx,dy,dz,co,si,slot);
             if (reduce && d<2560.) preDistance*=d/2560.;
         }
         const double magnitude=std::sqrt(dx*dx+dy*dy+dz*dz);
@@ -431,13 +509,13 @@ struct MissilePath : StraightPath {
             YR_ObjectRefV1 ref{};
             if (f.vx==x && f.vy==y && f.vz==z && refs.find(YR_REF_BULLET,e.instance,&ref)==1 &&
                 ref.generation==e.owner.generation && ref.id==e.instance)
-                book.add(ref,{budget(d),to,0,0,preDistance,-1,-1,0,preDistance>0. ? 0:2});
+                book.add(ref,{budget(d),to,0,0,preDistance,-1,-1,0,preDistance>0. ? 0:2,{},drift});
             return false;
         }
         if (book.shots.size()>=MissileBook::capacity) return false;
         out.value=YR_B_MANAGED;out.vx=x;out.vy=y;out.vz=z;
         if (scatter && sampled) {
-            ticket.cursor={budget(d),to,0,0,preDistance,-1,-1,0,preDistance>0. ? 0:2};
+            ticket.cursor={budget(d),to,0,0,preDistance,-1,-1,0,preDistance>0. ? 0:2,{},drift};
             ticket.vx=x;ticket.vy=y;ticket.vz=z;ticket.waiting=false;ticket.accepted=true;
         }
         return true;
@@ -451,11 +529,15 @@ struct MissilePath : StraightPath {
             r.samples[0]<scatterMin || r.samples[0]>scatterMax || r.samples[0]!=std::trunc(r.samples[0]) ||
             !(r.samples[1]>=0. && r.samples[1]<=1.)) {t={};return false;}
         double px=preaim.x,py=preaim.y,pz=preaim.z;
-        if (mirror && py && t.event.actor.registration) {
-            YR_BLauncherV1 launcher{{sizeof(launcher)}};
-            if (!ops.actor || ops.actor(&t.event.actor,-1,&launcher.base)!=1 ||
-                launcher.base.struct_size<sizeof(launcher)) {t={};return false;}
-            if (launcher.burst&1) py=-py;
+        if (mirror && py) {
+            Burst slot{};
+            if (!shotBurst(t.event.instance,slot) && t.event.actor.registration) {
+                YR_BLauncherV1 launcher{{sizeof(launcher)}};
+                if (!ops.actor || ops.actor(&t.event.actor,-1,&launcher.base)!=1 ||
+                    launcher.base.struct_size<sizeof(launcher)) {t={};return false;}
+                slot.index=launcher.burst;
+            }
+            if (slot.mirrored()) py=-py;
         }
         // Mix uses the least-aligned coordinate axis for a stable perpendicular
         // basis, then truncates its vector displacement to integer coordinates.
@@ -488,10 +570,14 @@ struct MissilePath : StraightPath {
             ref.generation!=live.ref.generation || ref.generation!=e.owner.generation) return false;
         Point aim=live.data.aim;
         bool mobile=false;
-        if ((!locked || !(live.data.flags&2)) && e.target.id>0 && e.target.registration && e.target.generation==ref.generation) {
+        const bool replaced=e.original>=0 && (e.original&YR_B_PATH_NEW_TARGET);
+        if (!(searchFlags(live.data)&YR_B_SEEK_LOCKED) && e.target.id>0 && e.target.registration && e.target.generation==ref.generation) {
             YR_BActorV1 a{sizeof(a)};
             if (ops.actor && ops.actor(&e.target,-1,&a)==1 && a.struct_size>=sizeof(a) &&
-                a.strength>0 && valid(a.position)) {aim=a.position;mobile=e.target.kind!=YR_TECHNO_BUILDING;}
+                a.strength>0 && valid(a.position)) {
+                    Point updated=a.position;
+                    if (translate(updated,live.data.drift)) {aim=updated;mobile=!replaced && e.target.kind!=YR_TECHNO_BUILDING;}
+                }
         }
         if (unique && !(live.data.flags&64)) {
             const auto at=e.position;
@@ -583,7 +669,7 @@ struct MissilePath : StraightPath {
         }
         bool terrainSteering=false;
         int cruiseHeight=live.data.chase;
-        bool cruiseFinished=(live.data.flags&8)!=0;
+        bool cruiseFinished=!replaced && (live.data.flags&8)!=0;
         if (!preflight && (collision || (cruise && !cruiseFinished))) {
             int ground=-32767;
             if ((collision || alongLevel) && !terrainHeight(e,ops,ground)) return false;
@@ -646,6 +732,7 @@ struct MissilePath : StraightPath {
         live.proposed.preaim=(std::max)(0.,live.data.preaim-rate);
         live.proposed.chase=cruiseHeight;
         if (cruiseFinished) live.proposed.flags|=8;
+        else live.proposed.flags&=~8;
         if (angle<=allowed && !preflight) live.proposed.flags|=2;
         live.proposed.flags=(live.proposed.flags&~4) | (dot>0. ? 4:0);live.tick=e.tick;
         live.vx=x;live.vy=y;live.vz=z;

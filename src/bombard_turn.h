@@ -14,10 +14,18 @@ struct BombardTurn {
     double x{},y{},z{},tail{};
     int full{};
     bool calculate(Point start,Point middle,int speed) {
+        return calculate(start,middle,speed,[](double&,double&,double&){});
+    }
+    template<class Rotate>
+    bool calculate(Point start,Point middle,int speed,Rotate rotate) {
         const double a=double(middle.x)-start.x,b=double(middle.y)-start.y,c=double(middle.z)-start.z;
         const double d=std::sqrt(a*a+b*b+c*c);
         if (d<1. || d>=INT_MAX-1. || c<=0. || speed<2) return false;
         x=a*(speed/d);y=b*(speed/d);z=c*(speed/d);
+        // Mix rotates velocity after normalization. The distance budget
+        // is still measured against the unrotated waypoint.
+        rotate(x,y,z);
+        if (!(z>0.) || !std::isfinite(x) || !std::isfinite(y)) return false;
         const int budget=int(d)+1;
         full=budget/speed;
         tail=double(budget%speed)/speed;

@@ -4,7 +4,8 @@
 void BindFlightPlan(State& s,const Rules& c,int index) {
     if (!s.flightRules) return;
     State::FlightPlan plan;
-    auto& v=plan.data;
+    plan.useDisperseCoord=c.flag("UseDisperseCoord",0)!=0;
+    auto& v=plan.profile.base;
     v.struct_size=sizeof(v);
     v.barriers=(!c.flag("PassThroughBuilding",1) ? 1:0) | (!c.flag("PassThroughVehicles",1) ? 2:0) |
         (c.flag("SubjectToGround",0) ? 4:0);
@@ -49,12 +50,16 @@ void BindFlightPlan(State& s,const Rules& c,int index) {
         v.fan=c.real("Trajectory.RotateCoord",0.,-360.,360.);
         v.mirror=c.flag("Trajectory.MirrorCoord",1);
         v.inaccurate=c.flag("Inaccurate",0);
-        v.bombard=offset || v.lead || v.fan!=0. || v.inaccurate;
+        // A zero-length linear axis skips the sign draw. The host must
+        // sample the fraction first even if there is no aim correction.
+        v.bombard=offset || v.lead || v.fan!=0. || v.inaccurate ||
+            (c.flag("Trajectory.Bombard.FallScatter.Linear",0) &&
+             c.real("Trajectory.Bombard.FallPercentShift",0.,0.,1.)>0.);
     }
     v.interceptable=c.flag("Interceptable",Rules{c.ini,"CombatDamage"}.flag("ProjectileInterceptable",0));
     if (v.interceptable && c.text("Armor",v.armor)!=Result::Applied) v.armor[0]=0;
-    if (!v.interceptable && !v.bombard && !v.barriers && !v.pass && !v.radius && v.lost<0 && !v.sync && !v.cycles && !air && plan.turns.empty()) return;
-    v.silent=c.flag("PeacefulVanish",v.cycles!=0 || c.number("ProximityImpact",0,INT_MIN,INT_MAX)!=0);
+    if (!plan.useDisperseCoord && !v.interceptable && !v.bombard && !v.barriers && !v.pass && !v.radius && v.lost<0 && !v.sync && !v.cycles && !air && plan.turns.empty()) return;
+    v.silent=c.flag("PeacefulVanish",!_stricmp(trajectory,"Engrave") || v.cycles!=0 || c.number("ProximityImpact",0,INT_MIN,INT_MAX)!=0);
     v.interval=c.number("RetargetInterval",1,1,INT_MAX);
     v.houses=4;
     int mask=0;
@@ -117,7 +122,7 @@ void BindFlightPlan(State& s,const Rules& c,int index) {
             v.tendency=c.flag("DisperseTendency",0);
             v.holistic=c.flag("DisperseHolistic",0);
             v.marginal=c.flag("DisperseMarginal",0);
-            if (v.marginal) for (int i=0;i<v.weapons;++i) {
+            if (v.marginal || v.retarget) for (int i=0;i<v.weapons;++i) {
                 const Rules weapon{c.ini,plan.weapons[i].c_str()};
                 v.house_mask[i]=WeaponFilter::Mask(weapon,"CanTargetHouses",WeaponFilter::List::Houses,15);
             }
@@ -145,7 +150,7 @@ int32_t __cdecl FlightRules(void* user,const YR_BEventV1* e,YR_BReplyV1* out) no
     const auto it=s.flightPlans.find(CombatOrdinal(s,*e,YR_TYPE_BULLET,e->type_index));
     if (it==s.flightPlans.end()) return YR_B_PASS;
     auto& plan=it->second;
-    auto& v=plan.data;
+    auto& v=plan.profile.base;
     const auto gen=e->owner.generation ? e->owner.generation : e->actor.generation;
     if (!gen) return YR_B_PASS;
     if (plan.generation!=gen) {
@@ -157,6 +162,22 @@ int32_t __cdecl FlightRules(void* user,const YR_BEventV1* e,YR_BReplyV1* out) no
             if (slot>=0) v.turnAnim[v.turnCount++]=slot;
         }
         plan.generation=gen;
+    }
+    // The plan is shared by every projectile of this type. Keep the
+    // per-shot search mode in this reply only, never in the shared plan.
+    out->count=v.retarget ? YR_B_DISPERSE_HOUSES:0;
+    if (plan.useDisperseCoord) out->count|=YR_B_USE_DISPERSE_COORD;
+    if ((v.radius>0 || v.sync) && e->instance>0 && s.refs) {
+        const auto missile=s.missiles.find(it->first);
+        if (missile!=s.missiles.end()) {
+            const auto live=s.flights.shots.find(e->instance);
+            YR_ObjectRefV1 key{};
+            if (live!=s.flights.shots.end() && s.refs->find &&
+                s.refs->find(YR_REF_BULLET,e->instance,&key)==1 && key.kind==YR_REF_BULLET &&
+                key.id==e->instance && key.generation==gen && key.generation==live->second.ref.generation &&
+                key.registration==live->second.ref.registration)
+                out->count|=missile->second.searchFlags(live->second.data);
+        }
     }
     out->flight_rules=&v;out->value=1;return YR_B_SET;
 }

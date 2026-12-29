@@ -618,7 +618,8 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
         }
         // This legacy host intentionally lacks these optional callbacks. A
         // nonzero token would replace voice and bypass the impact-plan fallback.
-        if (stage==YR_B_EXTRA_WARHEADS || stage==YR_B_FLIGHT_RULES || stage==YR_B_FOLLOW_ROUTE ||
+        if (stage==YR_B_TRAIL_PLAN || stage==YR_B_TRAIL_RESULT ||
+            stage==YR_B_EXTRA_WARHEADS || stage==YR_B_FLIGHT_RULES || stage==YR_B_FOLLOW_ROUTE ||
             stage==YR_B_LAYER_MOVED || stage==YR_B_VISUAL_ENDPOINT || stage==YR_B_SMUDGE_STAMP) return 0;
         Verify(stage==YR_B_VOICE && key==module.key && user==module.user,"local voice subscription");
         voice=cb;
@@ -2024,6 +2025,7 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
             if (!strcmp(section,"ROUND1")) {
                 if (!strcmp(key,"ClusterScatter.Max")) value="1";
                 if (!strcmp(key,"Shrapnel.AffectsGround") || !strcmp(key,"FirersPalette")) value="yes";
+                if (!strcmp(key,"Shrapnel.ObeyWarheadTriggerConditions")) value="no";
                 if (!strcmp(key,"ROT")) value="3";
                 if (!strcmp(key,"MissileSafetyAltitude")) value="777";
                 if (!strcmp(key,"MissileKeepTargetCoord")) value="yes";

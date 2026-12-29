@@ -72,14 +72,24 @@ void ConfigureChutes(State& s,const Rules& general) {
         }
         // Always read the shared art keys in order. Without a renderer,
         // keep PATH_RESULT for flight, but no local laser state or work.
-        if (s.trailPath) try {
-            s.trails.bind(c,PhobosTrails::Runtime::bullet|uint32_t(i),nullptr,s.trailPaint!=0);
-        } catch (...) {}
+        if (s.trailPath || s.trailPlan)
+            MotionArt::Bind(s,c,PhobosTrails::Runtime::bullet|uint32_t(i));
         char path[32]{};
-        if (c.text("Trajectory",path)==Result::Applied &&
-            (!_stricmp(path,"Straight") || !_stricmp(path,"Bombard") || !_stricmp(path,"Missile") ||
-             !_stricmp(path,"Engrave") || !_stricmp(path,"Parabola") || !_stricmp(path,"Tracing")))
-            s.runs.trajectories.emplace(id,true);
+        if (c.text("Trajectory",path)!=Result::Applied) path[0]=0;
+        const auto* actions=s.projectileActions;
+        const auto metrics=actions ? actions->shot_metrics : nullptr;
+        // Only claim a native projectile after validating the entire plan.
+        // Old hosts retain the conservative reader and never receive a bind.
+        const uint32_t modifiers=c.flag("ApplyRangeModifiers",0) ? YR_SHOT_MODIFIERS:0;
+        bool claimed=false;
+        const char* reason="unrecognized type or unavailable host service";
+        auto claim=[&](bool physical,bool through=false,int distance=0,uint32_t extra=0) {
+            const uint32_t flags=YR_SHOT_CUSTOM | modifiers | (physical ? YR_SHOT_PHYSICAL:0) |
+                (through ? YR_SHOT_THROUGH:0) | extra;
+            reason="host rejected type binding";
+            claimed=!actions || actions->bind_trajectory(i,flags,distance)==1;
+            return claimed;
+        };
         if (s.projectiles.terminal) {
             const bool defaultSilent=!_stricmp(path,"Engrave") ||
                 c.number("ProximityImpact",0,INT_MIN,INT_MAX)!=0 ||
@@ -89,28 +99,60 @@ void ConfigureChutes(State& s,const Rules& general) {
         if (s.initial && (!_stricmp(path,"Straight") || !_stricmp(path,"Bombard"))) {
             StraightPath plan;
             const bool bombard=!_stricmp(path,"Bombard");
-            const bool accepted=plan.read(c,bombard,!bombard);
+            reason=bombard ? "unsupported rise, scatter or common projectile settings":
+                "unsupported direction, confinement or common projectile settings";
+            const bool accepted=plan.read(c,bombard,!bombard,false,metrics) &&
+                (!plan.confine || s.ops->surface) &&
+                (!plan.dropLead || (s.flightRules && s.flightPlans.contains(i) && s.refs && s.shotRetire && s.trailPath)) &&
+                (!(plan.geometry() || plan.confine || plan.lead || plan.turnLead) ||
+                    (s.refs && s.shotBirth && s.shotRetire && s.trailPath && s.ops->actor)) &&
+                claim(true,plan.through,bombard ? 0:plan.detonate,plan.launchFlags());
             if (accepted) s.straight.emplace(i,plan);
             if (bombard) {
                 auto it=s.flightPlans.find(i);
                 if (it!=s.flightPlans.end()) {
-                    auto& v=it->second.data;
+                    auto& profile=it->second.profile;
+                    auto& v=profile.base;
                     if (!accepted) v.bombard=v.turnCount=0;
-                    else {v.height=plan.height;v.gravity=plan.gravity;v.fall=plan.speed;}
+                    else {
+                        v.height=plan.height;v.gravity=plan.gravity;v.fall=plan.speed;
+                        if (metrics && v.bombard) {
+                            profile.percent=plan.percent;profile.shift=plan.scatter.shift;
+                            v.struct_size=sizeof(profile);
+                        }
+                        if (plan.turnLead) v.lead=0; // defer the correction to the apex
+                    }
                 }
             }
         }
         if (s.initial && s.trailPath && s.refs && !_stricmp(path,"Missile")) {
+            reason="unsupported missile or common projectile settings";
             MissilePath plan;
-            if (plan.read(c)) s.missiles.emplace(i,plan);
+            if (plan.read(c,metrics) && (!plan.ignoreWater || actions) &&
+                claim(true,false,0,YR_SHOT_MISSILE | plan.launchFlags() | (plan.ignoreWater ? YR_SHOT_IGNORE_WATER_FLOOR:0)))
+                s.missiles.emplace(i,plan);
         }
-        if (s.checkFlight && (!_stricmp(path,"Engrave") || !_stricmp(path,"Tracing"))) {
+        if (s.initial && s.shotBirth && s.refs && s.checkFlight && (!_stricmp(path,"Engrave") || !_stricmp(path,"Tracing"))) {
+            reason="unsupported virtual projectile settings or facing service";
             VirtualPath plan;
-            if (plan.read(c,!_stricmp(path,"Tracing")) && (!plan.offset.facing || (s.bounce && s.bounce->facing))) s.virtualShots.emplace(i,plan);
+            if (plan.read(c,!_stricmp(path,"Tracing"),metrics,s.flightRules!=0) &&
+                ((plan.allowTurning && !plan.offset.facing) || (s.bounce && s.bounce->facing)) &&
+                claim(false,false,0,plan.trace && (plan.retarget || plan.modifyRange) ? YR_SHOT_TRACING:0)) s.virtualShots.emplace(i,plan);
         }
         if (s.initial && s.ops->surface && !_stricmp(path,"Parabola")) {
+            reason="unsupported parabola settings or bounce services";
             ParabolaPath plan;
-            if (plan.read(c) && (!plan.bounces || (s.bounce && s.refs && s.shotBirth && s.shotRetire && s.trailPath))) s.arcs.emplace(i,plan);
+            if (plan.read(c,metrics) && (!plan.bounces || s.bounce) &&
+                (!(plan.bounces || plan.lead || plan.shifted() || plan.inaccurate) || (s.refs && s.shotBirth && s.shotRetire && s.trailPath)) &&
+                (!plan.lead || s.ops->actor) && claim(true,false,0,plan.launchFlags())) s.arcs.emplace(i,plan);
+        }
+        if (claimed) s.runs.trajectories.emplace(id,true);
+        else if (modifiers && actions) actions->bind_trajectory(i,modifiers,0);
+        if (*path && s.trajectoryLog) {
+            char line[384]{};
+            std::snprintf(line,sizeof(line),"[Trajectory] projectile=%s type=%s bind=%s detail=%s",id,path,
+                claimed ? "ok":"skipped",claimed ? (actions ? "native priority":"legacy host"):reason);
+            s.trajectoryLog(s.trajectoryLogContext,line);
         }
         if (!c.flag("Parachuted",0)) continue;
         char name[96]{};

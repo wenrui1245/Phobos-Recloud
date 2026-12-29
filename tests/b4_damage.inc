@@ -13,6 +13,12 @@
     Verify(hit(YR_B_POLICY_FOOTPRINT)==YR_B_POLICY_MERGE,"aggregate footprint before armor");
     Verify(hit(YR_B_POLICY_DIRECT)==YR_B_POLICY_SINGLE && out.dx==64,"single victim snap radius");
     h.health=25;h.maximum=100;h.source_health=50;h.source_maximum=100;h.relation=1;
+    h.projectile=99;
+    Verify(hit(YR_B_POLICY_SHRAPNEL)==YR_B_POLICY_DENY && hit(YR_B_POLICY_PROJECTILE)==-1,
+        "shrapnel respects parent threshold without denying impact");
+    h.projectile=100;
+    Verify(hit(YR_B_POLICY_SHRAPNEL)==-1,"projectile opts out of shrapnel threshold");
+    h.projectile=0;
     Verify(hit(YR_B_POLICY_RECEIVE)==YR_B_POLICY_DENY,"lower bound excluded");
     h.health=75;
     Verify(hit(YR_B_POLICY_RECEIVE)==(YR_B_POLICY_SCALE|YR_B_POLICY_KEEP_ONE) && out.vx==2.5,

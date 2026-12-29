@@ -22,6 +22,12 @@
     Verify(run(3,YR_B_AIRBURST_FX)==YR_B_STOP && a.value==15,"other parent suppresses report and muzzle");
     ev.kind=-1;
     Verify(run(3,YR_B_AIRBURST_FX)==YR_B_PASS,"no parent uses legacy route once");
+    ev.kind=YR_B_DISPERSE_CHILD;
+    Verify(run(2,YR_B_SECONDARY)==YR_B_SET && a.value==63,"Disperse always includes report and muzzle");
+    f.warhead=-1;
+    Verify(run(2,YR_B_SECONDARY)==YR_B_PASS,"Malformed disperse child does not request effects");
+    f.warhead=90;ev.kind=YR_B_PAYLOAD_CHILD;
+    Verify(run(2,YR_B_SECONDARY)==YR_B_PASS,"Generic payload remains independent");
     ev.kind=YR_B_FRAGMENT_CHILD;f.weapon_name="gun";
     Verify(run(2,YR_B_SECONDARY)==YR_B_SET && a.value==15,"fragment visuals only");
     ev.type_index=99;ev.target={19,44,8,YR_TECHNO_BUILDING};

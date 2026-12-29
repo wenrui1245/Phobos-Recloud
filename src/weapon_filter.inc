@@ -5,7 +5,7 @@ namespace WeaponFilter {
 using Policy=State::WeaponFilter;
 using Rule=Policy::Rule;
 
-enum { Land=1,Water=2,Empty=4,Infantry=8,Unit=16,Building=32,Contents=60,
+enum { Land=1,Water=2,Empty=4,Infantry=8,Unit=16,Building=32,Aircraft=64,Contents=124,
        Owner=1,Ally=2,Enemy=4,Neutral=8 };
 enum class List { Targets,Houses,Ranks };
 int Mask(const Rules& w,const char* key,List list,int fallback) {
@@ -25,6 +25,7 @@ int Mask(const Rules& w,const char* key,List list,int fallback) {
                     else if(is("infantry")) bits|=Infantry;
                     else if(is("units")) bits|=Unit;
                     else if(is("buildings")) bits|=Building;
+                    else if(is("aircraft")) bits|=Aircraft;
                     else return false;
                 } else if(list==List::Houses) {
                     if(is("owner") || is("self")) bits|=Owner;
@@ -101,14 +102,18 @@ bool PermittedHouse(int mask,unsigned flags) {
 }
 bool Denied(const State& s,const YR_BEventV1& e,const Rule& r) {
     if(!r.targets || !r.houses || !r.ranks) return true;
-    if((e.data.scene.flags&YR_B_TARGET_SURFACE_FACTS) && !(r.targets&((e.data.scene.flags&YR_B_TARGET_WATER) ? Water : Land))) return true;
+    // Only read the active union member. A contents-only mask allows both surfaces.
+    const int flags=e.stage==YR_B_SPLIT_TARGETS ? e.data.flight.damage :
+        e.stage==YR_B_SPECIAL_RULE && e.kind==7 ? e.data.scene.flags : 0;
+    if ((flags&YR_B_TARGET_EMPTY) && !(r.targets&Empty)) return true;
+    if ((flags&YR_B_TARGET_SURFACE_FACTS) && (r.targets&(Land|Water)) &&
+        !(r.targets&((flags&YR_B_TARGET_WATER) ? Water : Land))) return true;
     if(r.targets&Contents) {
-        // A strange building counts as a unit. Until kind 7 exposes the
-        // distinction, veto a building only when neither class is allowed.
+        // Older hosts omit the strange-building fact. Accept either kind then.
         const int mask=e.target.kind==YR_TECHNO_INFANTRY ? Infantry :
             e.target.kind==YR_TECHNO_BUILDING ?
-                ((e.data.scene.flags&YR_B_TARGET_BUILDING_FACTS) ?
-                 ((e.data.scene.flags&YR_B_TARGET_STRANGE) ? Unit : Building) : Building|Unit) : Unit;
+                ((flags&YR_B_TARGET_BUILDING_FACTS) ?
+                 ((flags&YR_B_TARGET_STRANGE) ? Unit : Building) : Building|Unit) : Unit;
         if(!(r.targets&mask)) return true;
     }
     if(r.houses!=15) {
@@ -132,13 +137,14 @@ bool Denied(const State& s,const YR_BEventV1& e,const Rule& r) {
 int Special(const State& s,const YR_BEventV1& e,YR_BReplyV1& out) {
     const auto& p=s.weaponFilter;
     const auto& scene=e.data.scene;
-    if(e.kind==7 && s.runs.ready && p.checkTarget && (scene.flags&YR_B_TARGET_EMPTY) &&
+    if(e.kind==7 && !e.target.registration && s.runs.ready && p.checkTarget && (scene.flags&YR_B_TARGET_EMPTY) &&
         e.actor.registration && e.instance==e.actor.id && scene.frame>=0 && e.original==1 && e.current==1) {
         const int id=CombatOrdinal(s,e,YR_TYPE_WEAPON,scene.resource);
         const auto it=p.rules.find(id);
         if(it==p.rules.end() || !it->second.filter) return YR_B_PASS;
         const int surface=(scene.flags&YR_B_TARGET_WATER) ? Water : Land;
-        if((it->second.targets&surface) && (it->second.targets&Empty)) return YR_B_PASS;
+        const int mask=it->second.targets;
+        if((mask&Empty) && (!(mask&(Land|Water)) || (mask&surface))) return YR_B_PASS;
         out.value=0;return YR_B_SET;
     }
     if(!s.runs.ready || (e.kind==7 && !p.checkTarget) || e.instance!=e.actor.id ||

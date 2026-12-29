@@ -178,7 +178,7 @@ void ConfigureStrikes(State& s,const Rules& c,int kind,int index) {
             char id[128]{};
             if (s.api->catalog(YR_TYPE_WARHEAD,i,id,sizeof(id))!=1 || !*id || id[127]) continue;
             const Rules wh{c.ini,id};
-            s.warheads.bind(wh,damage,i);
+            s.warheads.bind(wh,damage,i,WeaponFilter::Mask(wh,"AffectsVeterancy",WeaponFilter::List::Ranks,7));
             if (s.provoke && wh.flag("SuppressRetaliation.AI",0)==1) s.suppressAI.insert(i);
             BindImpact(s,wh,i);
             if (s.incomeReceipt) s.damageLabels.bind(wh,i);

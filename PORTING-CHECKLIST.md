@@ -4,6 +4,111 @@
 
 [编号和服务核对表](PORTING-IDS.md) · [x64 配置与进度](README.md) · [万花镜联动](TELESCOPE.md) · [引擎移植计划](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/PHOBOS-EXTENSION.md) · [API 索引](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/API-INDEX.md) · [工作规则](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/EXTENSION-PORTING.md) · [共享登记](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/EXTENSION-WORK.md)
 
+## 新抛射体第九轮（按 Phobos-Mix 核对）
+
+宿主联机协议 `0x640700C1`，Phobos 模拟配置 `0x0006003A00000087`。存档格式仍为 105、布局 `0x64000098`、弹道子流 13。请配套更新并新开游戏。
+
+- `Shrapnel.ObeyWarheadTriggerConditions` 默认开启，可在 `[CombatDamage]` 配置，也可由抛射体覆盖。母弹直接指向单位或建筑时，按母弹弹头的血量、等级、中立方、无害任务和发射者条件判断是否产生破片。该判断不取消母弹的范围伤害。
+- `Shrapnel.UseWeaponTargeting=yes` 允许破片武器的所属方筛选取代固定排友逻辑，并检查地格、目标类型、血量、等级、附加效果、合法目标和护盾护甲修正。关闭时保留原有敌我判断。破片激光固定发射点，允许跟随目标。
+- `Splits.UseWeaponTargeting` 传递地格、桥面及特殊建筑标记。单独设置 `CanTarget=Units` 不限制水陆。空爆扇形以目标格中心为基准，目标丢失时以母弹位置为准。空爆子弹继承有效所属方、所属色和火力倍率，倍率计算允许截断为零。
+- `Airburst.UseCluster=yes` 的均匀模式按格子逐行遍历的顺序等距抽取。只有一发时优先中心格。随机模式按有效格数分批，每批先选点再发射，批内无重复。此处避免 Mix 在超量抽取时越界或无法结束，随机序列不保证与 32 位版逐次相同。
+
+定向验证通过 182 项既有弹道检查、29 项规则交互检查、17 项宿主选点及方向检查。后两组使用临时离屏程序。未验证实机、联机和回放。
+
+## 新抛射体第八轮（按 Phobos-Mix 核对）
+
+宿主联机协议 0x640700C0，Phobos 模拟配置 0x0006003A00000086。宿主存档仍为 105、布局 0x64000098，弹道子流仍为 13。请配套更新并新开游戏。
+
+| 范围 | 本轮行为 |
+| --- | --- |
+| 模拟发射 | 分散和空爆的 Arcing 子弹使用子弹重力、Floater、高差和 Lobber。负重力没有实数解，按零初速度处理。非抛射分散子弹按 Mix 消耗一次方向随机数并向下发射，随后可由自定义弹道接管。 |
+| 开火效果 | 分散使用独立的子弹类型标识，始终请求枪口动画、开火音效、激光、闪电、射线和附加粒子。具体效果仍取决于子武器配置。普通载荷不触发该策略。 |
+| 激光 | 分散和空爆支持所属色、IsSingleColor、LaserThickness、LaserZAdjust。LaserPositionUpdate=Firer 固定起点，All 和 Target 只跟随目标。目标销毁或被复用后停止更新。Engrave 和 Tracing 沿用自己的光束。 |
+| 闪电及射线 | 支持 EBoltZAdjust 及建筑正值钳制开关。超时空颜色复用宿主有限射线的更新和回收逻辑，未实现独立的 Temporal 渲染路径。 |
+
+定向检查通过 182 项弹道检查及 28 项模拟发射和特效隔离断言。未启动游戏。下一步核对破片 Shrapnel 的选点、射向与发射条件，以及空爆的径向分布。
+
+## 新抛射体第七轮（按 Phobos-Mix 核对）
+
+宿主存档 105、布局 0x64000098、联机协议 0x640700BF，Phobos 模拟配置 0x0006003A00000085，弹道子流 13。请配套更新并新开游戏。
+
+| 范围 | 本轮行为 |
+| --- | --- |
+| 分散连射 | 按每种武器的 DisperseBursts 计算扇形，每组从 0 编号。即使候选不足也保留配置总数。子弹继承母弹的镜像方向，递归分散时重置序号。没有自定义弹道的母弹使用正向。 |
+| 几何与存档 | Straight、Parabola、Bombard 和 Missile 使用独立的序号和侧别。延迟计算用的侧别差异编码到存档序号中。普通发射继续使用原来的奇偶规则。 |
+| 发射口 | 在子弹的抛射体节设置 UseDisperseCoord=yes 可继承原发射口。默认关闭，中间任一层关闭后不能从后代重新取得原发射口。Engrave 的镜像依赖该继承，Tracing 的镜像不依赖。未继承的 Tracing 从出生点计算水平追踪距离。 |
+| 归属与伤害 | 发射方缺失或战败时，重选目标和分散发射尝试使用 Neutral。保留母弹火力倍率及暴击倍率。分散伤害按整数截断，绝对值不足 1 时允许为 0。 |
+
+定向检查通过 182 项弹道检查和 18 项宿主隔离断言。未运行游戏。下一步对照 Mix 的 SimulatedFiringUnlimbo 中原版 Arcing 分支及分散武器的激光、闪电等开火效果。多层组合、实际存读档与联机同步仍需实机验证。
+
+## 新抛射体第六轮（按 Phobos-Mix 核对）
+
+宿主联机协议 0x640700BE，扩展模拟配置 0x0006003A00000084。未新增持久化字段，宿主格式仍为 104、布局 0x64000097，弹道子流仍为 12。请配套更新并新开游戏。
+
+| 范围 | 本轮行为 |
+| --- | --- |
+| 重新索敌 | 按 Mix 的 CellSpreadEnumerator 从中心逐圈搜索，桥格读取桥面对象链，建筑按地基宽高修正距离。空中按宿主飞机跟踪器的分区和插入顺序寻找首个合格目标，不改写共享查询游标。 |
+| Missile | 预瞄期围绕目的地搜索，进入追踪后沿速度前推一个搜索半径，高度取弹体当前高度。LockDirection 保留已锁定方向。换目标时重开巡航判断，首帧忽略跨目标的位置差。 |
+| 分散发射 | 分散重选目标也使用上述地面、空中顺序。普通候选和边缘对象都读取对应子武器的 CanTargetHouses。旧提供方仍按原有掩码支持范围处理。 |
+| 同帧事件 | 到期先于同步和周期发射。转向后按穿透引爆、普通近炸、分散发射、保留的最后一击处理。若发射使母弹销毁，则停止后续处理。最后一击前复核目标身份。负 DisperseEffectiveRange 仍走终止发射。 |
+
+定向检查通过 172 项弹道逻辑检查和 6 项模拟对象的同帧检查。13 组半径共 404013 个格偏移与 Mix 枚举器逐项一致，8000 组分区顺序与宿主跟踪器一致。上述结果只覆盖枚举和隔离逻辑，未运行游戏。仍需核对失去所属方时的中立方回退、分散子弹的连射序号和多层再分散，实机验证桥面交战、强制失锁和各类弹道组合。
+
+## 新抛射体第五轮（按 Phobos-Mix 核对）
+
+请配套使用宿主存档 104、布局 0x64000097、联机协议 0x640700BD 和扩展模拟配置 0x0006003900000083。弹道子流仍为 12。请新开游戏，联机双方使用相同版本。
+
+| 路径 | 本轮接入 | 差异和待验证项 |
+| --- | --- | --- |
+| Bombard | 需要预判、偏移或线性随机散布时，先按原始目标高度取得转折高度和 FallPercentShift 抽样，再修正目标。NoLaunch 按转折点与目标的高度差计算下落时间。线性散布在轴长接近零时跳过正负方向抽样。 | 宿主保存整数 Z，Mix 的浮点高度在预判临界值处可能相差一帧。需实测跨高地、目标升降和读档续飞。 |
+| Engrave、Tracing | 主武器发射时记录最外层载具身份、发射口偏移和朝向。后续分散发射和激光使用该发射口，避免连射序号变化造成左右跳动。无主武器槽的子弹保留初始发射点。 | 按 32 向更新水平旋转和载具位移。尚未重建车体俯仰、侧倾和独立炮塔支点的完整变换。 |
+| 虚拟弹道激光 | 每发独立跟随弹道端点，替代直连最终目标的激光。按 LaserDuration 到期，弹体提前销毁也会撤销。存档只保存截止帧，不保存光束指针。 | 实机同帧开火与终止、特殊武器、预引爆动画及读档后的首帧仍需观察。 |
+
+定向检查通过 164 项 DLL 弹道逻辑、11 项宿主落点计算和 12 项发射口及光束隔离检查。后两组使用模拟对象。未做实机回归。六类弹道仍按部分覆盖记录，第四轮中的重新索敌顺序和近炸、分散同帧处理仍待核对。
+
+## 新抛射体第四轮（N042–N048，按 Phobos-Mix 核对）
+
+本轮配套宿主存档 103、布局 0x64000096、联机协议 0x640700BC、扩展模拟配置 0x0006003800000082。旧档不兼容，请新开游戏。弹道子流仍为 12。
+
+| 路径 | 已接入 | 仍需核对 |
+| --- | --- | --- |
+| Bombard | NoLaunch 与 LeadTimeCalculate 同开时，对移动类目标连续两次更新采样。以位置差预判自由落体和定速下落，受 LeadTimeMaximum 限制。保存采样及目标身份，分散落点保留弹体出生时的寿命。 | 当前以配置高度推算时间。不同高度、FallPercentShift 随机变幅和移动中升降可能与 Mix 按实际转折高度推算有差异。 |
+| Engrave、Tracing | 开放式运输载具按最外层身份附着和检查转向。退出或换乘后结束旧附着。Synchronize 跟随外层载具的目标。 | 多层运输的专属发射口、特殊子武器和跟踪激光起点尚未逐项实测。 |
+| 重新索敌 | 两种虚拟弹道接入宿主的失锁、阵营、空地层及重试间隔处理。Tracing 在弹体当前位置搜索。仅初始目标为作战对象的弹体尝试重选。 | 移动中心丢失目标时的最后一帧坐标、多个候选的遍历顺序和同帧切换目标仍待实机对照。 |
+| 近炸与分散 | Engrave 不再因 ProximityImpact 或 DisperseCycle 放弃弹道。默认静默结束，尊重 PeacefulVanish 显式设置。负 DisperseEffectiveRange 在静默删除前也可触发结束发射。 | 子弹再分散、近炸扣次数与寿命在同帧结束时的先后顺序仍待验证。 |
+
+定向检查通过 159 项弹道测试和 7 项宿主落点计算检查。未启动游戏，未做整局存读档、联机与性能验证。六类保留部分覆盖状态。下方各轮为当时的记录。
+
+## 新抛射体第三轮（N042–N048，按 Phobos-Mix 核对）
+
+| 类型 | 本轮处理 |
+| --- | --- |
+| Straight、Parabola、普通 Missile | 支持 Inaccurate 和 BallisticScatter.Min/Max。FlakScatter 按距离和武器射程缩放。随机偏移只取一次，固定偏移和导弹预瞄散布可以叠加。UniqueCurve 沿用 Mix 专用曲线分支。 |
+| Bombard | 上升和非自由落体下降分别旋转速度向量。带上升段的 LeadTimeCalculate 在转折时使用目标位移和最新速度，遵守 LeadTimeMaximum。自由落体改在修正后的落点上方开始。 |
+| Engrave | AttachToTarget 更新中心，UpdateDirection 重算扫描线方向，二者可独立使用。起点、终点支持镜像，保留最后一次可用的目标中心。 |
+| Tracing、Engrave | AllowFirerTurning=no 按炮塔或车体方向检查约 22.5° 的半角。Tracing 的 Connection 即使以发射者为中心，也随目标方向更新。 |
+
+当前需要配套宿主存档 102、布局 `0x64000095`、联机协议 `0x640700BB`、弹道子流 12。独立构建和定向计算检查不代表游戏内验收。六类继续按部分覆盖登记。
+
+仍需核对的组合包括无上升段 Bombard 的移动预判、开放式运输载具内发射者的附着、虚拟弹道与重新索敌及分散发射的交互。当前 Inaccurate 的随机数在发射时取得，带延迟预判时与 Mix 的取样时点可能不同。尚未对照联机、完整游戏存读档及大量弹体性能。
+
+## 新抛射体第二轮（N042–N048，按 Phobos-Mix 核对）
+
+| 类型 | 已接入的处理 |
+| --- | --- |
+| Straight | 预判后按发射方向叠加 OffsetCoord，按连发序号镜像和旋转速度。速度低于 256 且 ConfineAtHeight 为正时，按水平行程扣减距离，取更近的地面或桥面。PassDetonateLocal 保留水平速度，未开启时限制爬升比。 |
+| Parabola | 移动目标分两次采样，六种 OpenFireMode 分别使用定速、定高或定角求解，支持 LeadTimeMaximum、坐标偏移及扇形发射。反弹次数与采样状态独立。 |
+| Missile | 发射时将偏移转换到世界坐标，跟踪时只加一次。预瞄旋转使用本发武器连发总数。IgnoreWaterSurface 只屏蔽水面高度碰撞，普通模式和 UniqueCurve 都可用。 |
+| Bombard | 修正偏移和旋转轴的横向符号，沿用原有宿主弹道流程。 |
+
+配套宿主存档 101、布局 `0x64000094`、联机协议 `0x640700BA`。弹道子流 11 与子流 10 不兼容。实机效果待验证，六类仍按部分覆盖计。
+
+## 新抛射体第一轮（N042–N048，按 Phobos-Mix 核对）
+
+六类仍按部分移植计。配套宿主提供 `YR_ProjectileActionsV1` 后，只有成功建立计划才覆盖原版弹道标志。通过 `-LOG` 的 `[Trajectory]` 行区分已接管、旧宿主与跳过注册。Straight 穿透使用发射时地格及桥面判断，支持有符号射程修正。Engrave 在发射时修正移动长度，Tracing 在追击时修正距离。公共衰减和同步分散发射也使用 `ApplyRangeModifiers`。旧宿主缺少接口时保留原有判定。
+
+第一轮时尚未接入的散布、转折和虚拟附着进展见第三轮。
+
 ## 交接后源码补充
 
 第六阶段跟进 65 项 Phobos 功能。补充姿态控制、任务仲裁、前线及驻军规划、小队决策、武器时钟、抛体飞行、建筑和地形绘制、天气与调试查看器。[General] EnableAggressiveStance 和 EnableCeaseFireStance 控制切换资格。发射子机和导弹的单位由宿主检查实际对地弹头，保留纯防空限制。
@@ -508,7 +613,7 @@ VS2026 v145、Release x64。引擎 CTest 61/61，Phobos 独立 2/2，万花镜 9
 - [ ] [N099](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L3815) **心控增强**　[`MindControl.IgnoreSize`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Rules/Body.cpp#L334)　Mix CaptureManager Body:88/180 Hooks:35 → control_rules ControlCost。General 和类型 MindControl.IgnoreSize 默认真、MultiMindControl.ReleaseVictim 默认否，MindControlSize=1。有限多槽，计数不全或非正权重退原生，超载及真实混合槽未验。
 - [ ] [N139](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L4625) **命中换型**　`Convert.From`　Mix Detonate:822 TypeConvertGroup → convert_rules Conversion::choose / ReleaseDecision。Convert 默认 all，通配/来源首项，AffectsHouse 覆盖 AffectedHouses。建筑和同弹头易主/释放受害者组合暂不接管，需测重绑。
 - [ ] [N056](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L2800) **超武类型转换**　`Convert.From`　Mix SWType FireSuperWeapon:318 TypeConvertGroup → convert_rules BindDeliveries/DeliveryDecision。Convert0 起，旧 Convert 覆盖首行，默认 owner，按层 ResetValues。仅移动同类，建筑、原版逐个即时转化副作用、联回待验。
-- [ ] [N004](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L397) **激光尾迹**　[`DrawType`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/New/Type/LaserTrailTypeClass.cpp#L19)　W38 Mix New/Entity/LaserTrailClass.cpp、Ext/Techno/Body.Update.cpp、Bullet/Hooks.cpp → src/laser_trail.h Runtime::bind/observe/render、simulation_rules.cpp TrailEvent。Art Image/挂点 LaserTrailN.Type、FLH、IsOnTurret，弹体 LaserTrail.Types，Laser 固定 RGB、段长128、寿命64、厚度4。普通玩家按当前黑幕和迷雾逐格检查整段，旧宿主无可见性信息时仅观战显示。家色、强光与非 Laser、类型注册、原版弹体预移位和像素差分、读档续画及实机待补。
+- [x] [N004](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L397) **激光尾迹**　[`DrawType`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/New/Type/LaserTrailTypeClass.cpp#L19)　在 art 的 LaserTrailTypes 注册。Techno 含导弹按 LaserTrailN 绑定，抛射体按 art 的 LaserTrail.Types 绑定，残骸按 rules 或地图的 LaserTrail.Types 绑定。支持 Laser、EBolt、RadBeam、Anim，家色、强光、可隐藏性、挂点、发射阶段与转折原点重置。新宿主按深度绘制并做寿命和边缘衰减，旧画布保留基础线段回退。仅本地的线段在读档时清空，实机表现待确认。
 - [ ] [N087](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L3515) **伪装移速与闪烁**　[`DisguiseBlinkingVisibility`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/HouseType/Body.cpp#L31)　src/simulation_rules.cpp Countries、sidebar.cpp、hit_rules.inc；Mix Hooks.cpp 1213 Body.Visuals.cpp 263。UseDisguiseMovementSpeed 类型优先，DisguiseBlinkingVisibility 国家覆盖 General。观察者、隐形及闪烁实机。
 - [ ] [N032](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L1217) **奴隶主死亡后归属**　[`Slaved.OwnerWhenMasterKilled`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/InfantryType/Body.cpp#L19)　src/hit_rules.inc BindIdentity；Mix Hooks.Misc.cpp 39。Slaved.OwnerWhenMasterKilled 四种，未设保留原生。无击杀者、缺平民及默认 Killer 兼容待实机。
 - [ ] [N030](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L1192) **步兵默认伪装**　宿主有相近规则。须对照作用域、默认值与真实取值点验证等价性。　src/hit_rules.inc BindIdentity；Mix Techno/Hooks.cpp 516、Hooks.Misc.cpp 724。DefaultDisguise 同类有效 ID，地形列表继承。宿主重置受 PermaDisguise 限制，需核非永久型。
@@ -592,7 +697,7 @@ VS2026 v145、Release x64。引擎 CTest 61/61，Phobos 独立 2/2，万花镜 9
 - [ ] [X080](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L2524) **屏幕外依旧绘制**　[`RenderIfOutOfScreen`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/AnimType/Body.cpp#L128)
 - [ ] [X081](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L2543) **单位消失保留附着的动画**　[`KeepAnimOnLimbo`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Rules/Body.cpp#L705)
 - [ ] [X083](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L2578) **动画对观战者隐藏**　[`VisibleToObserver`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/AnimType/Body.cpp#L111)
-- [ ] [X097](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L2857) **动画类型激光尾焰**　[`DrawType`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/New/Type/LaserTrailTypeClass.cpp#L19)
+- [x] [X097](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L2857) **动画类型激光尾焰**　[`DrawType`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/New/Type/LaserTrailTypeClass.cpp#L19)　单位按移动命令边缘触发 Anim.Start、Anim.Stop，所有来源按距离触发 Anim.While。8 的倍数按朝向选取，其他多项使用场景随机数。弹体与 VoxelAnim 按同步锚点续播，模块格式 25。源码见 src/anim_trail.inc 和 src/anim_trail.h，实机与联机待确认。
 
 ### P07 待核实（8）
 

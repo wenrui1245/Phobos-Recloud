@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include "missile_path.h"
+#include "straight_lead.h"
 #include "bounce_api.h"
 #include <numbers>
 
@@ -53,9 +53,9 @@ struct ParabolaPath : StraightPath {
             bits=value;return true;
         })!=PhobosRules::Result::Invalid;
     }
-    bool read(const PhobosRules::Rules& c) {
+    bool read(const PhobosRules::Rules& c,Metrics query=nullptr) {
         using namespace PhobosRules;
-        if (!StraightPath::read(c,false)) return false;
+        if (!StraightPath::read(c,false,false,false,query)) return false;
         bounces=c.number("Trajectory.Parabola.BounceTimes",0,0,INT_MAX);
         bounceBlast=c.flag("Trajectory.Parabola.BounceDetonate",0)!=0;
         coefficient=c.real("Trajectory.Parabola.BounceCoefficient",.8,0.,32767.);
@@ -90,9 +90,69 @@ struct ParabolaPath : StraightPath {
         const bool fixedSpeed=mode==Speed || mode==SpeedAndHeight || mode==SpeedAndAngle;
         return gravity>(fixedSpeed ? 1.e-10 : 1.e-6) && gravity<=32767.;
     }
+    // Fixed-speed modes solve for horizontal interception. Mix gives
+    // receding targets one extra tick and rejects excessive target speeds.
+    double intercept(Point from,Point aim,Point delta) const {
+        constexpr double eps=1.e-10;
+        const double x=double(aim.x)-from.x,y=double(aim.y)-from.y,z=double(aim.z)-from.z;
+        if (mode!=Height && mode!=HeightAndAngle && mode!=Angle) {
+            const double v2=double(delta.x)*delta.x+double(delta.y)*delta.y;
+            const double d2=x*x+y*y,dot=x*delta.x+y*delta.y;
+            const double cosine=dot/(std::sqrt(v2*d2)+eps),a=v2-speed*speed;
+            if (speed*speed<(1.+.2*(std::max)(0.,-cosine))*v2 || std::abs(a)<eps) return -1.;
+            const double disc=dot*dot-a*d2;
+            if (disc< -eps) return -1.;
+            const double root=std::sqrt((std::max)(0.,disc));
+            const double first=(-dot-root)/a,second=(-dot+root)/a;
+            const double t=first>eps && second>eps ? (std::min)(first,second):(std::max)(first,second);
+            return t>eps ? t+(dot>0. ? 1.:0.) : -1.;
+        }
+        // Preserve integer lepton truncation in the finite differences.
+        auto residual=[&](double t) {
+            const double h=z+std::trunc(delta.z*t);
+            if (mode!=Angle) {
+                const double peak=rise+(std::max)(0.,h);
+                return std::sqrt(2.*peak/gravity)+std::sqrt(2.*(peak-h)/gravity)-t;
+            }
+            const double dx=x+std::trunc(delta.x*t),dy=y+std::trunc(delta.y*t);
+            const double vz=std::sqrt(dx*dx+dy*dy)/t*std::tan(radians);
+            const double up=vz/gravity;
+            return up+std::sqrt((vz*up-2.*h)/gravity)-t;
+        };
+        double t=mode==Angle ? 512.*std::sin(radians)/gravity : 4.*rise/gravity;
+        constexpr double step=1.e-5;
+        for (int i=0;i<10 && t>eps && std::isfinite(t);++i) {
+            const double f=residual(t),slope=(residual(t+step)-f)/step;
+            if (!std::isfinite(slope) || !std::isfinite(f)) return -1.;
+            if (std::abs(slope)<eps) return t;
+            const double change=f/slope;
+            t-=change;
+            if (std::abs(change)<1.) return t;
+        }
+        return -1.;
+    }
     bool launch(const YR_BEventV1& e,YR_BReplyV1& out) const {
-        const auto a=e.position,b=e.data.flight.destination;
-        if (e.data.flight.warhead<0 || !valid(a) || !valid(b)) return false;
+        Point aim=e.data.flight.destination;
+        return e.data.flight.warhead>=0 && solve(e.position,aim,{},out,nullptr,e.instance);
+    }
+    bool solve(Point a,Point& b,Burst slot,YR_BReplyV1& out,const Point* movement=nullptr,int id=0) const {
+        if (!valid(a) || !valid(b)) return false;
+        const double bearing=geometry() ? std::atan2(double(b.y)-a.y,double(b.x)-a.x):0.;
+        if (shifted() && !translate(b,displacement(bearing,slot))) return false;
+        if (!spread(id,b)) return false;
+        double time=0.;
+        if (movement && (movement->x || movement->y || movement->z)) {
+            double t=intercept(a,b,*movement);
+            if (leadLimit>0) t=(std::min)(t,double(leadLimit));
+            if (t>1.e-10 && std::isfinite(t)) {
+                const double dx=movement->x*t,dy=movement->y*t,dz=movement->z*t;
+                Point predicted=b;
+                if (std::abs(dx)<=INT_MAX && std::abs(dy)<=INT_MAX && std::abs(dz)<=INT_MAX &&
+                    translate(predicted,{int(dx),int(dy),int(dz)}) && squared(a,predicted)>0.) {
+                    b=predicted;time=t;
+                }
+            }
+        }
         const double x=b.x-a.x,y=b.y-a.y,z=b.z-a.z;
         const double d=std::sqrt(x*x+y*y);
         if (d<1. && (mode==Angle || mode==HeightAndAngle)) return false;
@@ -105,9 +165,10 @@ struct ParabolaPath : StraightPath {
             up=std::sqrt(2.*gravity*peak);
             if (mode==Height)
                 mult=1./(std::sqrt(2.*peak/gravity)+std::sqrt(2.*(peak-z)/gravity));
-            if (mode==HeightAndAngle) mult=(up/std::tan(radians))/d;
+            if (mode==HeightAndAngle) mult=((up+(time>0. ? gravity*.5:0.))/std::tan(radians))/d;
             break;
         case Angle: {
+            if (time>0. && !leadLimit) {mult=1./time;up=d*mult*std::tan(radians);break;}
             const double cos=std::cos(radians),term=d*std::tan(radians)-z;
             if (cos<1.e-6 || term<=1.e-6) return false;
             const double v=std::sqrt(gravity*d*d/(2.*cos*cos*term));
@@ -122,38 +183,70 @@ struct ParabolaPath : StraightPath {
         up+=gravity*.5;
         if (!(mult>0. && mult*d<=32767. && std::abs(up)<=32767.)) return false;
         out.value=YR_B_MANAGED;out.vx=x*mult;out.vy=y*mult;out.vz=up;
+        if (rotation) spin(out.vx,out.vy,out.vz,std::cos(bearing),std::sin(bearing),slot);
         return true;
     }
     bool decide(const YR_BEventV1& e,YR_BReplyV1& out,const YR_BOperationsV1& ops,
                 MissileBook& book,const YR_ReferencesV1* refs,const YR_BBounceV1* bounce) const {
-        if (e.stage==YR_B_INITIAL) {
-            if (bounces && (!refs || !bounce || book.shots.size()>=MissileBook::capacity)) return false;
-            return launch(e,out);
-        }
-        if (e.stage==YR_B_CREATE && bounces && refs && bounce) {
+        const bool tracked=bounces || lead || shifted() || inaccurate;
+        if (e.stage==YR_B_INITIAL || e.stage==YR_B_CREATE) {
+            if (e.data.flight.warhead<0 || (tracked && (!refs || book.shots.size()>=MissileBook::capacity)) ||
+                (bounces && !bounce)) return false;
+            Burst slot{};
+            Point aim=e.data.flight.destination;
+            if (!capture(e,ops,slot)) return false;
+            if (e.stage==YR_B_INITIAL) return solve(e.position,aim,slot,out,nullptr,e.instance);
+            if (!tracked) return false;
             YR_BReplyV1 initial{sizeof(initial)};
-            auto birth=e;birth.stage=YR_B_INITIAL;
             YR_ObjectRefV1 ref{};
-            if (launch(birth,initial) && initial.vx==e.data.flight.vx && initial.vy==e.data.flight.vy &&
-                initial.vz==e.data.flight.vz && refs->find(YR_REF_BULLET,e.instance,&ref)==1 &&
-                ref.generation==e.owner.generation && ref.id==e.instance)
-                book.add(ref,{bounces,e.data.flight.destination,-3,0});
+            if (solve(e.position,aim,slot,initial,nullptr,e.instance) && initial.vx==e.data.flight.vx && initial.vy==e.data.flight.vy &&
+                initial.vz==e.data.flight.vz && StraightLead::find(e,*refs,ref)) {
+                MissileBook::Cursor c{bounces,aim,-3};
+                c.burst=slot;
+                c.phase=lead && StraightLead::mobile(e) ? MissileBook::AwaitSample:MissileBook::Locked;
+                book.add(ref,c);
+            }
             return false;
         }
         if (e.stage!=YR_B_PATH) return false;
         MissileBook::Live* live=nullptr;
-        if (bounces) {
+        if (tracked) {
             auto it=book.shots.find(e.instance);
             YR_ObjectRefV1 ref{};
-            if (!refs || !bounce || it==book.shots.end() || it->second.data.firer!=-3 ||
-                refs->find(YR_REF_BULLET,e.instance,&ref)!=1 || ref.generation!=e.owner.generation ||
-                ref.generation!=it->second.ref.generation || ref.registration!=it->second.ref.registration) return false;
+            if (!refs || (bounces && !bounce) || it==book.shots.end() || it->second.data.firer!=-3 ||
+                !StraightLead::find(e,*refs,ref) || ref.generation!=it->second.ref.generation ||
+                ref.registration!=it->second.ref.registration) return false;
             live=&it->second;live->bounced=false;live->tick=-1;
         }
         const auto& p=e.data.path;
         const auto at=e.position;
         if (!valid(at) || !valid(p.source) || !valid(p.destination)) return false;
         double x=p.vx,y=p.vy,z=p.vz-gravity;
+        Point aim=live ? live->data.aim:p.destination;
+        const bool sampling=live && live->data.phase!=MissileBook::Locked;
+        if (sampling) {
+            if (squared(at,p.source)) return false;
+            YR_BActorV1 actor{sizeof(actor)};
+            const bool moving=StraightLead::mobile(e) && ops.actor && ops.actor(&e.target,-1,&actor)==1 &&
+                actor.struct_size>=sizeof(actor) && actor.strength>0 && valid(actor.position);
+            live->proposed=live->data;
+            if (moving && live->data.phase==MissileBook::AwaitSample) {
+                live->proposed.aim=actor.position;live->proposed.phase=MissileBook::Sampled;
+                out.value=YR_B_MANAGED;out.dx=at.x;out.dy=at.y;out.count=uint32_t(at.z);
+                live->vx=out.vx=p.vx;live->vy=out.vy=p.vy;live->vz=out.vz=p.vz;
+                live->tick=e.tick;
+                return true;
+            }
+            aim=moving ? actor.position:p.destination;
+            const Point velocity{aim.x-live->data.aim.x,aim.y-live->data.aim.y,aim.z-live->data.aim.z};
+            YR_BReplyV1 shot{sizeof(shot)};
+            if (!solve(at,aim,live->data.burst,shot,moving ? &velocity:nullptr,e.instance)) {
+                aim=p.destination;
+                if (!solve(at,aim,live->data.burst,shot,nullptr,e.instance)) return false;
+            }
+            x=shot.vx;y=shot.vy;z=shot.vz-gravity;
+            live->proposed.aim=aim;live->proposed.phase=MissileBook::Locked;
+        }
         const double horizontal=std::sqrt(x*x+y*y);
         if (!(horizontal>=0. && horizontal<=32767. && std::abs(z)<=32767.)) return false;
         // OnVelocityUpdate supplies a double displacement to the native move.
@@ -233,12 +326,13 @@ struct ParabolaPath : StraightPath {
         if (ground) next.z=floor;
         out.vx=x;out.vy=y;out.vz=z;
         out.dx=next.x;out.dy=next.y;out.count=uint32_t(next.z);
-        out.value=ground || byHeight || byAngle || squared(next,p.destination)<double(detonate)*detonate ?
+        out.value=ground || byHeight || byAngle || squared(next,aim)<double(detonate)*detonate ?
             YR_B_END_SEGMENT : YR_B_MANAGED;
-        if (!ground) snapEnd(e,out,ops);
-        if (reflected && out.value==YR_B_MANAGED) {
-            live->proposed=live->data;--live->proposed.remaining;
-            live->bounced=true;live->bouncePoint=next;live->tick=e.tick;
+        if (!ground) snapEnd(e,out,ops,&aim);
+        if ((sampling || reflected) && out.value==YR_B_MANAGED) {
+            if (!sampling) live->proposed=live->data;
+            if (reflected) --live->proposed.remaining;
+            live->bounced=reflected;live->bouncePoint=next;live->tick=e.tick;
             live->vx=x;live->vy=y;live->vz=z;
         }
         return true;

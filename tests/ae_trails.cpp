@@ -44,8 +44,11 @@ void Parse() {
     art.set("Unsupported","DrawType","Unknown");PhobosTrails::Style bad;
     Check(!PhobosTrails::parse({cfg,"Unsupported"},bad,nullptr,true),"unknown renderer declines without substitute primitives");
     art.set("House","IsHouseColor","yes");art.set("House","IsIntense","yes");PhobosTrails::Style house;
-    Check(PhobosTrails::parse({cfg,"House"},house,nullptr,true) && house.house && house.intense,"AE-only house color and intensity flags read art");
-    PhobosTrails::Style legacy;Check(!PhobosTrails::parse({cfg,"House"},legacy),"AE flags do not expand original global trail catalog");
+    Check(PhobosTrails::parse({cfg,"House"},house,nullptr,true) && house.house && house.intense,"AE house color and intensity flags read art");
+    PhobosTrails::Style regular;
+    Check(PhobosTrails::parse({cfg,"House"},regular) && regular.house && regular.intense,"ordinary trail mounts accept both laser flags");
+    art.set("Typo","Thickness","1-");PhobosTrails::Style typo;
+    Check(PhobosTrails::parse({cfg,"Typo"},typo) && typo.width==1,"legacy art retains its leading decimal thickness");
     art.set("Beam","DrawType","RadBeam");PhobosTrails::Style beam;
     Check(PhobosTrails::parse({cfg,"Beam"},beam,nullptr,true) && beam.beam && beam.life==15 && beam.beam_rgb==-1 && beam.amplitude==40.,"AE RadBeam defaults retain native Rules.RadColor fallback");
     art.set("Beam","Beam.Color","12,34,56");art.set("Beam","Beam.Amplitude","5000");art.set("Beam","FadeDuration","0");
@@ -79,6 +82,64 @@ int32_t __cdecl project(YR_BPointV1 world,YR_BPointV1* screen) {*screen={world.x
 int32_t __cdecl draw(const YR_BPrimitiveV1* rows,uint32_t count) {renderedCount+=count;if (count) renderedColor=rows[0].color;return 1;}
 struct BeamVisit {size_t count{};YR_RadTrailV1 last{};};
 int32_t __cdecl beamSink(void* raw,const YR_RadTrailV1* row) {auto& visit=*static_cast<BeamVisit*>(raw);++visit.count;visit.last=*row;return 1;}
+YR_BTrailSegmentV1 trail{};
+int32_t __cdecl submit(const YR_BTrailSegmentV1* items,uint32_t n) {
+    if (n) trail=items[n-1];renderedCount+=n;return int32_t(n);
+}
+void MissileAndShell() {
+    using Runtime=PhobosTrails::Runtime;
+    Runtime r;Art art;auto cfg=art.config();
+    art.set("Missile","LaserTrail0.Type","Exhaust");
+    art.set("Missile","LaserTrail0.FLH","0,0,0");
+    art.set("Missile","LaserTrail.Types","Exhaust");
+    art.set("Exhaust","Color","200,10,10");
+    art.set("Exhaust","Thickness","36");
+    art.set("Exhaust","SegmentLength","15");
+    art.set("Exhaust","FadeDuration","64");
+    art.set("Shell","LaserTrail.Types","House,Beam,Unknown");
+    art.set("House","IsHouseColor","yes");art.set("House","IsIntense","yes");
+    art.set("Beam","DrawType","RadBeam");
+    r.define({cfg,"Exhaust"});r.define({cfg,"House"});r.define({cfg,"Beam"});
+    r.bind({cfg,"Missile"},2);
+    r.bind({cfg,"Shell"},Runtime::bullet|9);
+    Check(r.types.at(2).size()==1 && r.types.at(Runtime::bullet|9).size()==2,
+        "no duplicate missile mounts, unknown registered-list names skipped individually");
+    YR_BEventV1 m{};m.struct_size=sizeof(m);m.stage=YR_B_MOTION;m.actor={1,99,7,YR_TECHNO_AIRCRAFT};
+    m.instance=7;m.owner={0,1,1};m.data.motion.sample=sample;m.data.motion.spawn_owner=4;
+    m.tick=1;point={100,100,0};r.observe(m,2,false);
+    m.tick=2;point.z=20;r.observe(m,2,false);
+    Check(r.segments.empty(),"parked payload does not follow deck motion");
+    m.original=YR_B_MOTION_MISSILE;
+    m.tick=3;r.observe(m,2,false);
+    m.tick=4;point.z=35;r.observe(m,2,false);
+    Check(r.segments.empty(),"exact threshold does not trigger");
+    m.tick=5;point.z=36;r.observe(m,2,false);
+    m.tick=6;point.x=122;point.z=52;r.observe(m,2,false);
+    Check(r.segments.size()==2 && r.segments.front().a.z==20,"vertical launch before airborne then cruise");
+    YR_BEventV1 screen{};screen.struct_size=sizeof(screen);screen.tick=38;screen.stage=YR_B_RENDER;
+    screen.original=sizeof(YR_BRenderV1);screen.data.render={1024,768,0,0,draw,nullptr,project,nullptr,submit};
+    renderFog=false;renderedCount=0;r.render(screen,false);
+    // The fixture's flat world->screen projection collapses vertical-only movement.
+    Check(renderedCount==1 && trail.thickness==36 && trail.opacity==128 && trail.rgb==0xc80a0a &&
+        trail.a.z==36 && trail.b.z==52,"one depth-aware half-faded RGB888 ribbon per projected segment");
+    renderedCount=0;renderFog=true;r.render(screen,false);renderFog=false;r.render(screen,true);
+    Check(!renderedCount,"hide and fog guard the native laser path");
+    screen.original=sizeof(YR_BRenderV1)-1;r.render(screen,false);
+    Check(renderedCount>=36,"short canvas uses legacy draw without touching the optional callback");
+    r.clear();
+    YR_BEventV1 e{};e.struct_size=sizeof(e);e.stage=YR_B_TRAIL_PLAN;e.instance=42;e.kind=YR_B_PROJECTILE;
+    e.position={256,500,4};e.data.trail={sizeof(YR_BFreeTrailV1),0,0,0x802408,1,nullptr,{0,500,4}};
+    r.observe(e,Runtime::bullet|9,false);
+    Check(r.beams.size()==1 && r.segments.size()==1 && r.segments.back().style.rgb[1]==36,
+        "projectile supports owner tint and radiation on the first committed segment");
+    e.data.trail.rebase=1;e.data.trail.source.x=900;e.position.x=1100;++e.tick;r.observe(e,Runtime::bullet|9,false);
+    Check(r.segments.back().a.x==900,"relocated bombard origin never connects across the jump");
+    r.types[Runtime::debris|1]=r.types.at(Runtime::bullet|9);
+    e.kind=YR_B_DEBRIS;e.data.trail.rebase=0;e.data.trail.house_rgb=-1;e.position={10,10,10};
+    r.observe(e,Runtime::debris|1,false);++e.tick;e.position.x=300;r.observe(e,Runtime::debris|1,false);
+    Check(r.segments.size()==3 && r.segments.back().a.x==10 && r.segments.back().style.rgb[0]==255,
+        "ownerless voxel debris anchors at first observation and uses default color");
+}
 void ColorAndBeam() {
     using Runtime=PhobosTrails::Runtime;Runtime r;const YR_TechnoRefV1 ref{1,2,7,YR_TECHNO_UNIT};
     PhobosTrails::Style style;style.lease=55;style.house=true;style.intense=true;style.width=1;
@@ -93,7 +154,7 @@ void ColorAndBeam() {
     colorAvailable=false;e.tick=3;point={512,0,0};r.observeAttached(e,false);
     Check(r.segments.back().style.rgb[0]==70 && r.segments.back().style.rgb[1]==80 && r.segments.back().style.rgb[2]==90,"old or colorless host falls back to configured RGB");
     r.types.emplace(1,Runtime::List{style});e.tick=4;point={768,0,0};r.observe(e,1,false);
-    Check(requestedSample==sizeof(YR_BMotionSampleV1),"intrinsic trails keep original motion sample prefix request");
+    Check(requestedSample==sizeof(YR_BMotionColorV1),"ordinary house trails also negotiate the optional owner color");
     r.clear();style={};style.lease=77;style.beam=true;style.life=3;r.setAttached(ref,{style});
     e.tick=5;point={0,0,0};r.observeAttached(e,false);e.tick=6;point={256,0,0};r.observeAttached(e,false);
     Check(r.beams.size()==1 && r.segments.empty() && r.bolts.empty(),"RadBeam retains a dedicated primitive queue");
@@ -109,6 +170,53 @@ void ColorAndBeam() {
 }
 int32_t __cdecl persist(const YR_TechnoRefV1* ref,YR_SavedActorV1* out) {*out={ref->id,ref->kind};return 1;}
 int32_t __cdecl rebind(YR_SavedActorV1 saved,YR_TechnoRefV1* out) {*out={8,9,saved.id,saved.kind};return 1;}
+void LocalDetection() {
+    using Book=PhobosTrails::Animated;
+    Book b;
+    b.types.emplace(YR_TECHNO_UNIT,Book::List{Book::Mount{}});
+    YR_BEventV1 e{};e.stage=YR_B_MOTION;e.tick=42;e.actor={1,27,72,YR_TECHNO_UNIT};e.instance=72;
+    e.data.motion.sample=sample;e.data.motion.cloaked=1;
+    sampled=0;b.observeSight(e);
+    Check(!sampled && !b.detected(e),"no extra pose sample without detected-only animations");
+    b.needsSight=true;sensed=false;b.observeSight(e);
+    Check(!b.detected(e),"undetected cloaked trail hidden locally");
+    sensed=true;b.observeSight(e);
+    Check(b.detected(e) && !b.digest && !b.free.digest,"detected animation visibility is not synchronized");
+    ++e.actor.registration;
+    Check(!b.detected(e),"reused object id cannot inherit local detection");
+    --e.actor.registration;++e.tick;
+    Check(!b.detected(e),"stale detection cannot reveal another tick");
+}
+void FreeAnimationBook() {
+    using Book=PhobosTrails::Animated::FreeBook;
+    Book b;
+    b.live.emplace(99,Book::Entry{4,0x80000005u,{{100,200,30}}});
+    b.live.emplace(8,Book::Entry{5,9,{{70,11,19},{3,42,-12}}});
+    for (auto& [id,t]:b.live) {
+        t.hash=Book::seed(id,t);
+        for (auto a:t.anchors) t.hash=Book::add(t.hash,a);
+        b.digest^=t.hash;b.used+=uint32_t(t.anchors.size());
+    }
+    std::vector<uint8_t> data(Book::bytes,255);
+    Check(b.save(data.data()) && Book::read(data.data(),true) && !Book::read(data.data(),false),
+        "free animations only restore when the simulation stage is available");
+    Book next;next.shots=true;
+    Check(Book::read(data.data(),true,&next) && next.used==3 && next.digest==b.digest && next.shots &&
+        next.live.at(99).type==0x80000005u && next.live.at(8).anchors[1].z==-12,
+        "projectile and voxel anchors preserve stable ids, mount order and digest");
+    next.retire(8);next.retire(8);
+    Check(next.used==1 && next.digest==b.live.at(99).hash,"projectile retirement cannot lose debris or release mounts twice");
+    auto broken=data;
+    broken[8+sizeof(Book::Record)+offsetof(Book::Record,flags)]=0;
+    Check(!Book::read(broken.data(),true,&next) && next.live.size()==1 && next.used==1,
+        "malformed second mount cannot partially replace active anchors");
+    broken=data;broken.back()=1;
+    Check(!Book::read(broken.data(),true),"inactive free trail records must be zero");
+    broken=data;broken[0]=0;
+    Check(!Book::read(broken.data(),true),"unsupported free trail schema rejected");
+    next.clear();
+    Check(!next.digest && !next.used && next.live.empty() && next.shots,"restoring a new scenario clears only active anchors");
+}
 void AnimationBook() {
     using Book=PhobosTrails::Animated;Book b;const YR_TechnoRefV1 ref{8,9,7,YR_TECHNO_UNIT};
     Book::Mount native;native.step={1};b.types.emplace(1,Book::List{native}); // native type 0, kind Unit
@@ -133,4 +241,4 @@ void AnimationBook() {
     b.forget(7);Check(b.attached.empty(),"retirement removes animation mount lookup even before sampling");
 }
 }
-int main() {Parse();Laser();ColorAndBeam();AnimationBook();std::printf("PASS AE trails (%u checks)\n",checks);}
+int main() {Parse();Laser();MissileAndShell();ColorAndBeam();AnimationBook();FreeAnimationBook();LocalDetection();std::printf("PASS AE trails (%u checks)\n",checks);}

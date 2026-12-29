@@ -71,7 +71,7 @@ struct ProjectileRules {
     };
     struct Profile {
         int splitRadius=-1,cellRange=3,airCells=0;
-        bool cylindrical{},repeat{},foundation{},ignoreHitBuildings{};
+        bool cylindrical{},repeat{},foundation{},ignoreHitBuildings{},obeyShrapnel=true;
         double acceptSelf=.5;
         int gravity=INT_MIN,altitude=-1;
         bool aimWater{},aimLand{},water{},land{},overrideLevel{},invisible{},weaponSplit{},weaponFragment{},remember{},correctPitch{},ground{},building{},anim{},firer{};
@@ -161,6 +161,8 @@ struct ProjectileRules {
             Rules{c.ini,"CombatDamage"}.flag("Shrapnel.UseWeaponTargeting",0))!=0;
         if (shrapnel) {
             const Rules combat{c.ini,"CombatDamage"};
+            p.obeyShrapnel=c.flag("Shrapnel.ObeyWarheadTriggerConditions",
+                combat.flag("Shrapnel.ObeyWarheadTriggerConditions",1))!=0;
             p.ground=c.flag("Shrapnel.AffectsGround",combat.flag("Shrapnel.AffectsGround",0))!=0;
             p.building=c.flag("Shrapnel.AffectsBuildings",combat.flag("Shrapnel.AffectsBuildings",0))!=0;
         }
@@ -181,7 +183,7 @@ struct ProjectileRules {
             !c.flag("Arcing.AllowElevationInaccuracy",Rules{c.ini,"CombatDamage"}.flag("Arcing.AllowElevationInaccuracy",1))) {
             p.correctPitch=needPitch=true;p.pitchGravity=g;
         }
-        if (p.foundation || p.ignoreHitBuildings || p.overrideLevel || p.aimLand || p.aimWater || p.land || p.water || (obstacle && p.invisible) || p.weaponSplit || p.splitRadius>=0 || p.airCells || p.weaponFragment || p.cluster>=0 || p.depth || p.ground || p.building || p.anim || p.firer || p.remember || p.altitude>=0 || p.gravity!=INT_MIN || p.correctPitch) profiles.emplace(ordinal,p);
+        if (!p.obeyShrapnel || p.foundation || p.ignoreHitBuildings || p.overrideLevel || p.aimLand || p.aimWater || p.land || p.water || (obstacle && p.invisible) || p.weaponSplit || p.splitRadius>=0 || p.airCells || p.weaponFragment || p.cluster>=0 || p.depth || p.ground || p.building || p.anim || p.firer || p.remember || p.altitude>=0 || p.gravity!=INT_MIN || p.correctPitch) profiles.emplace(ordinal,p);
     }
 };
 }

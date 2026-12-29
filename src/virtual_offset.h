@@ -10,20 +10,7 @@ struct VirtualOffset {
     int orbit{};
     int facing{}; // 1 body, 2 turret
     static bool xy(Point p) { return p.x || p.y; }
-    static bool parse(const PhobosRules::Rules& c,const char* key,Point& v) {
-        using namespace PhobosRules;
-        return YRpp::Ini::Read<128>(c.ini,c.section,key,YR_INI_RULES,YR_INI_MAP,
-            [&](std::string_view text) {
-                auto component=[&](int& n) {
-                    auto comma=text.find(',');
-                    if (!Text::ParseInt(text.substr(0,comma),n) || n< -32767 || n>32767) return false;
-                    text=comma==text.npos ? std::string_view{} : text.substr(comma+1);
-                    return true;
-                };
-                if (text.empty() || text.back()==',' || !component(v.x) || !component(v.y)) return false;
-                return text.empty() || (component(v.z) && text.empty());
-            })!=Result::Invalid;
-    }
+    static constexpr auto parse=StraightPath::parse;
     bool read(const PhobosRules::Rules& c,bool trace) {
         using namespace PhobosRules;
         if (!parse(c,trace ? "Trajectory.Tracing.CreateCoord" : "Trajectory.Engrave.SourceCoord",create) ||
@@ -45,7 +32,9 @@ struct VirtualOffset {
     }
     static Point rotate(Point v,Point origin,Point target,bool odd) {
         if (!xy(v)) return v;
-        const double angle=std::atan2(double(target.y)-origin.y,double(target.x)-origin.x);
+        return rotate(v,std::atan2(double(target.y)-origin.y,double(target.x)-origin.x),odd);
+    }
+    static Point rotate(Point v,double angle,bool odd) {
         const double s=std::sin(angle),c=std::cos(angle);
         if (odd) v.y=-v.y;
         return {int(v.x*c+v.y*s),int(v.x*s-v.y*c),v.z};

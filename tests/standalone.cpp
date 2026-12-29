@@ -112,6 +112,8 @@ int wmain(int argc, wchar_t** argv)
     Verify(argc == 2, "DLL argument");
     CheckP07SpeedGravity();
     CheckStraightLead();
+    CheckPhysicalGeometry();
+    CheckTrajectoryLinks();
     auto lib = LoadLibraryW(argv[1]);
     Verify(lib != nullptr, "LoadLibrary");
     auto query = reinterpret_cast<YR_ExtensionQuery>(GetProcAddress(lib, YR_EXTENSION_QUERY_EXPORT));

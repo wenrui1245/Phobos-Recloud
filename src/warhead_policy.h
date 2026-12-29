@@ -30,6 +30,7 @@ struct WarheadPolicy {
         double above{},below=1.,source{},target{},rock=1.;
         int snap=-1,temporal{},amplitude=INT_MIN;
         bool merge{},invoker{},reverse{},ignore{},harmless=true,neutral=true,scale{};
+        int shrapnelRanks=7;
         Side owner,allies,enemies;
         bool denies(const YR_BEventV1& e) const {
             const auto& h=e.data.hit_policy;
@@ -60,7 +61,7 @@ struct WarheadPolicy {
     uint64_t temporal{},rock{},signedArmor{};
     bool negative{};
     void reset() {rules.clear();signedExceptions.clear();nonprovocative.clear();negative=false;}
-    void bind(const PhobosRules::Rules& wh,const PhobosRules::Rules& combat,int id) {
+    void bind(const PhobosRules::Rules& wh,const PhobosRules::Rules& combat,int id,int shrapnelRanks=7) {
         Rule r;
         if (wh.flag("Nonprovocative",0)) nonprovocative.insert(id);
         if (signedArmor) {
@@ -70,6 +71,7 @@ struct WarheadPolicy {
         auto flag=[&](const char* key,int fallback=0) {return wh.flag(key,combat.flag(key,fallback))!=0;};
         if (flag("Temporal.ApplyVersus")) r.temporal|=YR_B_WARP_VERSUS;
         if (flag("Temporal.ApplyMultiplier")) r.temporal|=YR_B_WARP_MULTIPLIERS;
+        r.shrapnelRanks=shrapnelRanks;
         r.merge=flag("MergeBuildingDamage");
         if (wh.flag("NoCellSpread",0)) r.snap=int(256.*wh.real("NoCellSpread_SnapDistance",.5,0.,8388607.));
         r.invoker=wh.flag("AffectsInvokerOnly",0)!=0;
@@ -87,7 +89,7 @@ struct WarheadPolicy {
         r.allies.read(wh,combat,"DamageAlliesMultiplier","DamageAlliesMultiplier.Berzerk","DamageAlliesMultiplier.NotAffectsEnemies");
         r.enemies.read(wh,combat,"DamageEnemiesMultiplier","DamageEnemiesMultiplier.Berzerk",nullptr);
         r.scale=r.source || r.target || r.owner.modified() || r.allies.modified() || r.enemies.modified();
-        if (r.merge || r.invoker || r.temporal || r.snap>=0 || !r.harmless || !r.neutral ||
+        if (r.shrapnelRanks!=7 || r.merge || r.invoker || r.temporal || r.snap>=0 || !r.harmless || !r.neutral ||
             r.rock!=1. || r.amplitude!=INT_MIN || r.above>0. || r.below<1. || r.scale)
             rules.emplace(id,r);
     }

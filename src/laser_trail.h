@@ -5,6 +5,7 @@
 #include "bolt_trails_api.h"
 #include <algorithm>
 #include <cmath>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <deque>
@@ -104,7 +105,7 @@ inline bool parse(const Rules& art,Style& style,bool* animated=nullptr,bool atta
         }
         return valid && style.length>=0;
     }
-    if (attach && draw==Result::Applied && !_stricmp(name,"RadBeam")) {
+    if (draw==Result::Applied && !_stricmp(name,"RadBeam")) {
         style.beam=true;style.life=15;
         number("SegmentLength",style.length);number("FadeDuration",style.life);
         style.life=std::clamp(style.life,1,4096);
@@ -123,11 +124,17 @@ inline bool parse(const Rules& art,Style& style,bool* animated=nullptr,bool atta
     }
     if (draw==Result::Invalid || (draw==Result::Applied && _stricmp(name,"Laser"))) return false;
     style.house=flag("IsHouseColor",false);style.intense=flag("IsIntense",false);
-    // Only the dynamic AE path requests owner color. Do not silently change
-    // the preexisting global trail catalog's accepted renderer feature set.
-    if (!attach && (style.house || style.intense)) return false;
-    number("SegmentLength",style.length);number("Thickness",style.width);number("FadeDuration",style.life);
-    if (style.length<0 || style.width<1 || style.width>32 || style.life<1 || style.life>4096) return false;
+    number("SegmentLength",style.length);number("FadeDuration",style.life);
+    // Mix reads Thickness with %d. Preserve its leading decimal conversion
+    // (including existing art with a trailing dash) without tolerating overflow.
+    if (YRpp::Ini::Read<48>(art.ini,art.section,"Thickness",YR_INI_ART,YR_INI_ART,
+        [&](std::string_view v) {
+            if (Text::ParseInt(v,style.width)) return true;
+            v=YRpp::Ini::Trim(v);
+            return !v.empty() && std::from_chars(v.data(),v.data()+v.size(),style.width).ec==std::errc{};
+        })==Result::Invalid) return false;
+    if (style.length<0 || style.width<1 || style.life<1 || style.life>4096) return false;
+    style.width=(std::min)(style.width,4096); // same bound as native Draw_Laser
     style.vertical=flag("IgnoreVertical",false);
     style.cloak=flag("CloakVisible",false);
     style.detect=flag("CloakVisible.DetectedOnly",false);
@@ -149,7 +156,29 @@ struct Runtime {
     std::unordered_map<uint64_t,Track> active;
     std::deque<Segment> segments,bolts,beams;
     static constexpr size_t beamCapacity=1024,beamDrawBudget=256;
-    static constexpr uint64_t bullet=1ULL<<63,attachment=1ULL<<62;
+    static constexpr uint64_t bullet=1ULL<<63,attachment=1ULL<<62,debris=1ULL<<61;
+    struct Definition {Style value;bool valid{},animated{};};
+    std::unordered_map<std::string,Definition> catalog;
+    bool catalogRead{};
+    static std::string folded(const char* name) {
+        std::string id(name);
+        for (auto& c:id) if (c>='a' && c<='z') c=char(c-'a'+'A');
+        return id;
+    }
+    void define(const Rules& r) {
+        auto [it,created]=catalog.try_emplace(folded(r.section));
+        auto& d=it->second;
+        if (created) d.valid=parse(r,d.value,&d.animated);
+    }
+    bool lookup(const Rules& r,Style& style,bool& animated) const {
+        if (!_stricmp(r.section,"none") || !_stricmp(r.section,"<none>")) return false;
+        // An older host can lack ART key enumeration. Keep direct resolution
+        // in that case, but never turn typos in a real catalog into red lasers.
+        if (catalog.empty()) return parse(r,style,&animated);
+        const auto it=catalog.find(folded(r.section));
+        if (it==catalog.end() || !it->second.valid) return false;
+        style=it->second.value;animated=it->second.animated;return true;
+    }
     std::unordered_map<uint32_t,YR_TechnoRefV1> attached;
     static bool same(const Style& a,const Style& b) noexcept {
         return a.flh.x==b.flh.x && a.flh.y==b.flh.y && a.flh.z==b.flh.z &&
@@ -217,25 +246,34 @@ struct Runtime {
     void bind(const Rules& c,uint64_t key,Accept accept=nullptr,bool keepLasers=true) {
         types.erase(key);
         char image[128]{};
-        const char* section=c.text("Image",image)==Result::Applied ? image : c.section;
+        const bool voxel=(key&debris)!=0;
+        const char* section=!voxel && c.text("Image",image)==Result::Applied ? image : c.section;
         List list;
         // Art defines ordered mounts and indexed keys have no count.
         // Once per type, bounded at 32, stop at the first missing key.
-        if (key&bullet) {
-            YRpp::Ini::Read<2048>(c.ini,section,"LaserTrail.Types",YR_INI_ART,YR_INI_ART,
-                [&](std::string_view names) {
-                    for (int n=0;n<32;++n) {
-                        const auto pos=names.find(',');
-                        auto name=YRpp::Ini::Trim(names.substr(0,pos));
-                        char id[128]{};
-                        if (!Text::ParseName(name,id)) {list.clear();return false;}
-                        Style s;
-                        if (parse(Rules{c.ini,id},s) && keepLasers) list.push_back(s);
-                        if (pos==names.npos) return true;
-                        names.remove_prefix(pos+1);
-                    }
-                    list.clear();return false;
-                });
+        if (key&(bullet|debris)) {
+            // VoxelAnim reads rules/map directly. BulletType uses its art
+            // image. Resolve the final list first so a map replacement cannot
+            // append to the rules list or leave stale animation mounts.
+            std::string text;
+            if (YRpp::Ini::Read<4098>(c.ini,section,"LaserTrail.Types",
+                voxel ? YR_INI_RULES : YR_INI_ART,voxel ? YR_INI_MAP : YR_INI_ART,
+                [&](std::string_view v) {text.assign(v);return true;})!=Result::Applied) return;
+            std::string_view names=text;
+            for (int n=0;n<32 && !names.empty();++n) {
+                const auto pos=names.find(',');
+                const auto name=YRpp::Ini::Trim(names.substr(0,pos));
+                char id[128]{};
+                Style s;
+                bool animated=false;
+                if (Text::ParseName(name,id) && lookup(Rules{c.ini,id},s,animated)) {
+                    if (animated) {
+                        if constexpr (!std::is_same_v<Accept,std::nullptr_t>) accept(Rules{c.ini,id},s);
+                    } else if (keepLasers) list.push_back(s);
+                }
+                if (pos==names.npos) break;
+                names.remove_prefix(pos+1);
+            }
         } else {
             const Rules art{c.ini,section};
             for (int i=0;i<32;++i) {
@@ -244,7 +282,7 @@ struct Runtime {
                 if (art.text(field,name,YR_INI_ART,YR_INI_ART)!=Result::Applied) break;
                 Style s;
                 bool animated=false;
-                if (!parse(Rules{c.ini,name},s,&animated)) continue;
+                if (!lookup(Rules{c.ini,name},s,animated)) continue;
                 std::snprintf(field,sizeof(field),"LaserTrail%d.FLH",i);
                 auto result=YRpp::Ini::Read<128>(c.ini,section,field,YR_INI_ART,YR_INI_ART,
                     [&](std::string_view v) {
@@ -303,18 +341,24 @@ struct Runtime {
         }
     }
     void observe(const YR_BEventV1& e,uint64_t key,bool hide) {
-        const bool shot=(key&bullet)!=0;
+        const bool shot=(key&bullet)!=0,voxel=(key&debris)!=0;
         if (e.tick<0 || e.instance<=0) return;
-        const auto id=(key&(bullet|attachment))|uint32_t(e.instance);
+        const auto id=(key&(bullet|attachment|debris))|uint32_t(e.instance);
+        const bool freeStep=e.stage==YR_B_TRAIL_PLAN && e.data.trail.struct_size>=sizeof(e.data.trail);
+        const auto generation=freeStep ? e.data.trail.generation : e.owner.generation;
         const auto it=types.find(key);
-        if (it==types.end() || !e.owner.generation) {if (!active.empty()) active.erase(id);return;}
+        if (it==types.end() || !generation || (voxel && !freeStep) ||
+            (freeStep && (e.data.trail.invisible || e.data.trail.removed))) {
+            if (!active.empty()) active.erase(id);
+            return;
+        }
         const auto& mounts=it->second;
         auto& a=active[id];
-        const auto registration=shot ? uint64_t(e.instance) : e.actor.registration;
-        if (a.generation!=e.owner.generation || a.registration!=registration || a.key!=key ||
+        const auto registration=shot || voxel ? uint64_t(e.instance) : e.actor.registration;
+        if ((freeStep && e.data.trail.rebase) || a.generation!=generation || a.registration!=registration || a.key!=key ||
             a.ownerSlot!=e.owner.slot || a.ownerId!=e.owner.id ||
             e.tick<a.tick || int64_t(e.tick)-a.tick>1 || a.anchors.size()!=mounts.size()) {
-            a={e.owner.generation,registration,key,-1,e.owner.slot,e.owner.id};
+            a={generation,registration,key,-1,e.owner.slot,e.owner.id};
             a.anchors.resize(mounts.size());
         }
         if (a.tick==e.tick) return;
@@ -327,13 +371,16 @@ struct Runtime {
             Point current=e.position;
             int ownerColor=-1;
             if (hide && style.hideable) {anchor.valid=false;continue;}
-            if (!shot) {
+            if (shot || voxel) {
+                if (style.house && freeStep && unsigned(e.data.trail.house_rgb)<=0xffffff)
+                    ownerColor=e.data.trail.house_rgb;
+            } else {
                 const auto& m=e.data.motion;
                 YR_BMotionColorV1 colored{};colored.house_rgb=-1;
                 auto& sample=colored.base;
-                const bool wantsColor=(key&attachment) && style.house;
+                const bool wantsColor=style.house;
                 sample.struct_size=wantsColor ? sizeof(colored) : sizeof(sample);
-                if (!m.sample || !registration || (m.spawn_owner>0 && !m.airborne) ||
+                if (!m.sample || !registration || (m.spawn_owner>0 && !m.airborne && !(e.original&YR_B_MOTION_MISSILE)) ||
                     m.sample(style.flh,(style.turret ? 1u : 0u)|(style.pod ? 2u : 0u),&sample)!=1 ||
                     sample.struct_size<sizeof(sample) || sample.underground || (style.pod && !sample.drop_pod) ||
                     (!sample.observer && (sample.shrouded || sample.fog)) ||
@@ -347,7 +394,7 @@ struct Runtime {
                 if (m.uncloaking && !style.cloak) {anchor={current,true};continue;}
             }
             if (!anchor.valid) {
-                anchor={shot ? e.data.path.source : current,true};
+                anchor={shot ? (freeStep ? e.data.trail.source : e.data.path.source) : current,true};
                 if (!shot) continue;
             }
             const double x=double(current.x)-anchor.last.x,y=double(current.y)-anchor.last.y,z=double(current.z)-anchor.last.z;
@@ -390,8 +437,13 @@ struct Runtime {
     }
     void render(const YR_BEventV1& e,bool hide) const {
         const auto& r=e.data.render;
-        if (unsigned(e.kind)>1 || !r.project || !r.draw || r.width<=0 || r.height<=0 || e.tick<0) return;
-        YR_BPrimitiveV1 lines[128]{};
+        if (unsigned(e.kind)>1 || !r.project || r.width<=0 || r.height<=0 || e.tick<0) return;
+        // The legacy render payload is also used by MARKER. Never read the
+        // laser tail unless this render event explicitly advertises it.
+        const auto submit=e.stage==YR_B_RENDER && e.original>=int(sizeof(r)) ? r.lasers : nullptr;
+        if (!submit && !r.draw) return;
+        YR_BTrailSegmentV1 ribbons[64];
+        YR_BPrimitiveV1 lines[128];
         uint32_t n=0,budget=4096;
         // Only retained local segments; no sampling, timer changes or RNG
         // on repaint. Recheck local visibility each frame, including
@@ -401,18 +453,31 @@ struct Runtime {
             const auto& p=s.style;
             if (age<0 || age>=p.life || (hide && p.hideable)) continue;
             Point a{},b{};
-            if (r.project(s.a,&a)!=1 || r.project(s.b,&b)!=1 ||
-                unsigned(a.x)>=unsigned(r.width) || unsigned(a.y)>=unsigned(r.height) ||
-                unsigned(b.x)>=unsigned(r.width) || unsigned(b.y)>=unsigned(r.height)) continue;
+            if (r.project(s.a,&a)!=1 || r.project(s.b,&b)!=1) continue;
             if (!e.kind && (a.z!=1 || b.z!=1 || !visibleBetween(r,s.a,s.b))) continue;
-            auto fade=[&](int v){
-                if (p.intense) v=(std::min)(255,2*v);
-                return unsigned(v*(p.life-age)/p.life);
-            };
+            const auto channel=[&](int v){return unsigned(p.intense ? (std::min)(255,2*v) : v);};
+            if (submit) {
+                // Retain RGB888 and lifetime independently. The native pass
+                // handles depth, soft edges, viewport clipping and bloom.
+                const uint32_t alpha=uint32_t(((p.life-age)*256+p.life/2)/p.life);
+                if (!alpha || (a.x==b.x && a.y==b.y)) continue;
+                const auto rgb=(channel(p.rgb[0])<<16)|(channel(p.rgb[1])<<8)|channel(p.rgb[2]);
+                a.z=s.a.z;b.z=s.b.z;
+                ribbons[n++]={sizeof(YR_BTrailSegmentV1),a,b,rgb,unsigned(p.width),alpha};
+                if (n==64) {submit(ribbons,n);n=0;}
+                if (!--budget) break;
+                continue;
+            }
+            // Older hosts expose opaque RGB565 lines only. Keep bounded
+            // work and draw the center first if the legacy budget runs out.
+            if (unsigned(a.x)>=unsigned(r.width) || unsigned(a.y)>=unsigned(r.height) ||
+                unsigned(b.x)>=unsigned(r.width) || unsigned(b.y)>=unsigned(r.height)) continue;
+            const auto fade=[&](int v){return unsigned(channel(v)*(p.life-age)/p.life);};
             const auto color=(fade(p.rgb[0])>>3)<<11 | (fade(p.rgb[1])>>2)<<5 | (fade(p.rgb[2])>>3);
-            bool horizontal=std::abs(b.x-a.x)>=std::abs(b.y-a.y);
-            for (int j=0;j<p.width && budget;++j) {
-                const int offset=j-p.width/2;
+            const bool horizontal=std::abs(b.x-a.x)>=std::abs(b.y-a.y);
+            const int width=(std::min)(p.width,128);
+            for (int j=0;j<width && budget;++j) {
+                const int offset=(j&1) ? -(j+1)/2 : j/2;
                 const int dx=horizontal ? 0 : offset,dy=horizontal ? offset : 0;
                 if (a.x+int64_t(dx)<0 || b.x+int64_t(dx)<0 || a.y+int64_t(dy)<0 || b.y+int64_t(dy)<0 ||
                     int64_t(a.x)+dx>=r.width || int64_t(b.x)+dx>=r.width ||
@@ -423,7 +488,10 @@ struct Runtime {
             }
             if (!budget) break;
         }
-        if (n) r.draw(lines,n);
+        if (n) {
+            if (submit) submit(ribbons,n);
+            else r.draw(lines,n);
+        }
     }
 };
 }

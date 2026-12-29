@@ -59,7 +59,7 @@ void Defaults(State& s,const Rules& g) {
     }
     // VoxelAnim types have no catalog in V1. Read each list once per
     // scenario, including same-numbered entries from both sources.
-    if ((s.debrisDelay || s.landing || s.extraShadow) && s.entries && s.entries->keys) {
+    if ((s.debrisDelay || s.landing || s.extraShadow || s.trailPlan) && s.entries && s.entries->keys) {
         for (uint32_t layer:{YR_INI_RULES,YR_INI_MAP}) {
             ClientKeys list;
             s.entries->keys(g.ini.context,layer,"VoxelAnims",ClientKeys::Visit,&list);
@@ -68,7 +68,12 @@ void Defaults(State& s,const Rules& g) {
                 char id[128]{};
                 if (Rules{g.ini,"VoxelAnims"}.text(k.c_str(),id,layer,layer)!=Result::Applied || !*id) continue;
                 const int delay=Rules{g.ini,id}.number("Trailer.SpawnDelay",2,0,INT_MAX);
-                a.debris.emplace(id,delay);
+                const bool inserted=a.debris.emplace(id,delay).second;
+                if (s.trailPlan && inserted) {
+                    const auto key=PhobosTrails::Runtime::debris|uint64_t(a.debris.size());
+                    MotionArt::Bind(s,Rules{g.ini,id},key);
+                    if (s.trails.types.contains(key) || s.motionArt.types.contains(key)) a.debrisTrails.emplace(id,key);
+                }
                 if (s.landing || s.extraShadow) Landing::Voxel(s,Rules{g.ini,id});
             }
         }
