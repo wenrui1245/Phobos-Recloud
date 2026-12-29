@@ -664,7 +664,10 @@ inline int ScaledPower(long long rated, double health, double loss, double added
     if (added==0.) rated=std::clamp(rated,0LL,2147483647LL);
     if (double(rated)+added<=0.) return 0;
     const double scale = loss==1. ? health : 1.-loss+loss*health;
-    const double result = (scale<0. ? 0. : std::trunc(double(rated)*scale)) + added;
+    // Damage applies to rated output only. A negative enhancer and a
+    // negative damage multiplier can still produce a positive supply.
+    const double scaled = std::trunc(double(rated)*scale);
+    const double result = (scale<0. && scaled<0. ? 0. : scaled) + added;
     if (!(result>0.)) return 0;
     return result>=INT_MAX ? INT_MAX : static_cast<int>(result);
 }

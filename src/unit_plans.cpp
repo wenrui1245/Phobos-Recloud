@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "yrpp_b3_plans.h"
 #include "yrpp_ini.hpp"
+#include "yrpp_drive_rules.hpp"
 #include "phase3_rule_text.h"
 #include <cstdio>
 #include <map>
@@ -51,25 +52,8 @@ bool Hull(const Rules& c,YR_HullPlanV1& p) {
 }
 
 bool Drive(const Rules& c,YR_DrivePlanV1& p) {
-    char id[96]{};
-    if (c.text("Locomotor",id)==Result::Invalid) return false;
-    if (_stricmp(id,"AdvancedDrive") && _stricmp(id,"{4A582751-9839-11D1-B709-00A024DDAFD1}"))
-        return true;
-    p.enabled=1;
-    p.reverse=c.flag("AdvancedDrive.Reverse",1);
-    p.face=c.flag("AdvancedDrive.Reverse.FaceTarget",1);
-    p.range=int(c.real("AdvancedDrive.Reverse.FaceTargetRange",16,0,512)*256);
-    p.minimum=int(c.real("AdvancedDrive.Reverse.MinimumDistance",2.5,0,512)*256);
-    p.duration=c.number("AdvancedDrive.Reverse.RetreatDuration",150,0,1000000);
-    p.ratio=c.real("AdvancedDrive.Reverse.Speed",0.85,0,4);
-    p.hover=c.flag("AdvancedDrive.Hover",0);
-    p.sink=c.flag("AdvancedDrive.Hover.Sink",1);
-    p.spin=c.flag("AdvancedDrive.Hover.Spin",1);
-    p.tilt=c.flag("AdvancedDrive.Hover.Tilt",1);
-    p.height=c.number("AdvancedDrive.Hover.Height",-1,-1,2048);
-    p.damp=c.real("AdvancedDrive.Hover.Dampen",-1,0,1);
-    p.bob=c.real("AdvancedDrive.Hover.Bob",-1,0,120);
-    return true;
+    p=YRpp::Drive::Parameters(c.ini,c.section);
+    return YRpp::Drive::Valid(p);
 }
 
 bool Flight(const Rules& c,YR_FlightPlanV1& p) {
@@ -243,6 +227,12 @@ int32_t __cdecl Bind(const YR_UnitBindV1* in,void* out,uint32_t bytes) noexcept 
         catch (...) { return 0; }
     case YR_PLAN_HULL: return Reply<YR_HullPlanV1>(out,bytes,[&](auto& p){return Hull(c,p);});
     case YR_PLAN_DRIVE: return Reply<YR_DrivePlanV1>(out,bytes,[&](auto& p){return Drive(c,p);});
+    case YR_PLAN_DRIVE_DYNAMICS:
+        if (in->index) return 0;
+        return Reply<YR_DriveDynamicsV1>(out,bytes,[&](auto& p) {
+            p=YRpp::Drive::Dynamics(c.ini,c.section);
+            return YRpp::Drive::Valid(p);
+        });
     case YR_PLAN_FLIGHT: return Reply<YR_FlightPlanV1>(out,bytes,[&](auto& p){return Flight(c,p);});
     case YR_PLAN_DECK: return Reply<YR_DeckPlanV1>(out,bytes,[&](auto& p){return Deck(c,p);});
     case YR_PLAN_BAY: return Reply<YR_BayPlanV1>(out,bytes,[&](auto& p){return Bay(c,in->index,p);});

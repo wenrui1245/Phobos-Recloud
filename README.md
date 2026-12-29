@@ -16,6 +16,16 @@
 
 当前配套引擎的存档版本为 `105`、布局 `0x64000098`，联机与回放协议为 `0x640700C1`，Phobos 模拟配置为 `0x0006003A00000087`。请新开对局。下文早期批次的版本号只记录当时的验证环境。配置按主题汇总在联动包的《万花镜与 Phobos 配置手册》。
 
+### 运输装填和发电修正
+
+`[General] ReloadInTransport` 默认关闭，步兵或载具上的同名键可覆盖全局值。配套引擎负责在载体内按普通或空仓计时装弹。`InTransportInfantryAmmoFix` 继续处理原有的独立步兵情况，两条路径不重复装弹。发电策略与原生引擎一致，`PowerPlantEnhancer.Factor` 造成负额定量时，先算受损后的额定分量，再加固定增量。
+
+### 高级驾驶
+
+`Locomotor=AdvancedDrive` 或 `{4A582751-9839-11D1-B709-00A024DDAFD1}` 启用倒车、坡面过渡与可选悬浮。控制命令名为 `ReversingStance`，命令栏名为 `Reversing`。AI 退却时保留朝向判定结果，修正 Mix 末尾强制前进的行为。
+
+`AdvancedDrive.DynamicSpeed=yes` 按类型启用四段加速、转弯保速、制动及独立坡速，默认关闭。原有 13 项配置仍走 `YR_PLAN_DRIVE`，新参数通过独立的 `YR_PLAN_DRIVE_DYNAMICS` 传递。宿主与 DLL 都能单独编译，类型只保留解析后的值。详见[参数解析](sdk/yrpp_drive_rules.hpp)与[移植清单](PORTING-CHECKLIST.md#p07)。
+
 ## 构建和运行
 
 在 VS 2026 开发者终端进入本仓库，使用 v145 和 CMake 4.2 或更高版本。

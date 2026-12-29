@@ -127,6 +127,35 @@ static void CheckUnitOverride(const YR_UnitOverrideV1* api) {
         in.type="T";
     }
     {
+        YR_DriveDynamicsV1 d{sizeof(d)};
+        Verify(bind(YR_PLAN_DRIVE_DYNAMICS,d) && !d.enabled,"drive speed remains opt-in");
+        auto params=ini;
+        params.read=[](void*,uint32_t layer,const char*,const char* key,char* buf,uint32_t cap)->int32_t {
+            const bool map=layer==YR_INI_MAP;
+            const char* v="";
+            if (!strcmp(key,"Locomotor")) v=map ? "" : "AdvancedDrive";
+            if (!strcmp(key,"AdvancedDrive.DynamicSpeed")) v=map ? "yes" : "no";
+            if (!strcmp(key,"AdvancedDrive.Acceleration")) v=map ? "0,1,1,1" : "14%, .08,4%,0.02";
+            if (!strcmp(key,"AdvancedDrive.Acceleration.Stages")) v=map ? "40%,20%,90%" : ".25,.5,.75";
+            if (!strcmp(key,"AdvancedDrive.Braking")) v=map ? "17%" : "0.2";
+            if (!strcmp(key,"AdvancedDrive.Braking.Emergency")) v=map ? "NaN" : ".37";
+            if (!strcmp(key,"AdvancedDrive.TurnSpeed")) v=map ? ".1,.2" : "80%,50%,.25,0";
+            if (!strcmp(key,"AdvancedDrive.Uphill")) v=map ? "81%" : "";
+            if (!strcmp(key,"AdvancedDrive.Downhill")) v=map ? "401%" : "110%";
+            return std::snprintf(buf,cap,"%s",v);
+        };
+        in.config=&params;
+        Verify(bind(YR_PLAN_DRIVE_DYNAMICS,d) && d.enabled && d.acceleration[0]==1400 &&
+            d.acceleration[1]==800 && d.acceleration[2]==400 && d.acceleration[3]==200 &&
+            d.stages[0]==2500 && d.stages[1]==5000 && d.stages[2]==7500 &&
+            d.turn[0]==8000 && d.turn[1]==5000 && d.turn[2]==2500 && d.turn[3]==0 &&
+            d.braking==1700 && d.emergency==3700 && d.uphill==8100 && d.downhill==11000,
+            "drive stages are atomic and map overrides use basis points");
+        Verify(!api->bind(&in,&d,sizeof(d)-1) && d.braking==1700 && !bind(YR_PLAN_DRIVE_DYNAMICS,d,1),
+            "drive dynamics rejects truncated or indexed views");
+        in.config=&ini;
+    }
+    {
         auto settings=ini;
         settings.read=[](void*,uint32_t layer,const char* id,const char* key,char* buf,uint32_t cap)->int32_t {
             if (layer!=YR_INI_RULES) return 0;

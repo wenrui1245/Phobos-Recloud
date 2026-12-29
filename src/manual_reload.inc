@@ -5,7 +5,7 @@ void Bind(State& s,const Rules& c,const Rules& general,int kind,int index) noexc
     auto& m=s.manual;
     if (kind==YR_TECHNO_INFANTRY) {
         if (m.fix<0) m.fix=general.flag("InTransportInfantryAmmoFix",0);
-        if (m.fix && !c.flag("ReloadInTransport",0)) try {m.seated.insert(index);} catch (...) {}
+        if (m.fix && !c.flag("ReloadInTransport",general.flag("ReloadInTransport",0))) try {m.seated.insert(index);} catch (...) {}
         else m.seated.erase(index);
     }
     const auto key=uint64_t(index)*4+kind;

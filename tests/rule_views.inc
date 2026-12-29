@@ -293,7 +293,9 @@ void CheckRuleViews(Registry& game,CheckFn check) {
         check(policy->form(0,4)==0 && policy->form(4,4)==1 && policy->form(25,4)==3 &&
             policy->form(31,4)==0 && policy->form(16,0)==0,"form direction wraps");
         check(policy->output(100,.5,1.,10.)==60 && policy->output(100,.5,0.,10.)==110 &&
-            policy->output(100,.2,2.,10.)==10 && policy->output(3,.5,1.,0.)==1,"damage applied before flat power");
+            policy->output(100,.2,2.,10.)==10 && policy->output(3,.5,1.,0.)==1 &&
+            policy->output(-100,.5,3.,140.)==190 && policy->output(-100,.5,3.,80.)==0 &&
+            policy->output(-100,.5,1.,140.)==90,"damage applied before flat power");
         check(policy->requires_link(0,0) && !policy->requires_link(1,0) && policy->requires_link(1,1) &&
             policy->use_pointer(1) && !policy->use_pointer(0),"X039 clone exit and X043 battlefield pointer");
         {

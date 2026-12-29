@@ -128,7 +128,7 @@ U047 使用可选的本地事件 YR_B_CAMEO，kind 5 在场景配置时按 insta
 
 ## 使用与计数
 
-**743 个主条目**，其中主流程已接入 158、部分接入 214、待接入 267、待核实 98、宿主替代 1、引擎负责 5。另有 25 个交叉索引。第六阶段按实际接入程度计数，部分接入含只完成配置、未通过实局的项目。引擎负责项从 DLL 移植范围排除，保留原编号。
+**743 个主条目**，其中主流程已接入 159、部分接入 213、待接入 267、待核实 98、宿主替代 1、引擎负责 5。另有 25 个交叉索引。第六阶段按实际接入程度计数，部分接入含只完成配置、未通过实局的项目。引擎负责项从 DLL 移植范围排除，保留原编号。
 
 - 先按编号或 INI 键查条目，打开编号链接查看对应原文。带链接的键定位 Mix 源码中的同名读取或使用位置，方便复核。同行的实现、宿主、测试分别指向 x64 路径和相关测试文件。相关测试可能覆盖同模块的其他子项，单个文件链接不表示整节已经通过。
 - 每行按可核对的说明段落计。父级只作目录时不计，单独有参数的父级和子项分别保留。相同功能的中英文条目保留索引，已识别的交叉项只在主条目计一次。更细的子项可能共用一次实现，不能用条数估算工期、API 数或完成百分比。
@@ -148,11 +148,11 @@ U047 使用可选的本地事件 YR_B_CAMEO，kind 5 在场景配置时按 insta
 | [P04 配置、类型与同步](#p04) |4|3|1|0|0|0|0|0|
 | [P05 脚本、地图与触发](#p05) |82|51|10|2|19|0|0|3|
 | [P06 生产、经济与运输](#p06) |78|46|28|4|0|0|0|1|
-| [P07 效果、状态与动画](#p07) |111|2|53|46|8|0|2|1|
+| [P07 效果、状态与动画](#p07) |111|3|52|46|8|0|2|1|
 | [P08 武器与战斗规则](#p08) |212|24|68|108|12|0|0|14|
 | [P09 分支 AI](#p09) |33|0|1|27|5|0|0|2|
 | [P10 环境、杂项与发行](#p10) |120|11|37|30|39|0|3|1|
-| **总计** |743|158|214|267|98|1|5|25|
+| **总计** |743|159|213|267|98|1|5|25|
 
 ## 按说明来源
 
@@ -162,12 +162,12 @@ U047 使用可选的本地事件 YR_B_CAMEO，kind 5 在场景配置时按 insta
 | E [环境增强](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E7%8E%AF%E5%A2%83%E5%A2%9E%E5%BC%BA%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md) |3|0|0|3|0|0|0|0|
 | U [用户界面](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/User-Interface.md) |63|19|6|29|9|0|0|2|
 | M [杂项与开发工具](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/Miscellanous.md) |16|1|0|6|9|0|0|0|
-| N [新增与增强逻辑](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md) |183|27|66|80|10|0|0|1|
+| N [新增与增强逻辑](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md) |183|28|65|80|10|0|0|1|
 | F [既有逻辑扩展](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/Fixed-or-Improved-Logics.md) |197|37|71|76|13|0|0|2|
 | A [AI、地图与脚本](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/AI-Scripting-and-Mapping.md) |84|50|8|5|21|0|0|0|
 | I [旧版互操作能力](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/Interoperability.md) |13|0|4|4|4|1|0|0|
 | D [原修复表中的扩展与兼容项](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/Fixed-or-Improved-Logics.md) |34|6|5|0|23|0|0|0|
-| **总计** |743|158|214|267|98|1|5|25|
+| **总计** |743|159|213|267|98|1|5|25|
 
 英文修复文档前 421 行的 371 个顶层条目沿用[引擎修复分流表](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/PHOBOS-FIXES.md#首轮分流索引)。317 项核对和 20 项边界由引擎追踪。本表把另 34 个扩展与兼容候选单列为 D，未断言都需要移植。补丁日志、示例和教程不另计。
 
@@ -589,11 +589,13 @@ VS2026 v145、Release x64。引擎 CTest 61/61，Phobos 独立 2/2，万花镜 9
 
 **效果、状态与动画**　核对创建、移除、易主、换型和存读后的状态。
 
-### P07 主流程已接入（2）
+### P07 主流程已接入（3）
 
 - [ ] [F140](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/Fixed-or-Improved-Logics.md#L2769) **可覆盖建设单位**　[`CanBeBuiltOn`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/TechnoType/Body.cpp#L1624) · [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/construction_cover.inc) · [第 03 期](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/EXTENSION-PORTING-STAGES.md#stage-03)　按格核对占用对象，保留未标记单位和无关预占。实际建筑入图时才移除。
 - [ ] [F146](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/Fixed-or-Improved-Logics.md#L2866) **通行与覆盖建造**　[`Terrain.IsPassable`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Rules/Body.cpp#L745) · [宿主](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/game/extensions/construction_cover.inc) · [第 03 期](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/EXTENSION-PORTING-STAGES.md#stage-03)　普通和产矿地形分别继承通行和覆盖设置。规则、地图显式关闭均生效。
-### P07 部分接入（53）
+- [ ] [N034](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L1249) **高级驾驶**　[`AdvancedDrive.Reverse`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/UnitType/Body.cpp#L62)　[类型参数](sdk/yrpp_drive_rules.hpp)与[规则决策](src/unit_plans.cpp)已接入。宿主处理倒车命令、受伤及目标记忆、转弯碾压、坡面、悬浮、断电、存读与同步。AI 保留倒车决定，额外动力参数默认关闭。实机待验。
+
+### P07 部分接入（52）
 
 - [ ] [X026](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L917) **区域警戒跟随目标本身**　[`FollowTargetSelf`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Rules/Body.cpp#L496)　W68 search_rules.inc，Mix Techno/Hooks.Misc:355。General FollowTargetSelf 默认关，仅有效移动对象。同母机、普通与跳跃机车、跨格和查询失败。
 - [ ] [X015](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L731) **工程师自动开火**　[`Engineer.CanAutoFire`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/TechnoType/Body.cpp#L1686)　W68 search_rules.inc BindSearch/SearchDecision，Mix Techno/Hooks.Others:229–269。Engineer.CanAutoFire 默认关。工程师敌友、占领修复和持武自动火力联验。
@@ -628,7 +630,6 @@ VS2026 v145、Release x64。引擎 CTest 61/61，Phobos 独立 2/2，万花镜 9
 - [ ] [N001](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L7) **附加效果 AE**　`AttachEffectTypes`　已接实例、来源、叠加、解除、倍率及存读，详见 [N001](README.md#n001-附加效果)。动画、着色、到期武器、反伤、弹头暴击、实际射程及移除条件见 [AE 标签核对表](AE-PORT-AUDIT.md)。　部分接入。src/attach_effect.cpp register_type/bind/InsertEffect；Mix AttachEffectClass.cpp 1275..1376；DecideEffect 通过原始 binding/item 查来源。命令合成项、最短层排序及重新等待、联机门。
 - [ ] [N002](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L295) **附件**　[`RespawnAtCreation`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/New/Type/AttachmentTypeClass.cpp#L21)　需要父子关系、位置同步、清场和存读。　配置及逐槽已接。src/unit_plans.cpp Parts/Part。DetachToOriginal、销毁及存读档。
 - [ ] [N006](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L684) **自定义巡航导弹**　[`Missile.Cruise`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/AircraftType/Body.cpp#L42)　部分接入。src/air_rules.inc Aircraft/AirDecision，Mix Techno/Hooks.cpp 2876..2933。多段效果及原生、Ares 模式对照。
-- [ ] [N034](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L1249) **高级驾驶**　[`AdvancedDrive.Reverse`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/UnitType/Body.cpp#L62)　配置及局部决定。src/unit_plans.cpp Drive/Decide。受伤帧、人工命令、退却持久化及 Mix 1566 强制复位差异。
 - [ ] [N105](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L3929) **子机晋升**　[`Promote.IncludeSpawns`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Rules/Body.cpp#L331)　配置已接。src/simulation_rules.cpp Spawns。实际补生、低电力、晋升、回收与持久化。
 - [ ] [N129](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/docs/New-or-Enhanced-Logics.md#L4375) **悬浮移动倾斜**　[`JumpjetTilt`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/Rules/Body.cpp#L322)　模拟配置接入。src/simulation_rules.cpp Configure/Query。实机浮点及转向。
 - [ ] [X006](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L509) **多格载具**　[`Foundation`](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/src/Ext/TechnoType/Body.cpp#L1872)　决定及配置已接。src/unit_plans.cpp Hull/Decide。实机旋转、碰撞、重建。
@@ -712,7 +713,7 @@ VS2026 v145、Release x64。引擎 CTest 61/61，Phobos 独立 2/2，万花镜 9
 
 ### P07 同项索引（1）
 
-- [X046](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L1386) **高级驾驶移动方式**　见 [N034](#p07)，部分接入。
+- [X046](https://github.com/wenrui1245/Phobos-Recloud/blob/314a8b262a0e7f03c8360ef8b0b81674bb36fae6/%E6%95%B4%E5%90%88%E5%8C%85%E8%AF%B4%E6%98%8E/%E9%A2%9D%E5%A4%96%E5%8A%9F%E8%83%BD%E8%AF%B4%E6%98%8E.md#L1386) **高级驾驶移动方式**　见 [N034](#p07)，主流程已接入，实机待验。
 
 
 ### P07 引擎负责（2）
