@@ -1,6 +1,6 @@
 # Phobos-x64
 
-当前新抛射体改动见[移植清单](PORTING-CHECKLIST.md)。请配套使用存档格式 105、联机协议 `0x640700C2` 的宿主，更新后新开游戏。
+当前抛射体和方向装甲改动见[移植清单](PORTING-CHECKLIST.md#拦截落点和方向装甲)。请配套使用存档格式 106、联机协议 `0x640700C5` 的宿主，更新后新开游戏。
 
 [第六阶段交接记录](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/phase6/README.md) · 2026-12-24 的交接基线为 W130，模拟配置为 `0x0006003400000074`。组合弹道的实机速度检查仍有差异。
 
@@ -14,7 +14,11 @@
 
 [YRpp-x64 SDK 协作入口](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/YRPP-X64-ECS-PLAN.md#协作入口) · [本地 SDK](sdk) · [已接入的通用工具](#s4-通用-sdk)
 
-当前配套引擎的存档版本为 `105`、布局 `0x64000098`，联机与回放协议为 `0x640700C2`，Phobos 模拟配置为 `0x0006003A00000088`。请新开对局。下文早期批次的版本号只记录当时的验证环境。配置按主题汇总在联动包的《万花镜与 Phobos 配置手册》。
+当前配套引擎的存档版本为 `106`、布局 `0x6400009A`，联机与回放协议为 `0x640700C5`，Phobos 模拟配置为 `0x0006003A00000089`。请新开对局。下文早期批次的版本号只记录当时的验证环境。配置按主题汇总在联动包的《万花镜与 Phobos 配置手册》。
+
+### 拦截落点和方向装甲
+
+当 `PassThroughVehicles=no` 或 `PassThroughBuilding=no` 使物理弹道被载具或建筑拦下时，`Trajectory.TargetSnapDistance` 也作用于实际阻挡物。距离按三维计算，等于半径时仍吸附。设为 0 可关闭吸附，`Trajectory.Straight.PassThrough=yes` 也会跳过这一步。载具自己的方向装甲设置优先于 `[CombatDamage]` 的默认值，方向倍率与原版 Mix 一样按单精度保存，随后乘弹头倍率并计算最终伤害。
 
 ### 运输装填和发电修正
 

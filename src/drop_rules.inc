@@ -82,6 +82,7 @@ void ConfigureChutes(State& s,const Rules& general) {
         // Old hosts retain the conservative reader and never receive a bind.
         const uint32_t modifiers=c.flag("ApplyRangeModifiers",0) ? YR_SHOT_MODIFIERS:0;
         bool claimed=false;
+        int contactSnap=0;
         const char* reason="unrecognized type or unavailable host service";
         auto claim=[&](bool physical,bool through=false,int distance=0,uint32_t extra=0) {
             const uint32_t flags=YR_SHOT_CUSTOM | modifiers | (physical ? YR_SHOT_PHYSICAL:0) |
@@ -109,11 +110,14 @@ void ConfigureChutes(State& s,const Rules& general) {
                 (!(plan.geometry() || plan.confine || plan.lead || plan.turnLead) ||
                     (s.refs && s.shotBirth && s.shotRetire && s.trailPath && s.ops->actor)) &&
                 claim(true,plan.through,bombard ? 0:plan.detonate,plan.launchFlags());
-            if (accepted) s.straight.emplace(i,plan);
+            if (accepted) {
+                s.straight.emplace(i,plan);
+                if (!plan.through) contactSnap=plan.snap;
+            }
             if (bombard) {
                 auto it=s.flightPlans.find(i);
                 if (it!=s.flightPlans.end()) {
-                    auto& profile=it->second.profile;
+                    auto& profile=it->second.profile.bombard;
                     auto& v=profile.base;
                     if (!accepted) v.bombard=v.turnCount=0;
                     else {
@@ -131,8 +135,10 @@ void ConfigureChutes(State& s,const Rules& general) {
             reason="unsupported missile or common projectile settings";
             MissilePath plan;
             if (plan.read(c,metrics) && (!plan.ignoreWater || actions) &&
-                claim(true,false,0,YR_SHOT_MISSILE | plan.launchFlags() | (plan.ignoreWater ? YR_SHOT_IGNORE_WATER_FLOOR:0)))
+                claim(true,false,0,YR_SHOT_MISSILE | plan.launchFlags() | (plan.ignoreWater ? YR_SHOT_IGNORE_WATER_FLOOR:0))) {
                 s.missiles.emplace(i,plan);
+                contactSnap=plan.snap;
+            }
         }
         if (s.initial && s.shotBirth && s.refs && s.checkFlight && (!_stricmp(path,"Engrave") || !_stricmp(path,"Tracing"))) {
             reason="unsupported virtual projectile settings or facing service";
@@ -146,7 +152,23 @@ void ConfigureChutes(State& s,const Rules& general) {
             ParabolaPath plan;
             if (plan.read(c,metrics) && (!plan.bounces || s.bounce) &&
                 (!(plan.bounces || plan.lead || plan.shifted() || plan.inaccurate) || (s.refs && s.shotBirth && s.shotRetire && s.trailPath)) &&
-                (!plan.lead || s.ops->actor) && claim(true,false,0,plan.launchFlags())) s.arcs.emplace(i,plan);
+                (!plan.lead || s.ops->actor) && claim(true,false,0,plan.launchFlags())) {
+                s.arcs.emplace(i,plan);
+                contactSnap=plan.snap;
+            }
+        }
+        // Mix ActualTrajectory::OnPreDetonate uses the accepted plan's
+        // radius after DetonateOnObstacle replaces the target. Do not
+        // advertise a Bombard prefix that the host could not initialize.
+        if (contactSnap>0 && actions) {
+            if (auto it=s.flightPlans.find(i);it!=s.flightPlans.end()) {
+                auto& profile=it->second.profile;
+                auto& v=profile.bombard.base;
+                if ((v.barriers&3) && (!v.bombard || v.struct_size>=sizeof(profile.bombard))) {
+                    profile.target_snap_distance=contactSnap;
+                    v.struct_size=sizeof(profile);
+                }
+            }
         }
         if (claimed) s.runs.trajectories.emplace(id,true);
         else if (modifiers && actions) actions->bind_trajectory(i,modifiers,0);

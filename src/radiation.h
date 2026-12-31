@@ -43,12 +43,19 @@ struct Radiation {
     static_assert(sizeof(Header)==16 && sizeof(Row)==64);
     static constexpr unsigned capacity=256,bytes=sizeof(Header)+capacity*sizeof(Row);
     static constexpr int radiusLimit=32;
-    struct Tile {unsigned key; int distance;};
+    // Damage uses the terrain height. Native cell lighting uses horizontal
+    // distance. Keep both in the original 8-byte footprint record.
+    struct Tile {unsigned key; uint16_t distance,lightWeight;};
+    static_assert(radiusLimit*256<=UINT16_MAX && sizeof(Tile)==8);
+    struct Glow {
+        int ambient{},red{},green{},blue{};
+        bool operator==(const Glow&) const = default;
+    };
     struct Site {
         Row row{};
         YR_TechnoRefV1 actor{};
         std::vector<Tile> tiles;
-        int intensity{};
+        Glow glow{};
         bool mapped{};
     };
     struct Contribution {unsigned key; int type,level,serial;};
@@ -107,7 +114,7 @@ struct Radiation {
             if (step>0) next=(std::min)(next,int64_t(r.last)+step-(r.last-base)%step);
         };
         interval(p.delay,0);interval(p.building,0);
-        if (p.light>0) interval(p.fade,r.start);
+        if (p.light>0 || p.tint>0) interval(p.fade,r.start);
         return int(next);
     }
     static void eraseLink(Index& index,int id,int serial) {
@@ -289,42 +296,53 @@ struct Radiation {
             int z=center;
             if (d2 && !height(key,z)) continue;
             const double dz=double(z)-center;
-            if (std::abs(dz)>radius*256) continue;
-            const int dist=int(std::sqrt(double(d2)*65536+dz*dz));
-            if (!dist || dist<radius*256) site.tiles.push_back({key,dist});
+            const int range=radius*256;
+            const int horizontal=int(std::sqrt(double(d2)*65536));
+            const int weight=range ? 1000*(range-horizontal)/range : 1000;
+            // Saturate the dose distance at the rim, where damage is zero.
+            // Steep terrain still receives the two-dimensional light.
+            const int dist=dz==0 ? horizontal : std::abs(dz)>=range ? range :
+                (std::min)(range,int(std::sqrt(double(d2)*65536+dz*dz)));
+            site.tiles.push_back({key,uint16_t(dist),uint16_t(weight)});
         }
         site.mapped=true;return true;
     }
-    static int portion(const Row& r,const Tile& t,int value) {
-        if (!r.radius) return value;
-        return int(int64_t(value)*(r.radius*256-t.distance)/(r.radius*256));
-    }
-    static int intensity(const Row& r,const Profile& p,int frame) {
-        if (frame>=r.expires || frame<r.start) return 0;
+    static Glow glowAt(const Row& r,const Profile& p,int frame) {
+        if (frame>=r.expires || frame<r.start) return {};
+        // RadSiteClass::Activate / DecreaseLight: the level drives brightness
+        // only. RGB starts at RadColor * RadTintFactor and decays with time
+        // left at the most recent light tick, including after save/restore.
+        const int span=r.expires-r.start;
+        const int tick=(frame-r.start)/p.fade;
+        const int left=span-tick*p.fade;
         const int start=int((std::min)(2000.,p.light*r.level));
-        const int steps=(std::max)(1,(r.expires-r.start)/p.fade);
-        return (std::max)(0,start-(frame-r.start)/p.fade*(start/steps));
+        const int steps=(std::max)(1,span/p.fade);
+        auto tint=[&](int c) {
+            const int channel=int((std::min)(2000.,(1000*c/255)*p.tint));
+            return int(int64_t(channel)*left/span);
+        };
+        return {(std::max)(0,start-tick*(start/steps)),tint(p.color[0]),tint(p.color[1]),tint(p.color[2])};
     }
-    void updateLight(Site& site,const Profile& p,int value,const YR_BOperationsV1& ops,uint64_t token) {
-        if (site.intensity==value) return;
+    void updateLight(Site& site,Glow value,const YR_BOperationsV1& ops,uint64_t token) {
+        const auto old=site.glow;
+        if (old==value) return;
         // The tile footprint and the wake schedule are simulation state.
         // Keep them identical. Only local colour deltas are optional.
-        if (!light) {site.intensity=value;return;}
+        if (!light) {site.glow=value;return;}
         for (const auto& tile:site.tiles) {
-            const int change=portion(site.row,tile,value)-portion(site.row,tile,site.intensity);
-            if (!change) continue;
+            // Difference of rounded contributions, not rounded difference.
+            // An emitter can refresh before its previous tint has faded.
+            const auto diff=[w=tile.lightWeight](int now,int prior) {return now*w/1000-prior*w/1000;};
+            const int a=diff(value.ambient,old.ambient),r=diff(value.red,old.red);
+            const int g=diff(value.green,old.green),b=diff(value.blue,old.blue);
+            if (!(a||r||g||b)) continue;
             auto& d=book.lights[tile.key];
             d.struct_size=sizeof(d);
-            d.ambient+=change;
-            auto tint=[&](int c) {
-                const int v=int((std::min)(2000.,(1000*c/255)*p.tint));
-                return v*portion(site.row,tile,value)/1000-v*portion(site.row,tile,site.intensity)/1000;
-            };
-            d.red+=tint(p.color[0]);d.green+=tint(p.color[1]);d.blue+=tint(p.color[2]);
-            if (!d.ambient) book.lights.erase(tile.key);
+            d.ambient+=a;d.red+=r;d.green+=g;d.blue+=b;
+            if (!(d.ambient||d.red||d.green||d.blue)) book.lights.erase(tile.key);
             ops.refresh_light(token,book.generation,tile.key%32768,tile.key/32768);
         }
-        site.intensity=value;
+        site.glow=value;
     }
     bool lightAt(int x,int y,YR_BReplyV1& out) {
         auto it=book.lights.find(cell(x,y));
@@ -394,8 +412,7 @@ struct Radiation {
         if (rebuild) {
             for (auto& [id,site]:book.live) {
                 const auto& p=types[site.row.type];
-                if (frame<site.row.expires && p.light>0 && map(site,ops))
-                    updateLight(site,p,intensity(site.row,p,frame),ops,token);
+                updateLightIfMapped(site,p,frame,ops,token);
             }
             rebuild=false;
         }
@@ -446,8 +463,8 @@ struct Radiation {
         }
     }
     void updateLightIfMapped(Site& site,const Profile& p,int frame,const YR_BOperationsV1& ops,uint64_t token) {
-        const int value=intensity(site.row,p,frame);
-        if (value!=site.intensity && map(site,ops)) updateLight(site,p,value,ops,token);
+        const auto value=glowAt(site.row,p,frame);
+        if (value!=site.glow && map(site,ops)) updateLight(site,value,ops,token);
     }
 };
 }

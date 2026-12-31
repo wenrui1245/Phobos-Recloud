@@ -414,6 +414,12 @@ int wmain(int argc, wchar_t** argv)
                 if (!strcmp(key,"DirectionalArmor.BackMultiplier")) s="2";
             }
             if (src==YR_INI_RULES && !strcmp(id,"TANK") && !strcmp(key,"DirectionalArmor.FrontField")) s=".25";
+            if (src==YR_INI_RULES && !strcmp(id,"QLTK")) {
+                if (!strcmp(key,"DirectionalArmor.FrontMultiplier")) s=".75";
+                if (!strcmp(key,"DirectionalArmor.SideMultiplier")) s="1.05";
+                if (!strcmp(key,"DirectionalArmor.BackMultiplier")) s="1.15";
+            }
+            if (src==YR_INI_RULES && !strcmp(id,"120mmAP") && !strcmp(key,"Directional")) s="yes";
             if (src==YR_INI_RULES && !strcmp(id,"AP")) {
                 if (!strcmp(key,"Directional")) s="true";
                 if (!strcmp(key,"Directional.Multiplier")) s="1.5";
@@ -433,6 +439,10 @@ int wmain(int argc, wchar_t** argv)
             return *s && !strcpy_s(out,n,s) ? int32_t(std::strlen(s)):0;
         },nullptr};
         a->begin(&cfg); a->vehicle(&cfg,"LIGHT"); a->vehicle(&cfg,"TANK"); a->warhead(&cfg,"AP");
+        a->vehicle(&cfg,"QLTK"); a->warhead(&cfg,"120mmAP");
+        Verify(a->damage("QLTK","120mmAP",0,0,80)==60 && a->damage("QLTK","120mmAP",0,16384,80)==83 &&
+            a->damage("QLTK","120mmAP",0,32768,80)==91 && a->damage("QLTK","AP",0,16384,80)==125,
+            "Mix promotes the stored float and multiplies by the warhead before truncating once");
         Verify(a->directional("ap") && !a->directional("HE") &&
             a->damage("TANK","HE",0,0,40)==40 && a->damage("LIGHT","AP",0,0,40)==40,
             "directional warhead and vehicle opt-out");

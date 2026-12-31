@@ -2321,6 +2321,7 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
             if (!strcmp(section,"RadiationTypes") && !strcmp(key,"0")) value="BlueRad";
             if (!strcmp(section,"Radiation")) {
                 if (!strcmp(key,"RadHasOwner")) value="yes";
+                if (!strcmp(key,"RadColor")) value="0,250,154";
                 if (!strcmp(key,"RadSiteWarhead")) value="POWER";
                 if (looping && !strcmp(key,"RadSiteWarhead.Detonate")) value="yes";
                 if (!strcmp(key,"RadApplicationDelay")) value="4";

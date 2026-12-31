@@ -4,6 +4,20 @@
 
 [编号和服务核对表](PORTING-IDS.md) · [x64 配置与进度](README.md) · [万花镜联动](TELESCOPE.md) · [引擎移植计划](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/PHOBOS-EXTENSION.md) · [API 索引](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/API-INDEX.md) · [工作规则](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/EXTENSION-PORTING.md) · [共享登记](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/EXTENSION-WORK.md)
 
+## 拦截落点和方向装甲
+
+配套宿主联机与原生回放协议 `0x640700C5`，Phobos 模拟配置 `0x0006003A00000089`。存档格式 106、布局 `0x6400009A`、弹道子流 13。请同步更新引擎和 DLL 并新开游戏。
+
+- 对已接管的 Straight、Bombard、Parabola、Missile，沿用解析好的 `Trajectory.TargetSnapDistance`。只在阻挡载具或建筑且半径为正时通过 `YR_BContactRulesV1` 发布，保留原来的 Bombard 前缀。穿透直线和旧接口维持原行为。宿主按阻挡物的有效身份和三维距离处理，不新增逐帧查询。
+- 方向装甲优先读取载具类型覆盖。对应 Mix 的 `TechnoClass_ReceiveDamage_Shield`，全局和载具的角度及方向倍率按单精度读取，方向倍率先转双精度再乘弹头倍率，最终伤害只截断一次。
+- 宿主 `tools/test-native-ares.ps1 -Suite ordnance` 使用麒麟参数离线验证了单独加载、与万花镜两种加载顺序、前车拦截、地面炮口、零吸附及穿透。正面、侧面、背面单发分别扣 60、83、91 点。尚未实机验证。
+
+## 辐射场着色
+
+辐射站分别计算亮度与颜色。亮度随辐射量和亮度系数变化，颜色由辐射色、染色系数及剩余时间决定。水平距离控制地面着色的衰减，高低差仍参与伤害距离计算。刷新、重叠、消退时，逐格应用新旧颜色之差，避免取整残留。读档时由辐射站重新生成光照，无需新增存档字段。
+
+用曙光之战的 `RadEruptionWeapon` 测试，等级 300、半径 8 时，首个光照周期中心的绿色增量为 980，距中心 4 格为 490，边界为 0。场消退后增量归零。自动检查见 `tests/p08_radiation.inc` 和 `tests/simulation_rules.inc`。
+
 ## EMPulse 与超武弹头动画
 
 宿主联机与原生回放协议 `0x640700C2`，Phobos 模拟配置 `0x0006003A00000088`。存档格式仍为 105、布局 `0x64000098`、弹道子流 13。请同步更新引擎与 DLL 并新开游戏。

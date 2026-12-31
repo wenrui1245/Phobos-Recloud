@@ -5,7 +5,7 @@ void BindFlightPlan(State& s,const Rules& c,int index) {
     if (!s.flightRules) return;
     State::FlightPlan plan;
     plan.useDisperseCoord=c.flag("UseDisperseCoord",0)!=0;
-    auto& v=plan.profile.base;
+    auto& v=plan.profile.bombard.base;
     v.struct_size=sizeof(v);
     v.barriers=(!c.flag("PassThroughBuilding",1) ? 1:0) | (!c.flag("PassThroughVehicles",1) ? 2:0) |
         (c.flag("SubjectToGround",0) ? 4:0);
@@ -150,7 +150,7 @@ int32_t __cdecl FlightRules(void* user,const YR_BEventV1* e,YR_BReplyV1* out) no
     const auto it=s.flightPlans.find(CombatOrdinal(s,*e,YR_TYPE_BULLET,e->type_index));
     if (it==s.flightPlans.end()) return YR_B_PASS;
     auto& plan=it->second;
-    auto& v=plan.profile.base;
+    auto& v=plan.profile.bombard.base;
     const auto gen=e->owner.generation ? e->owner.generation : e->actor.generation;
     if (!gen) return YR_B_PASS;
     if (plan.generation!=gen) {

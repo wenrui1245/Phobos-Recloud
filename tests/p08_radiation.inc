@@ -66,8 +66,12 @@
     after(module.user,37,0);
     Verify(foot==1 && building==1 && largest==50 && reads==18 && refresh==9,
         "one footprint cap and one center hit, ground and bridge only inside disk");
-    Verify(ask(2)==YR_B_SET && a.field_light && a.field_light->blue==100 && !a.field_light->red &&
-        !a.field_light->green,"blue site local light");
+    Verify(ask(2)==YR_B_SET && a.field_light && a.field_light->ambient==100 && a.field_light->blue==1000 &&
+        !a.field_light->green && !a.field_light->red,"full centre tint is independent of ambient intensity");
+    e.position.x+=256;
+    Verify(ask(2)==YR_B_SET && a.field_light && a.field_light->ambient==50 && a.field_light->blue==500,
+        "half-radius colour and ambient each attenuate once");
+    e.position.x-=256;
     after(module.user,37,1);after(module.user,37,2);after(module.user,37,3);
     Verify(reads==18 && refresh==9,"nothing sampled between scheduled ticks");
     const auto digest=word(module.user);
@@ -128,7 +132,8 @@
     after(module.user,37,8);
     Verify(ownerOnly==2 && foot==3 && building==3,"dead invoker keeps only house");
     e.tick=10;after(module.user,37,10);
-    Verify(ask(2)==YR_B_SET && a.field_light->ambient==90 && ask(1)==YR_B_SET && a.value==90,"decay");
+    Verify(ask(2)==YR_B_SET && a.field_light->ambient==90 && a.field_light->blue==900 &&
+        ask(1)==YR_B_SET && a.value==90,"independent colour and level decay after restore");
     e.tick=100;after(module.user,37,100);
     Verify(ask(1)==YR_B_PASS && ask(2)==YR_B_PASS && !word(module.user),"expiry clears light and digest");
     e.tick=104;e.data.field.radius=0;
@@ -138,13 +143,55 @@
     Verify(ask(0)==YR_B_STOP,"second invoker keeps distinct credit");
     foot=building=reads=0;after(module.user,37,104);
     Verify(foot==2 && building==2 && reads==2,"overlap per-type cap with one occupancy read per deck");
+    Verify(ask(2)==YR_B_SET && a.field_light->ambient==140 && a.field_light->blue==2000,
+        "overlap accumulates unscaled colour from each site");
+    e.tick=164;after(module.user,37,164);
+    Verify(ask(2)==YR_B_SET && a.field_light->ambient==20 && a.field_light->blue==250,
+        "removing the short site leaves the older tint intact");
+    e.tick=184;after(module.user,37,184);
+    Verify(ask(2)==YR_B_PASS,"overlap expiry removes all channels");
     module.clear(module.user);
+    e.tick=104;
     e.type_index=80;e.data.field.weapon_name="Gun";
     Verify(ask(0)==YR_B_STOP && ask(1)==YR_B_PASS,"missing deploy spread cannot select a zero-radius site");
     after(module.user,37,104);
     Verify(ownerOnly==4,"base radiation credits house only");
     module.clear(module.user);
     Verify(!word(module.user) && ask(2)==YR_B_PASS,"clear local and persisted contributions");
+    // The deployed emitter uses a low light factor with strong colour. A
+    // raised tile outside the dose sphere still sees its horizontal light.
+    const auto levelSurface=ops.surface;
+    ops.surface=[](uint64_t gen,YR_BPointV1 p,YR_BSurfaceV1* v)->int32_t {
+        v->height=p.x==640+4*256 && p.y==640 ? 2048 : 0;return gen==19;
+    };
+    const auto levelMembers=ops.members;
+    static bool summit;
+    summit=false;
+    ops.members=[](uint64_t,YR_BPointV1 p,int,YR_BMemberV1*,uint32_t,uint32_t)->int32_t {
+        if (p.x==640+4*256 && p.y==640) summit=true;
+        return 0;
+    };
+    e.data.field.radius=8;e.data.field.level=300;
+    Verify(ask(0)==YR_B_STOP,"eight-cell field emitted");
+    after(module.user,37,104);
+    Verify(ask(2)==YR_B_SET && a.field_light && a.field_light->ambient==30 &&
+        !a.field_light->red && a.field_light->green==980 && a.field_light->blue==603,
+        "low ambient preserves full field colour");
+    e.position.x+=4*256;
+    Verify(ask(2)==YR_B_SET && a.field_light->ambient==15 &&
+        a.field_light->green==490 && a.field_light->blue==301 && !summit,
+        "elevation affects the dose but not horizontal light");
+    e.position.x+=4*256;
+    Verify(ask(2)==YR_B_PASS,"no light beyond the spread");
+    e.position.x-=8*256;
+    e.tick=374;after(module.user,37,374);
+    Verify(ask(2)==YR_B_SET && !a.field_light->ambient &&
+        a.field_light->green==98 && a.field_light->blue==60,"tint survives a zero ambient step");
+    e.tick=404;after(module.user,37,404);
+    Verify(ask(2)==YR_B_PASS && !word(module.user),"last tint expires");
+    module.clear(module.user);
+    ops.surface=levelSurface;ops.members=levelMembers;
+    e.tick=104;e.data.field.radius=0;
     e.type_index=81;e.data.field.weapon_name="SHORT";e.actor={19,123,15,YR_TECHNO_UNIT};
     e.data.field.level=32;
     Verify(ask(0)==YR_B_STOP,"actual emitted radius zero");

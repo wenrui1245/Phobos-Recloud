@@ -812,7 +812,7 @@ struct State {
     ProjectileRules projectiles;
     uint64_t endpoint{},flightRules{};
     struct FlightPlan {
-        YR_BBombardRulesV1 profile{};
+        YR_BContactRulesV1 profile{};
         bool useDisperseCoord{};
         std::string warhead;
         std::vector<std::string> weapons,turns;

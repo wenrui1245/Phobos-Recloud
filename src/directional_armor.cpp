@@ -62,7 +62,9 @@ struct Less {
 };
 struct Profile {
     bool enabled{};
-    double front{1.}, side{1.}, rear{1.};
+    // Mix stores vehicle and global armor as floats. The warhead promotes
+    // the selected multiplier to double before the final damage truncation.
+    float front{1.f}, side{1.f}, rear{1.f};
     int forward{8192}, backward{8192};
     bool operator==(const Profile&) const = default;
 };
@@ -77,9 +79,9 @@ struct Reader {
     bool flag(const char* key,bool fallback=false) const noexcept {
         return PhobosRules::Rules{cfg,section}.flag(key,fallback)!=0;
     }
-    double number(const char* key,double fallback) const noexcept {
-        constexpr auto limit=(std::numeric_limits<double>::max)();
-        return PhobosRules::Rules{cfg,section}.real(key,fallback,-limit,limit);
+    template<class T> T number(const char* key,T fallback) const noexcept {
+        constexpr auto limit=(std::numeric_limits<T>::max)();
+        return static_cast<T>(PhobosRules::Rules{cfg,section}.real(key,fallback,-limit,limit));
     }
     Profile profile(Profile p) noexcept {
         p.enabled=flag("DirectionalArmor",p.enabled);
@@ -87,8 +89,8 @@ struct Reader {
         p.front=number("DirectionalArmor.FrontMultiplier",p.front);
         p.side=number("DirectionalArmor.SideMultiplier",p.side);
         p.rear=number("DirectionalArmor.BackMultiplier",p.rear);
-        p.forward=int(16384.*std::clamp(number("DirectionalArmor.FrontField",p.forward/16384.),0.,1.));
-        p.backward=int(16384.*std::clamp(number("DirectionalArmor.BackField",p.backward/16384.),0.,1.));
+        p.forward=int(16384.f*std::clamp(number("DirectionalArmor.FrontField",p.forward/16384.f),0.f,1.f));
+        p.backward=int(16384.f*std::clamp(number("DirectionalArmor.BackField",p.backward/16384.f),0.f,1.f));
         return p;
     }
 };
