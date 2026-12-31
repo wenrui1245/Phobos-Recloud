@@ -61,7 +61,8 @@ struct StraightPath {
     bool geometry() const {return !height && (shifted() || rotation!=0.);}
     uint32_t launchFlags() const {
         return (inaccurate ? YR_SHOT_SCATTER : height && rotation ? YR_SHOT_BOMBARD_FAN : 0) |
-            (dropLead ? YR_SHOT_DROP_LEAD : 0);
+            (dropLead ? YR_SHOT_DROP_LEAD : 0) |
+            (detonate<0 && !through ? YR_SHOT_GROUND_FOOT : 0);
     }
     bool spread(int id,Point& target) const {
         if (!inaccurate) return true;
@@ -141,7 +142,7 @@ struct StraightPath {
     int leadLimit{};
     int riseSpeed{};
     BombardRoll scatter;
-    bool read(const PhobosRules::Rules& c,bool bombard,bool direct=false,bool homing=false,Metrics query=nullptr) {
+    bool read(const PhobosRules::Rules& c,bool bombard,bool direct=false,bool homing=false,Metrics query=nullptr,bool parabola=false) {
         metrics=query;
         modifyRange=c.flag("ApplyRangeModifiers",0)!=0;
         using namespace PhobosRules;
@@ -172,7 +173,7 @@ struct StraightPath {
         if ((through && !direct) || (direct && modifyRange && !query) ||
             c.flag("Parachuted",0) || (!query && (inaccurate || c.flag("FlakScatter",0) || c.flag("Inviso",0) ||
             c.flag("Arcing",0) || c.flag("Vertical",0) || c.number("ROT",0,INT_MIN,INT_MAX)))) return false;
-        if (!real("Trajectory.Speed",speed) || !distance("Trajectory.DetonationDistance",detonate,through) ||
+        if (!real("Trajectory.Speed",speed) || !distance("Trajectory.DetonationDistance",detonate,through || bombard || parabola) ||
             !distance("Trajectory.TargetSnapDistance",snap)) return false;
         if (speed>=256.) confine=0;
         if (bombard) {

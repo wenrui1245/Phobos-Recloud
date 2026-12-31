@@ -4,6 +4,14 @@
 
 [编号和服务核对表](PORTING-IDS.md) · [x64 配置与进度](README.md) · [万花镜联动](TELESCOPE.md) · [引擎移植计划](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/PHOBOS-EXTENSION.md) · [API 索引](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/API-INDEX.md) · [工作规则](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/EXTENSION-PORTING.md) · [共享登记](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/EXTENSION-WORK.md)
 
+## EMPulse 与超武弹头动画
+
+宿主联机与原生回放协议 `0x640700C2`，Phobos 模拟配置 `0x0006003A00000088`。存档格式仍为 105、布局 `0x64000098`、弹道子流 13。请同步更新引擎与 DLL 并新开游戏。
+
+- Parabola 与 Bombard 接受负的 `Trajectory.DetonationDistance`。目标为移动类对象且未指定瞄准点时，发射瞬间锁定其所在格，距离的绝对值仍参与距离判定。显式坐标、建筑、地格与穿透直线弹道保留原语义。由宿主在发射时执行一次，旧宿主拒绝参数或缺少绑定入口时保留原生弹道。
+- 宿主为 GenericWarhead 与 `Detonate.Weapon` 补齐命中动画。单独配置后者也能生效；两种载荷同时配置时分别处理一次。自爆型 EMP 炮以炮位为命中点。
+- 独立测试覆盖抛物线与轰炸弹道的负值，并核对穿透与非穿透直线弹道。宿主 `tools/test-native-ares.ps1 -Suite ordnance -PhobosDll <路径>` 验证实装模块，附加 `-KaleidoscopeDll <路径>` 可验证两种加载顺序。
+
 ## 新抛射体第九轮（按 Phobos-Mix 核对）
 
 宿主联机协议 `0x640700C1`，Phobos 模拟配置 `0x0006003A00000087`。存档格式仍为 105、布局 `0x64000098`、弹道子流 13。请配套更新并新开游戏。

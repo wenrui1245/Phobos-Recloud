@@ -1,6 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/parabola_path.h"
 
+// A negative distance keeps its radius and only changes the launch target.
+// Straight pass-through has an independent signed-distance convention.
+static void CheckGroundLockedArc()
+{
+    const YR_SidebarConfigV2 cfg{"",nullptr,[](void*,uint32_t layer,const char* section,
+        const char* key,char* buf,uint32_t cap)->int32_t {
+        if (layer!=YR_INI_MAP) return 0;
+        const char* value=!std::strcmp(key,"Trajectory.DetonationDistance") ? "-1" :
+            !std::strcmp(key,"Trajectory.TargetSnapDistance") ? "0" :
+            !std::strcmp(key,"Trajectory.Parabola.OpenFireMode") ? "Angle" :
+            !std::strcmp(key,"Trajectory.Parabola.LaunchAngle") ? "65" :
+            !std::strcmp(key,"Trajectory.Parabola.DetonationAngle") ? "0" :
+            !std::strcmp(section,"Through") && !std::strcmp(key,"Trajectory.Straight.PassThrough") ? "yes" :
+            !std::strcmp(key,"Trajectory.Bombard.Height") ? "500" : nullptr;
+        return value ? std::snprintf(buf,cap,"%s",value) : 0;
+    },nullptr};
+    PhobosSimulation::ParabolaPath arc;
+    Verify(arc.read({cfg,"Artillery"}) && arc.detonate==-256 && !arc.snap &&
+        (arc.launchFlags()&YR_SHOT_GROUND_FOOT),"negative Parabola distance locks the initial target cell");
+    PhobosSimulation::StraightPath shot,through,rise;
+    Verify(!shot.read({cfg,"Straight"},false,true),"ordinary Straight validation stays strict");
+    Verify(through.read({cfg,"Through"},false,true) && through.detonate==-256 &&
+        !(through.launchFlags()&YR_SHOT_GROUND_FOOT),"pass-through has no cell lock");
+    Verify(rise.read({cfg,"Bombard"},true) && (rise.launchFlags()&YR_SHOT_GROUND_FOOT),
+        "Bombard shares the mobile-target rule");
+}
+
 // S66/V78. The first sampled position is after the first displacement.
 // Keep the measured muzzle and configured speed, including the fractional part.
 static void CheckP07ArcCoordinate()
@@ -59,6 +86,7 @@ static void CheckP07ArcCoordinate()
 
 static void CheckP07SpeedGravity()
 {
+    CheckGroundLockedArc();
     CheckP07ArcCoordinate();
     using PhobosSimulation::ParabolaPath;
     // Same geometry as ARC0. Only the projectile gravity and Floater change.

@@ -55,7 +55,7 @@ struct ParabolaPath : StraightPath {
     }
     bool read(const PhobosRules::Rules& c,Metrics query=nullptr) {
         using namespace PhobosRules;
-        if (!StraightPath::read(c,false,false,false,query)) return false;
+        if (!StraightPath::read(c,false,false,false,query,true)) return false;
         bounces=c.number("Trajectory.Parabola.BounceTimes",0,0,INT_MAX);
         bounceBlast=c.flag("Trajectory.Parabola.BounceDetonate",0)!=0;
         coefficient=c.real("Trajectory.Parabola.BounceCoefficient",.8,0.,32767.);

@@ -86,6 +86,8 @@ void ConfigureChutes(State& s,const Rules& general) {
         auto claim=[&](bool physical,bool through=false,int distance=0,uint32_t extra=0) {
             const uint32_t flags=YR_SHOT_CUSTOM | modifiers | (physical ? YR_SHOT_PHYSICAL:0) |
                 (through ? YR_SHOT_THROUGH:0) | extra;
+            // A legacy host cannot replace the mobile target at shot birth.
+            if ((extra&YR_SHOT_GROUND_FOOT) && !actions) return false;
             reason="host rejected type binding";
             claimed=!actions || actions->bind_trajectory(i,flags,distance)==1;
             return claimed;
