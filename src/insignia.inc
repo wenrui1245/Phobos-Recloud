@@ -28,9 +28,13 @@ bool BadgeFile(const char* src,char (&out)[32],bool pal) noexcept {
     if (!src || !*src || strpbrk(src,"/\\:*?\"<>|")) return false;
     const char* dot=strchr(src,'.');
     const size_t n=strlen(src);
-    if (pal ? (!dot || _stricmp(dot,".pal") || dot==src || n>=32) : (dot || n>27)) return false;
+    // Mix accepts both the short name and a complete .shp basename.
+    // Keep the single-extension restriction and the fixed ABI buffer.
+    if (dot) {
+        if (dot==src || _stricmp(dot,pal ? ".pal" : ".shp") || n>=sizeof(out)) return false;
+    } else if (pal || n+5>sizeof(out)) return false;
     std::memcpy(out,src,n+1);
-    if (!pal) std::memcpy(out+n,".shp",5);
+    if (!dot) std::memcpy(out+n,".shp",5);
     return true;
 }
 void ReadBadgeStyle(const Rules& c,BadgeStyle& style) {
@@ -166,23 +170,44 @@ int32_t __cdecl Insignia(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexc
         unsigned(e->data.badge.rank)>2) return YR_B_PASS;
     const auto& s=*static_cast<const State*>(user);
     if (!s.badge) return YR_B_PASS;
-    const auto key=uint64_t(e->type_index)*4+e->actor.kind;
+    const auto& input=e->data.badge;
+    const bool filtered=e->kind>=int(sizeof(input)) && (input.view_flags&YR_B_BADGE_VIEW_FILTERED);
+    const bool masked=filtered && (input.view_flags&YR_B_BADGE_MASKED);
+    const auto visibleKind=filtered ? input.display_kind : e->actor.kind;
+    if (unsigned(visibleKind)>YR_TECHNO_BUILDING || (!masked && visibleKind!=e->actor.kind))
+        return YR_B_PASS;
+    const auto key=uint64_t(e->type_index)*4+visibleKind;
     const auto& named=s.badges.named;
     const auto& modes=s.badges.modes;
     const auto byName=named.find(key);
     const BadgeStyle* base=byName==named.end() ? nullptr:byName->second;
     if (!base) if (auto plain=s.insignia.find(key);plain!=s.insignia.end()) base=&plain->second;
-    const auto it=modes.find(key);
+    const auto it=masked ? modes.end() : modes.find(key);
     if (!base && it==modes.end()) return YR_B_PASS;
-    // The host supplies the actual type, even for a disguised non-local actor.
-    YR_SessionInfoV1 info{};
-    if (!s.effects.session || e->owner.slot<0 || e->owner.id<0 ||
-        s.effects.session(&info)!=YR_TECHNO_OK || info.generation!=e->owner.generation ||
-        info.local_slot!=e->owner.slot || info.local_id!=e->owner.id) return YR_B_PASS;
+    // Older hosts do not identify the visible disguise. Only that legacy
+    // path requires the offline session reader and a local owner.
+    if (!filtered) {
+        YR_SessionInfoV1 info{};
+        if (!s.effects.session || e->owner.slot<0 || e->owner.id<0 ||
+            s.effects.session(&info)!=YR_TECHNO_OK || info.generation!=e->owner.generation ||
+            info.local_slot!=e->owner.slot || info.local_id!=e->owner.id) return YR_B_PASS;
+    }
+    const int rank=input.rank;
+    const bool registered=byName!=named.end();
+    const auto publish=[&](const YR_BBadgeV1& files,int explicitFrame,int groupFrame)->int32_t {
+        // A named style replaces the unit's direct art, including when it
+        // uses the original PIPS sheet or omits the rookie marker entirely.
+        const int frame=explicitFrame>=0 ? explicitFrame : groupFrame>=0 ? groupFrame :
+            files.image[0] ? 0 : registered ? (rank ? 13+rank : -1) : e->original;
+        const bool stock=filtered && registered && !files.image[0];
+        if (unsigned(frame)>32767 && !(stock && frame==-1)) return YR_B_PASS;
+        out->count=stock ? (frame<0 ? YR_B_BADGE_HIDE : YR_B_BADGE_USE_PIPS) : 0;
+        out->value=frame<0 ? 0 : frame;
+        out->badge=&files;
+        return YR_B_SET;
+    };
     if (it!=modes.end()) {
         const auto& m=it->second;
-        const auto& input=e->data.badge;
-        const int rank=input.rank;
         auto& files=static_cast<State*>(user)->badges.scratch;
         files={sizeof(files)};
         int explicitFrame=-1,groupFrame=-1;
@@ -202,25 +227,17 @@ int32_t __cdecl Insignia(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexc
         if (m.passengers) {
             int used=input.passengers;
             if (m.bySize) {
-                used=e->kind>=int(sizeof(input)) && input.occupied ? input.occupied():-1;
+                constexpr int withOccupancy=int(offsetof(YR_BBadgeInputV1,view_flags));
+                used=e->kind>=withOccupancy && input.occupied ? input.occupied():-1;
             }
             if (used>=0) overlay((std::min)(used,m.capacity));
         }
         if (input.weapon>=0 && input.weapon<INT_MAX) overlay(-1-input.weapon);
-        if (changed) {
-            const int frame=explicitFrame>=0 ? explicitFrame:groupFrame>=0 ? groupFrame:
-                files.image[0] ? 0:e->original;
-            if (frame>=0) {out->value=frame;out->badge=&files;return YR_B_SET;}
-        }
+        if (changed) return publish(files,explicitFrame,groupFrame);
     }
     if (!base) return YR_B_PASS;
-    const int rank=e->data.badge.rank;
     const auto& art=base->files[rank];
-    const int frame=base->explicitFrames[rank]>=0 ? base->explicitFrames[rank] :
-        base->frames[rank]>=0 ? base->frames[rank] : art.image[0] ? 0 :
-        byName!=named.end() ? (rank ? 13+rank:-1) : art.palette[0] ? e->original:-1;
-    if (unsigned(frame)>32767) return YR_B_PASS;
-    out->badge=&art;
-    out->value=frame;
-    return YR_B_SET;
+    if (!registered && !art.image[0] && !art.palette[0] &&
+        base->explicitFrames[rank]<0 && base->frames[rank]<0) return YR_B_PASS;
+    return publish(art,base->explicitFrames[rank],base->frames[rank]);
 }

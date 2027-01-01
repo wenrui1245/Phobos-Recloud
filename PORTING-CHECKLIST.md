@@ -4,6 +4,15 @@
 
 [编号和服务核对表](PORTING-IDS.md) · [x64 配置与进度](README.md) · [万花镜联动](TELESCOPE.md) · [引擎移植计划](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/PHOBOS-EXTENSION.md) · [API 索引](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/API-INDEX.md) · [工作规则](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/EXTENSION-PORTING.md) · [共享登记](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/EXTENSION-WORK.md)
 
+## 军衔显示和玩家自动维修
+
+配套引擎使用联机与原生回放协议 `0x640700C7`、存档格式 108、布局 `0x6400009C`。Phobos 模拟配置仍为 `0x0006003A0000008A`。旧版存档和原生录像不兼容，请重新开局。
+
+- `[InsigniaTypes]` 注册的图标按玩家能看到的单位类型选取。联机、录像和观察者沿用引擎的可见性检查，仍遵守 `EnemyInsignia` 和 `Insignia.ShowEnemy`。使用伪装外观时不读取真实武器或乘客。旧宿主未提供显示信息时保留原有的离线本方限制。
+- `Insignia` 接受素材名或带 `.shp` 的文件名。注册样式省略图片时使用默认军衔图，未指定新兵帧时隐藏该标志。单位级、乘员数、武器槽的配置依次生效。每局首次引用时按配置项建立索引，切换地图时清空，绘制时不扫描注册表。
+- `[General] PlayerAutoRepair=yes` 由配套引擎处理。受损且可维修的玩家建筑按正常间隔付费维修，跳过施工和出售。若另启用 `ExtendedPlayerRepair`，玩家主动关闭时优先执行关闭命令。
+- 同一对象切换类型后，新类型的自带 AE 在下一次模拟更新时生效。下潜单位的攻击指针按侦测和武器资格判断。
+
 ## 导弹预瞄、拦截耐久与炮塔转向
 
 配套引擎使用联机与原生回放协议 `0x640700C6`、存档格式 107、布局 `0x6400009B`。Phobos 模拟配置为 `0x0006003A0000008A`。更新后请新开游戏。下方旧批次版本号仅用于追溯。
