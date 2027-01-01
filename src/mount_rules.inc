@@ -51,25 +51,53 @@ void Bind(State& s,const Rules& c,const Rules& general,int index) noexcept {
     auto& m=s.mounts;
     m.types.erase(index);
     try {
-        if (!m.bound) {m.expand=general.flag("ExpandTurretRotation",0)!=0;m.bound=true;}
+        if (!m.bound) {
+            m.expand=general.flag("ExpandTurretRotation",0)!=0;
+            if (m.expand) {
+                const Rules av{c.ini,"AudioVisual"};
+                m.foundation=av.flag("Turret.BodyFoundation",0)!=0;
+                m.idle=av.flag("Turret.IdleRotate",0)!=0;
+                m.mouse=av.flag("Turret.PointToMouse",0)!=0;
+                m.restartMin=av.number("Turret.IdleRestartMin",150,0,INT_MAX);
+                m.restartMax=av.number("Turret.IdleRestartMax",300,0,INT_MAX);
+                m.intervalMin=av.number("Turret.IdleIntervalMin",150,0,INT_MAX);
+                m.intervalMax=av.number("Turret.IdleIntervalMax",450,0,INT_MAX);
+                if (m.restartMax<m.restartMin) std::swap(m.restartMax,m.restartMin);
+                if (m.intervalMax<m.intervalMin) std::swap(m.intervalMax,m.intervalMin);
+            }
+            m.bound=true;
+        }
         Layout r;
         r.response=c.flag("TurretResponse",-1);
         if (r.response<0 && c.number("Speed",-1,0,INT_MAX)==0) r.response=0;
         if (m.expand) {
             constexpr double scale=65536./360.;
-            r.extra=std::clamp(int(c.real("Turret.ExtraAngle",0,-360,360)*scale+.5),-65535,65535);
-            r.arc=int(c.real("Turret.Restriction",180,0,180)*scale+.5);
+            r.extra=int(std::lround(c.real("Turret.ExtraAngle",0,-360,360)*scale))&65535;
+            r.arc=int(std::lround(c.real("Turret.Restriction",180,0,180)*scale));
+            r.foundation=c.flag("Turret.BodyFoundation",m.foundation)!=0;
+            r.orient=c.flag("Turret.BodyOrientation",0)!=0;
+            r.symmetric=c.flag("Turret.BodyOrientationSymmetric",1)!=0;
+            r.bodyAngle=int(std::lround(c.real("Turret.BodyOrientationAngle",0,-360,360)*scale));
+            r.idle=c.flag("Turret.IdleRotate",m.idle)!=0;
+            r.mouse=c.flag("Turret.PointToMouse",m.mouse)!=0;
         }
         char image[128]{};
         const PhobosVisual::Art art{{c.ini,c.text("Image",image)==Result::Applied ? image:c.section}};
         if (!Geometry(s,index,art,r)) {
-            if (r.response<0 && !r.extra && r.arc==32768) return;
+            if (r.response<0 && !r.extra && r.arc==32768 && !r.foundation && !r.orient && !r.idle && !r.mouse) return;
             r.offsets.clear();r.lateral.clear();
         }
         m.types.emplace(index,std::move(r));
     } catch (...) {m.types.erase(index);}
 }
 int Turn(int raw) noexcept {return ((raw+32768)&65535)-32768;}
+// Idle movement is part of simulation. Derive each draw from synchronized
+// inputs only, without advancing unrelated combat RNG or adding save state.
+uint32_t IdleDraw(const YR_BEventV1& e) noexcept {
+    uint32_t u=uint32_t(e.actor.id)*0x9e3779b9u ^ uint32_t(e.tick) ^ uint32_t(e.kind)*0x85ebca6bu;
+    u^=u>>16;u*=0x7feb352du;u^=u>>15;u*=0x846ca68bu;
+    return u^(u>>16);
+}
 int32_t __cdecl Event(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept {
     if (!user || !e || !out || e->struct_size<sizeof(*e) || out->struct_size<sizeof(*out) ||
         !e->actor.registration || !e->actor.generation || e->actor.id<=0 || e->actor.kind!=YR_TECHNO_UNIT ||
@@ -85,6 +113,38 @@ int32_t __cdecl Event(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept
     if (!draw && e->kind==2) {
         if (r.response<0 || (d.flags&7)!=2) return YR_B_PASS;
         out->value=r.response;
+    } else if (!draw && e->kind==17 && unsigned(d.palette-1u)<=65535 &&
+               unsigned(d.facing)<=65535 && !d.observer) {
+        // The actor may present either broadside. Match Mix's left side on
+        // ties, the 45 degree dead zone and forced turns outside the arc.
+        const int aim=d.palette-1;
+        const bool outside=std::abs(Turn(aim-d.facing))>r.arc;
+        if (!r.orient && !outside) return YR_B_PASS;
+        const int offset=r.orient ? std::clamp(Turn(r.bodyAngle),-r.arc,r.arc):0;
+        const int right=(aim+offset)&65535,left=(aim-offset)&65535;
+        const int body=r.symmetric && std::abs(Turn(left-d.facing))<=std::abs(Turn(right-d.facing)) ?
+            left:right;
+        if (!outside && std::abs(Turn(body-d.facing))<8192) return YR_B_PASS;
+        out->value=body;
+    } else if (!draw && e->kind==20 && unsigned(d.facing)<=65535 && unsigned(d.brightness)<=65535) {
+        if (d.palette< -32768 || d.palette>32768) return YR_B_PASS;
+        const int center=(d.facing+r.extra)&65535;
+        const int shifted=d.brightness+(r.foundation ? d.palette:0);
+        out->value=(center+std::clamp(Turn(shifted-center),-r.arc,r.arc))&65535;
+        if (out->value==e->original) return YR_B_PASS;
+    } else if (!draw && e->kind==21 && r.idle) {
+        const bool restart=d.palette==1;
+        const int lo=restart ? s.mounts.restartMin:s.mounts.intervalMin;
+        const int hi=restart ? s.mounts.restartMax:s.mounts.intervalMax;
+        out->value=(std::max)(1,lo+int(IdleDraw(*e)%(uint32_t(hi-lo)+1)));
+    } else if (!draw && e->kind==22 && r.idle && unsigned(d.facing)<=65535) {
+        const int raw=int(IdleDraw(*e)&65535)-32768;
+        const int offset=d.palette ? raw:raw/4;
+        out->value=(d.facing+r.extra+std::clamp(offset,-r.arc,r.arc))&65535;
+    } else if (!draw && e->kind==23 && r.idle) {
+        out->value=1+int(IdleDraw(*e)%3==2);
+    } else if (!draw && e->kind==24 && r.mouse) {
+        out->value=1;
     } else if (!draw && (e->kind==1 || e->kind==18 || e->kind==19)) {
         if ((!r.extra && r.arc==32768) || unsigned(e->original)>65535 ||
             unsigned(d.facing)>65535 || unsigned(d.brightness)>65535) return YR_B_PASS;
@@ -92,7 +152,7 @@ int32_t __cdecl Event(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept
         int delta=Turn(e->original-d.facing);
         // Current kind 1 is also queried for fire eligibility. Never
         // authorize a shot by projecting its target onto an arc endpoint.
-        if (e->kind==18 && r.arc<32768) {
+        if ((e->kind==18 || (e->kind==1 && d.palette==1)) && r.arc<32768) {
             const int now=Turn(d.brightness-center);
             delta=(now<0 && delta>0) || (now>0 && delta<0) ? 0 : std::clamp(delta,-r.arc,r.arc);
         }

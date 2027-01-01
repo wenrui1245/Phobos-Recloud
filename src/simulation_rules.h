@@ -602,10 +602,13 @@ struct State {
     struct Mounts {
         struct Layout {
             int response=-1,ahead=-1,per{},extra{},arc=32768;
+            int bodyAngle{};
+            bool orient{},symmetric{},foundation{},idle{},mouse{};
             std::vector<YR_BPointV1> offsets;
             std::vector<int> lateral;
         };
-        bool bound{},expand{};
+        bool bound{},expand{},foundation{},idle{},mouse{};
+        int restartMin{},restartMax{},intervalMin{},intervalMax{};
         std::unordered_map<int,Layout> types;
     } mounts;
     uint64_t rotation{},mountDraw{};

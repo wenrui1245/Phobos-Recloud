@@ -135,7 +135,7 @@ void ConfigureChutes(State& s,const Rules& general) {
             reason="unsupported missile or common projectile settings";
             MissilePath plan;
             if (plan.read(c,metrics) && (!plan.ignoreWater || actions) &&
-                claim(true,false,0,YR_SHOT_MISSILE | plan.launchFlags() | (plan.ignoreWater ? YR_SHOT_IGNORE_WATER_FLOOR:0))) {
+                claim(true,false,plan.unique ? -1:0,YR_SHOT_MISSILE | plan.launchFlags() | (plan.ignoreWater ? YR_SHOT_IGNORE_WATER_FLOOR:0))) {
                 s.missiles.emplace(i,plan);
                 contactSnap=plan.snap;
             }

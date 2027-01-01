@@ -319,7 +319,7 @@ struct MissilePath : StraightPath {
         lead=c.flag("Trajectory.LeadTimeCalculate",1)!=0;
         facingCoord=c.flag("Trajectory.Missile.FacingCoord",0)!=0;
         suicideTurn=c.flag("Trajectory.Missile.SuicideShortOfROT",0)!=0;
-        volatility=c.real("Trajectory.Missile.VolatilityRange",0.,0.,32767.)*256.;
+        volatility=std::trunc((std::min)(1.,c.real("Trajectory.Missile.VolatilityRange",0.,0.,32767.))*256.);
         volatilityPeriod=c.number("Trajectory.Missile.VolatilityPeriod",4,1,INT_MAX);
         char pre[96]{};
         auto field=c.text("Trajectory.Missile.PreAimCoord",pre);
@@ -359,9 +359,11 @@ struct MissilePath : StraightPath {
             preaim={};scatterMin=scatterMax=0;launch=4.;rotation=0.;limit=0.;
             return true;
         }
-        return real("Trajectory.Missile.LaunchSpeed",launch) && launch>=.001 && launch<=32767. &&
+        if (!real("Trajectory.Missile.LaunchSpeed",launch) || !real("Trajectory.Missile.TurningSpeed",turn)) return false;
+        launch=(std::max)(.001,launch);
+        turn=(std::max)(0.,turn);
+        return launch<=32767. && turn<=360. &&
             real("Trajectory.Missile.Acceleration",acceleration) && std::abs(acceleration)<=32767. &&
-            real("Trajectory.Missile.TurningSpeed",turn) && turn>=0. && turn<=360. &&
             real("Trajectory.Missile.SuicideAboveRange",limit) &&
             // Bound only the spatial ray; never enumerate world objects. A
             // zero-turn missile cannot steer around terrain and uses fixed height.
@@ -492,13 +494,18 @@ struct MissilePath : StraightPath {
             const double side=sampled ? sampled->y : (odd ? -double(preaim.y):double(preaim.y));
             const Point selected=sampled ? *sampled:preaim;
             double px=selected.x*co+side*si,py=selected.x*si-side*co,pz=selected.z;
-            const double mult=d*turn/(256.*45.);
+            const double mult=int(d)*turn/(256.*45.);
             if (reduce && turn>1.e-10 && mult<1.) {
-                px=dx*(1.-mult)+px*mult;py=dy*(1.-mult)+py*mult;pz=dz*(1.-mult)+pz*mult;
+                const auto& target=e.data.flight.destination;
+                px=(target.x-e.position.x)*(1.-mult)+px*mult;
+                py=(target.y-e.position.y)*(1.-mult)+py*mult;
+                pz=(target.z-e.position.z)*(1.-mult)+pz*mult;
             }
             dx=px;dy=py;dz=pz;
             spin(dx,dy,dz,co,si,slot);
-            if (reduce && d<2560.) preDistance*=d/2560.;
+            // Mix uses an integer OriginalDistance / (10 * LeptonsPerCell)
+            // here. At short range the reduced launch vector steers at once.
+            if (reduce && d<2560.) preDistance=0.;
         }
         const double magnitude=std::sqrt(dx*dx+dy*dy+dz*dz);
         if (magnitude<1.e-10) return false;
@@ -571,7 +578,9 @@ struct MissilePath : StraightPath {
         Point aim=live.data.aim;
         bool mobile=false;
         const bool replaced=e.original>=0 && (e.original&YR_B_PATH_NEW_TARGET);
-        if (!(searchFlags(live.data)&YR_B_SEEK_LOCKED) && e.target.id>0 && e.target.registration && e.target.generation==ref.generation) {
+        const bool preflight=live.data.preaim>0.;
+        if ((!preflight || replaced) && !(searchFlags(live.data)&YR_B_SEEK_LOCKED) &&
+            e.target.id>0 && e.target.registration && e.target.generation==ref.generation) {
             YR_BActorV1 a{sizeof(a)};
             if (ops.actor && ops.actor(&e.target,-1,&a)==1 && a.struct_size>=sizeof(a) &&
                 a.strength>0 && valid(a.position)) {
@@ -610,14 +619,18 @@ struct MissilePath : StraightPath {
             live.vx=x;live.vy=y;live.vz=z;
             return true;
         }
-        // Apply gravity before acceleration, then rotate the velocity
-        // towards this tick's aim, limited to TurningSpeed degrees.
+        // Mix computes its steering target from the last committed velocity
+        // BEFORE gravity and acceleration. During pre-aim it is exactly one
+        // truncated velocity step ahead. Steering toward the already falling
+        // vector instead makes angled salvos dive throughout their launch.
         const auto& p=e.data.path;
         const auto at=e.position;
+        const double previousSpeed=std::sqrt(p.vx*p.vx+p.vy*p.vy+p.vz*p.vz);
+        if (!std::isfinite(previousSpeed) || previousSpeed>=32768.) return false;
         double x=p.vx,y=p.vy,z=p.vz-gravity;
         const double length=std::sqrt(x*x+y*y+z*z);
-        const bool preflight=live.data.preaim>0.;
-        double distance=preflight ? length : std::sqrt(squared(at,aim));
+        const double aimDistance=std::sqrt(squared(at,aim));
+        double distance=aimDistance;
         if (!std::isfinite(length) || length<1.e-9 || distance==0. || !live.data.remaining) {
             if (!std::isfinite(length)) return false;
             out.value=YR_B_END_SEGMENT;out.dx=at.x;out.dy=at.y;out.count=uint32_t(at.z);
@@ -628,11 +641,15 @@ struct MissilePath : StraightPath {
             (std::min)(current,speed) : (std::max)(current,speed);
         if (rate<=0. || rate>32767.) return false;
         Point steering=aim;
+        if (preflight) {
+            steering={at.x+int(p.vx),at.y+int(p.vy),at.z+int(p.vz)};
+            distance=std::sqrt(squared(at,steering));
+        }
         // Mix StandardVelocityChange: sample displacement between committed
         // target positions, then extrapolate using the mean terminal/current
         // speed. The persisted aim remains the unpredicted target snapshot.
         if (!unique && !preflight && lead && speed>64. && mobile) {
-            const double time=distance/((speed+rate)/2.);
+            const double time=distance/((speed+previousSpeed)/2.);
             const double px=double(aim.x)+(double(aim.x)-live.data.aim.x)*time;
             const double py=double(aim.y)+(double(aim.y)-live.data.aim.y)*time;
             const double pz=double(aim.z)+(double(aim.z)-live.data.aim.z)*time;
@@ -691,15 +708,18 @@ struct MissilePath : StraightPath {
                 }
                 steering.z=avoid ? ground:(desired+at.z)/2;
                 if (horizontal>1.e-10) {
-                    steering.x=at.x+int(hx*rate/horizontal);
-                    steering.y=at.y+int(hy*rate/horizontal);
+                    steering.x=at.x+int(hx*previousSpeed/horizontal);
+                    steering.y=at.y+int(hy*previousSpeed/horizontal);
                 }
                 distance=std::sqrt(squared(at,steering));
                 if (!valid(steering) || distance<1.e-9) return false;
             }
         }
         x/=length;y/=length;z/=length;
-        const double ax=preflight ? x : (steering.x-at.x)/distance,ay=preflight ? y : (steering.y-at.y)/distance,az=preflight ? z : (steering.z-at.z)/distance;
+        // A launch below one lepton can truncate to the zero vector.
+        const double ax=distance ? (steering.x-at.x)/distance : x;
+        const double ay=distance ? (steering.y-at.y)/distance : y;
+        const double az=distance ? (steering.z-at.z)/distance : z;
         const double dot=std::clamp(ax*x+ay*y+az*z,-1.,1.);
         const double angle=std::acos(dot),allowed=turn*(std::numbers::pi/180.);
         if (suicideTurn && !terrainSteering && angle>allowed && dot<=0. && (live.data.flags&6)) {
@@ -714,8 +734,9 @@ struct MissilePath : StraightPath {
                 x=x*retain+ax*blend;y=y*retain+ay*blend;z=z*retain+az*blend;
             }
         }
-        const bool close=!preflight && !terrainSteering && dot>0 && rate>distance;
-        if (close) rate=distance;
+        // The look-ahead and cruise waypoints are not impact locations.
+        const bool close=dot>0 && rate>aimDistance;
+        if (close) rate=aimDistance;
         const bool end=rate>live.data.remaining;
         if (end) rate=live.data.remaining;
         const double factor=rate/std::sqrt(x*x+y*y+z*z);
@@ -724,8 +745,8 @@ struct MissilePath : StraightPath {
         if (!valid(next)) return false;
         out.dx=next.x;out.dy=next.y;out.count=uint32_t(next.z);
         out.vx=x;out.vy=y;out.vz=z;
-        out.value=end || close || (!preflight && squared(next,aim)<double(detonate)*detonate) ? YR_B_END_SEGMENT : YR_B_MANAGED;
-        if (!end && !preflight) snapEnd(e,out,ops);
+        out.value=end || close || squared(next,aim)<double(detonate)*detonate ? YR_B_END_SEGMENT : YR_B_MANAGED;
+        if (!end) snapEnd(e,out,ops);
         // PATH is a proposal only. PATH_RESULT commits once after native
         // movement, including any host clipping. Never persist this scratch.
         live.proposed=live.data;live.proposed.remaining-=int(rate);live.proposed.aim=aim;

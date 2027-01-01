@@ -4,6 +4,14 @@
 
 [编号和服务核对表](PORTING-IDS.md) · [x64 配置与进度](README.md) · [万花镜联动](TELESCOPE.md) · [引擎移植计划](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/PHOBOS-EXTENSION.md) · [API 索引](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/API-INDEX.md) · [工作规则](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/EXTENSION-PORTING.md) · [共享登记](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/EXTENSION-WORK.md)
 
+## 导弹预瞄、拦截耐久与炮塔转向
+
+配套引擎使用联机与原生回放协议 `0x640700C6`、存档格式 107、布局 `0x6400009B`。Phobos 模拟配置为 `0x0006003A0000008A`。更新后请新开游戏。下方旧批次版本号仅用于追溯。
+
+- `Trajectory=Missile` 在预瞄阶段按发射方向、初速与加速度起飞，随后转向目标。启用 `Ranged` 时按上一段速度扣减剩余航程。抛射体的拦截耐久来自 `Strength`，拦截弹头对 `Armor` 的伤害单独结算，不扣减原弹头的攻击力。
+- `ExpandTurretRotation` 使用实际载具转向、闲置计时和炮塔角度限制。带导航目标时优先处理航向，转向结束后恢复原炮塔转速。
+- AE 动画触发的弹头按实际目标护甲查表。倍率为零时跳过，对指定护甲保留非零的负倍率。
+
 ## 拦截落点和方向装甲
 
 配套宿主联机与原生回放协议 `0x640700C5`，Phobos 模拟配置 `0x0006003A00000089`。存档格式 106、布局 `0x6400009A`、弹道子流 13。请同步更新引擎和 DLL 并新开游戏。

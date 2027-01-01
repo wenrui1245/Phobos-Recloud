@@ -29,7 +29,18 @@
     air[29](module.user,&gone,nullptr);
     e.data.intercept.projectile=101;e.data.intercept.invisible=1;e.data.intercept.position.x=399;
     shot.type_index=101;
-    Verify(run()==YR_B_SET && air[35](module.user,&shot,&a)==YR_B_STOP && a.value==YR_B_REMOVE,"invisible bypass, delete");
+    Verify(run()==YR_B_PASS,"No armored kill or override on a zero verse or legacy host");
+    e.original=~3;
+    e.data.intercept.spread=.5;
+    Verify(run()==YR_B_PASS,"Spread uses its actual radius even for invisible projectiles");
+    e.data.intercept.position.x=129;
+    Verify(run()==YR_B_SET && a.value==YR_B_INTERCEPT_REARM && a.dx==0 &&
+        a.count==(YR_B_INTERCEPT_TRACK|YR_B_INTERCEPT_DAMAGE) &&
+        air[35](module.user,&shot,&a)==YR_B_PASS,"A surviving armored round may rearm without retiring");
+    e.original=~0;
+    e.data.intercept.spread=0.;e.data.intercept.position.x=399;
+    Verify(run()==YR_B_SET && (a.count&YR_B_INTERCEPT_FINISH) &&
+        air[35](module.user,&shot,&a)==YR_B_STOP && a.value==YR_B_REMOVE,"invisible bypass, delete");
     ++shotRegistration;
     Verify(air[35](module.user,&shot,&a)==YR_B_PASS,"stale interception");
     air[29](module.user,&gone,nullptr);

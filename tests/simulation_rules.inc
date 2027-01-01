@@ -1055,6 +1055,14 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
         if (phase==8) {
             const char* opt=nullptr;
             if (layer==YR_INI_RULES && !strcmp(section,"General") && !strcmp(key,"ExpandTurretRotation")) opt="yes";
+            if (layer==YR_INI_RULES && !strcmp(section,"AudioVisual") && !strcmp(key,"Turret.IdleRotate")) opt="yes";
+            if (layer==YR_INI_RULES && !strcmp(section,"MJBSHIP")) {
+                // Omit BodyOrientationSymmetric to exercise the original default.
+                if (!strcmp(key,"Turret.BodyFoundation") || !strcmp(key,"Turret.BodyOrientation")) opt="yes";
+                if (!strcmp(key,"Turret.BodyOrientationAngle")) opt="90";
+                if (!strcmp(key,"Turret.Restriction")) opt="120";
+            }
+            if (layer==YR_INI_MAP && !strcmp(section,"P06BAD") && !strcmp(key,"Turret.IdleRotate")) opt="no";
             if (layer==YR_INI_RULES && !strcmp(section,"P06TYPE") && !strcmp(key,"RecountBurst")) opt="yes";
             if (layer==YR_INI_RULES && !strcmp(section,"General") && !strcmp(key,"InTransportInfantryAmmoFix")) opt="yes";
             if (layer==YR_INI_RULES && !strcmp(section,"Gun")) {
@@ -1579,6 +1587,8 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
             if (!strcmp(section,"ROUND2") && !strcmp(key,"SubjectToWater")) value="yes";
             if (!strcmp(section,"ROUND2") && !strcmp(key,"SubjectToWater.Detonate")) value="no";
             if (!strcmp(section,"ROUND2") && !strcmp(key,"Interceptable.DeleteOnIntercept")) value="yes";
+            if (!strcmp(section,"ROUND2") && !strcmp(key,"Armor")) value="MissileArmor";
+            if (!strcmp(section,"ROUND2") && !strcmp(key,"Interceptable.WeaponOverride")) value="MILLGUN";
             if (!strcmp(section,"SWAP") || !strcmp(section,"POWER")) {
                 if (!strcmp(key,"PenetratesTransport.Level")) value="12";
                 if (!strcmp(key,"PenetratesTransport.DamageAll")) value=!strcmp(section,"POWER") ? "no" : "yes";

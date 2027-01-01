@@ -203,7 +203,10 @@ struct StraightPath {
             }
             if (!real("Trajectory.Bombard.FallSpeed",speed)) return false;
         }
-        return speed>=(direct ? 1. : 2.) && speed<=32767.;
+        // Missile carriers may deliberately disperse at the muzzle with
+        // Speed=0. Mix gives these a tiny positive speed, not native flight.
+        if (homing) speed=(std::max)(.001,speed);
+        return speed>=(homing ? .001 : direct ? 1. : 2.) && speed<=32767.;
     }
     static double squared(Point a,Point b) {
         const double x=double(a.x)-b.x,y=double(a.y)-b.y,z=double(a.z)-b.z;

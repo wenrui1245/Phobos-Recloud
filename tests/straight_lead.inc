@@ -157,6 +157,79 @@ static void CheckPhysicalGeometry()
     e.owner.generation=7;e.actor={7,3,101,YR_TECHNO_UNIT};e.target={7,4,102,YR_TECHNO_UNIT};e.instance=123;
     e.stage=YR_B_INITIAL;e.position=from;e.data.flight.destination=aim;e.data.flight.warhead=1;
     YR_BReplyV1 v{sizeof(v)};
+    {
+        YR_SidebarConfigV2 shots{"",nullptr,[](void*,uint32_t layer,const char* section,const char* key,char* buf,uint32_t cap)->int32_t {
+            if (layer!=YR_INI_RULES) return 0;
+            const bool carrier=!std::strcmp(section,"ShotgunInvisibleLow");
+            const bool stinger=!std::strcmp(section,"StingerHeatSeeker");
+            const char* value=!std::strcmp(key,"Trajectory.Speed") ? (carrier ? "0":stinger ? "200.0":"100") :
+                !std::strcmp(key,"Trajectory.Missile.LaunchSpeed") ? (carrier ? "0":"20") :
+                !std::strcmp(key,"Trajectory.Missile.Acceleration") ? (carrier ? "0":stinger ? "6":"12") :
+                !std::strcmp(key,"Acceleration") && stinger ? "6" :
+                !std::strcmp(key,"Trajectory.Missile.TurningSpeed") ? (carrier ? "0":"10") :
+                !std::strcmp(key,"Trajectory.Missile.LockDirection") && carrier ? "yes" :
+                !std::strcmp(key,"Trajectory.Missile.ReduceCoord") && !carrier ? "no" :
+                !std::strcmp(key,"Trajectory.Missile.PreAimCoord") && !carrier ? (stinger ? "125,0,220":"200,0,200") :
+                !std::strcmp(key,"Gravity") && !std::strcmp(section,"AudioVisual") ? "6" : nullptr;
+            return value ? std::snprintf(buf,cap,"%s",value) : 0;
+        },nullptr};
+        MissilePath carrier,missile;
+        MissileBook journal;
+        Verify(carrier.read({shots,"ShotgunInvisibleLow"},metrics) && carrier.locked &&
+            carrier.speed==.001 && carrier.launch==.001 && carrier.birth(e,v,journal,refs,ops) &&
+            std::abs(v.vx-.001)<1.e-12,"Zero-speed missile stays at the muzzle for its disperse volley");
+        Verify(missile.read({shots,"AAMammothTusk"},metrics) && missile.birth(e,v,journal,refs,ops) &&
+            missile.gravity==6. && v.vx>14. && v.vx<15. && v.vx==v.vz,"Diagonal missile pre-aim");
+        auto born=e;
+        born.stage=YR_B_CREATE;born.data.flight.vx=v.vx;born.data.flight.vy=v.vy;born.data.flight.vz=v.vz;
+        missile.birth(born,v,journal,refs,ops);
+        auto round=e;
+        round.stage=YR_B_PATH;round.data.path={from,aim,v.vx,v.vy,v.vz};
+        const double angle=std::atan2(v.vz-6.,v.vx)+std::numbers::pi/18.;
+        sample.y+=12;
+        Verify(missile.step(round,v,journal,refs,ops) && v.value==YR_B_MANAGED &&
+            std::abs(std::atan2(v.vz,v.vx)-angle)<1.e-9 && v.vy==0. &&
+            journal.shots.at(123).proposed.aim.y==aim.y,"Pre-aim steers back toward the pre-gravity vector");
+        auto& saved=journal.shots.at(123).data;
+        saved.preaim=0.;
+        missile.turn=180.;
+        round.data.path={from,aim,20.,0.,0.};
+        const int leadY=int(12.*std::sqrt(1000.*1000.+12.*12.)/60.);
+        Verify(missile.step(round,v,journal,refs,ops) &&
+            std::abs(v.vy/v.vx-(12.+leadY)/1000.)<1.e-9,"Lead uses the previous 20 and final 100, before acceleration");
+        sample=aim;
+        missile.reduce=true;
+        journal.clear();
+        Verify(missile.birth(e,v,journal,refs,ops),"Reduced missile launches");
+        born.data.flight.vx=v.vx;born.data.flight.vy=v.vy;born.data.flight.vz=v.vz;
+        missile.birth(born,v,journal,refs,ops);
+        Verify(journal.shots.at(123).data.preaim==0.,"Close reduced missiles steer immediately");
+        // Long shot to exercise cruise speed as well as the real short-range
+        // Stinger in the host scene. Keep both native and trajectory Acceleration.
+        MissilePath stinger;
+        sample={18024,1024,400};
+        auto longShot=e;longShot.data.flight.destination=sample;
+        journal.clear();
+        Verify(stinger.read({shots,"StingerHeatSeeker"},metrics) && stinger.birth(longShot,v,journal,refs,ops) &&
+            v.vz>17. && v.vx>9.,"Stinger launches up and forward");
+        longShot.stage=YR_B_CREATE;longShot.data.flight.vx=v.vx;longShot.data.flight.vy=v.vy;longShot.data.flight.vz=v.vz;
+        stinger.birth(longShot,v,journal,refs,ops);
+        longShot.data.path={from,sample,v.vx,v.vy,v.vz};
+        int atCap=0;
+        for (int tick=1;tick<=60;++tick) {
+            const double expected=(std::min)(200.,std::hypot(v.vx,v.vy,v.vz-6.)+6.);
+            longShot.stage=YR_B_PATH;longShot.tick=tick;
+            Verify(stinger.step(longShot,v,journal,refs,ops) && v.value==YR_B_MANAGED &&
+                std::abs(std::hypot(v.vx,v.vy,v.vz)-expected)<1.e-8,"Stinger applies exactly one acceleration and cap");
+            if (expected==200.) ++atCap;
+            longShot.stage=YR_B_PATH_RESULT;
+            longShot.position={v.dx,v.dy,int(v.count)};
+            longShot.data.path.vx=v.vx;longShot.data.path.vy=v.vy;longShot.data.path.vz=v.vz;
+            Verify(journal.accept(longShot),"Stinger accepts one step per tick");
+        }
+        Verify(atCap>5,"Stinger reaches and sustains the 200-lepton speed cap");
+        sample=aim;
+    }
     StraightPath::Pending rolls{};
     index=0;
     Verify(direct.decide(e,v,ops,rolls) && v.vy< -50. && v.vz==0.,"Even slot spread");
