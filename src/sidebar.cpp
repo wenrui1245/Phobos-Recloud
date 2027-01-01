@@ -555,7 +555,7 @@ extern "C" __declspec(dllexport) const YR_ServiceHooksV1* __cdecl YR_Extension_S
         }};
     return publish(registry->context,YR_GROUP_ORDER_SERVICE,1,&group,sizeof(group))
         || publish(registry->context,YR_UNIT_OVERRIDE_SERVICE,1,PhobosUnitOverride(),sizeof(YR_UnitOverrideV1))
-                || publish(registry->context, YR_ATTACH_EFFECT_SERVICE, 1, PhobosAttachAPI(), sizeof(YR_AttachSyncV1))
+                || publish(registry->context, YR_ATTACH_EFFECT_SERVICE, 1, PhobosAttachAPI(), sizeof(YR_AttachEditsV1))
                 || publish(registry->context,YR_BOLT_TRAILS_SERVICE,1,&bolts,sizeof(bolts))
                 || publish(registry->context,YR_INTERCEPTOR_SERVICE,1,PhobosInterceptorAPI(),sizeof(YR_InterceptorV1))
                 || publish(registry->context, PH_AIRPORT_EXIT_SERVICE, 1, &AirportExitAPI, sizeof(AirportExitAPI))

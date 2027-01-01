@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "attach_effect.h"
+#include "yrpp_target.hpp"
+#include <memory>
 #include "attach_events.h"
 #include "laser_trail.h"
 #include "passenger_rules.h"
@@ -90,18 +92,20 @@ struct Read {
     }
 };
 using Items=std::vector<YR_AttachItemV1>;
-struct Row {
-    // The host reinterprets the binding pointer as the published tail, so
-    // every tail overlays the binding's storage. Only one tail is live.
-    union {
-        YR_AttachBindingV1 output{};
-        YR_AttachWeaponFilterV1 filter;
-        YR_AttachCumulativeRemoveV1 cumrem;
-        YR_AttachResponseBindingV1 response;
-    };
-    Items add,remove,passenger,required,blocked;
+struct AttachInfo {
+    YR_AttachRemovalOrderV1 policy{};
+    Items add;
     int sourceLimit=-1;
     bool replaceLonger=false;
+    YR_AttachBindingV1& binding() { return policy.base.base.base; }
+    const YR_AttachBindingV1& binding() const { return policy.base.base.base; }
+};
+struct Row : AttachInfo {
+    // The weapon's requirements and a spy's self-owned effect are not
+    // the command applied to its victim. Keep each list's own policy.
+    std::unique_ptr<YR_AttachWeaponGroupsV1> filter;
+    std::unique_ptr<AttachInfo> editInfo;
+    Items remove,passenger,required,blocked;
     YR_BLayerEditV1 edit{};
     std::vector<YR_EffectItemV1> grants;
     std::vector<YR_BLayerDropV1> drops;
@@ -122,19 +126,20 @@ struct OneShot {
         hide=!PhobosRules::Text::ParseBool(setting,detach) || detach!=0;
     }
 };
-unsigned Triggers(const Read& ini,const char* key) {
-    auto text=ini.text(key);
-    if (text.empty()) return 1u<<YR_B_EXPIRE_LAYER;
+unsigned Triggers(const Read& ini,const char* key,int layer=-1,unsigned previous=1u<<YR_B_EXPIRE_LAYER) {
+    auto text=ini.text(key,layer);
+    if (text.empty()) return previous;
     unsigned mask=0;
     // Parse the configured tokens once in the binding buffer. Missing and
     // explicit none differ: the latter disables even the default expiry.
     char* context=nullptr;
     for (auto* word=strtok_s(text.data(),", \t",&context);word;word=strtok_s(nullptr,", \t",&context)) {
-        if (!_stricmp(word,"all")) return 0x3c;
-        if (!_stricmp(word,"expire")) mask|=1u<<YR_B_EXPIRE_LAYER;
+        if (!_stricmp(word,"all")) mask|=0x3c;
+        else if (!_stricmp(word,"expire")) mask|=1u<<YR_B_EXPIRE_LAYER;
         else if (!_stricmp(word,"discard")) mask|=1u<<YR_B_DISCARD_LAYER;
         else if (!_stricmp(word,"remove")) mask|=1u<<YR_B_REMOVE_LAYER;
         else if (!_stricmp(word,"death")) mask|=1u<<YR_B_DEATH_LAYER;
+        else if (layer>=0 && _stricmp(word,"none")) return previous;
     }
     return mask;
 }
@@ -178,6 +183,7 @@ struct GroupedRule {
     std::vector<const char*> art;
     std::vector<std::string> allow,deny;
     std::vector<const char*> accepted,rejected;
+    std::vector<std::string> memberships;
     std::vector<const char*> names;
 };
 std::map<std::string,PhobosTaunt::Rule,Less> auras;
@@ -205,7 +211,7 @@ int32_t __cdecl interceptor(const char* id) noexcept {
 std::map<std::string,Row,Less> rows[4];
 // Original descriptors only. A command-synthesized temporary is never
 // indexed or retained. The host's candidate and live actors are borrowed.
-std::map<const YR_AttachBindingV1*,const Row*> policies;
+std::map<const YR_AttachBindingV1*,const AttachInfo*> policies;
 void __cdecl reset() noexcept {
     auras.clear();
     anyScale=anyTrails=false;
@@ -226,56 +232,83 @@ const YR_AttachBindingV1* __cdecl binding(const char* id,uint32_t kind) noexcept
     if (!id || kind>YR_AE_HOUSE || rows[kind].empty()) return nullptr;
     auto& table=rows[kind];
     const auto it=table.find(id);
-    return it==table.end() || !it->second.output.struct_size ? nullptr : &it->second.output;
+    if (it==table.end() || !it->second.binding().struct_size) return nullptr;
+    return it->second.filter ? &it->second.filter->base.base : &it->second.binding();
 }
-// The shared AffectedHouse token mask: owner 1, allies 2, enemies 4,
-// neutral 8, all 15. none and an unset key both leave the mask empty.
-unsigned HouseMask(const Read& ini,const char* key) {
-    unsigned mask=0;
-    for (const auto& t:ini.list(key)) {
-        const char* word=t.c_str();
-        if (!_stricmp(word,"owner") || !_stricmp(word,"self")) mask|=1;
-        else if (!_stricmp(word,"allies") || !_stricmp(word,"ally") || !_stricmp(word,"team")) mask|=3;
-        else if (!_stricmp(word,"enemies") || !_stricmp(word,"enemy")) mask|=4;
-        else if (!_stricmp(word,"neutral")) mask|=8;
-        else if (!_stricmp(word,"all")) mask|=15;
-    }
-    return mask;
+const YR_AttachBindingV1* __cdecl editBinding(const char* id,uint32_t kind,const YR_BLayerEditV1* edit) noexcept {
+    if (!id || (kind!=YR_AE_WEAPON && kind!=YR_AE_UNIT)) return nullptr;
+    auto& table=rows[kind];
+    const auto it=table.find(id);
+    if (it==table.end() || edit!=&it->second.edit || !it->second.editInfo) return nullptr;
+    return &it->second.editInfo->binding();
 }
-// Mix defaults combat and received-damage house filters to All.
-unsigned CombatHouses(const Read& ini,const char* key,const char* old=nullptr) {
-    const auto parse=[&](const char* setting,unsigned fallback) {
-        if (ini.text(setting).empty()) return fallback;
-        unsigned mask=0;
-        for (const auto& t:ini.list(setting)) {
-            const char* word=t.c_str();
-            if (!_stricmp(word,"owner") || !_stricmp(word,"self")) mask|=1;
-            else if (!_stricmp(word,"allies") || !_stricmp(word,"ally")) mask|=2;
-            else if (!_stricmp(word,"team")) mask|=3;
-            else if (!_stricmp(word,"enemies") || !_stricmp(word,"enemy")) mask|=4;
-            else if (!_stricmp(word,"neutral")) mask|=8;
-            else if (!_stricmp(word,"others")) mask|=14;
-            else if (!_stricmp(word,"all")) mask|=15;
-            else return fallback;
-        }
-        return mask;
+// Mix 314a8b26 Utilities/TemplateDef.h read<AffectedTarget>. Unlike a list
+// of IDs, "none" is a value. Commit only after the whole mask has parsed.
+static void readTarget(uint32_t& value,const std::string& text) {
+    if (text.empty()) return;
+    using YRpp::AffectedTarget;
+    static constexpr std::pair<const char*, AffectedTarget> Names[] = {
+        {"land", AffectedTarget::Land}, {"water", AffectedTarget::Water},
+        {"empty", AffectedTarget::NoContent}, {"infantry", AffectedTarget::Infantry},
+        {"units", AffectedTarget::Unit}, {"buildings", AffectedTarget::Building},
+        {"aircraft", AffectedTarget::Aircraft}, {"all", AffectedTarget::All},
+        {"none", AffectedTarget::None}
     };
-    return parse(key,old ? parse(old,15) : 15);
+    auto parsed = AffectedTarget::None;
+    std::string_view input{text};
+    for (;;) {
+        const auto comma=input.find(',');
+        const auto token=PhobosRules::Text::trim(input.substr(0,comma));
+        bool matched = false;
+        for (auto const& [name, val] : Names) {
+            if (PhobosRules::Text::detail::EqualIgnoreCase(token,name)) {
+                parsed = parsed | val;
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) return;
+        if (comma==input.npos) break;
+        input.remove_prefix(comma+1);
+    }
+    value=uint32_t(parsed);
 }
-unsigned TargetMask(const Read& ini,const char* key,unsigned fallback=255) {
-    if (ini.text(key).empty()) return fallback;
-    unsigned mask=0;
-    // A bad enum token leaves the original default, as Mix's parser does.
-    for (const auto& word:ini.list(key)) {
-        if (!_stricmp(word.c_str(),"land")) mask|=1;
-        else if (!_stricmp(word.c_str(),"water")) mask|=2;
-        else if (!_stricmp(word.c_str(),"empty")) mask|=4;
-        else if (!_stricmp(word.c_str(),"infantry")) mask|=8;
-        else if (!_stricmp(word.c_str(),"units")) mask|=16;
-        else if (!_stricmp(word.c_str(),"buildings")) mask|=32;
-        else if (!_stricmp(word.c_str(),"aircraft")) mask|=64;
-        else if (!_stricmp(word.c_str(),"all")) mask|=255;
-        else return fallback;
+uint32_t CombatHouses(const Read& ini,const char* key,const char* old=nullptr) {
+    uint32_t value=15;
+    const auto parse=[&](const char* setting,int layer) {
+        const auto text=ini.text(setting,layer);
+        if (text.empty()) return;
+        uint32_t mask=0;
+        for (size_t first=0;first<text.size();) {
+            const auto end=text.find(',',first);
+            const auto word=PhobosRules::Text::trim(std::string_view(text).substr(first,end-first));
+            const auto is=[&](const char* token) {
+                return word.size()==std::strlen(token) && !_strnicmp(word.data(),token,word.size());
+            };
+            if (is("owner") || is("self")) mask|=1;
+            else if (is("allies") || is("ally")) mask|=2;
+            else if (is("enemies") || is("enemy")) mask|=4;
+            else if (is("neutral")) mask|=8;
+            else if (is("team")) mask|=3;
+            else if (is("others")) mask|=6;
+            else if (is("all")) mask|=15;
+            else if (!is("none")) return;
+            if (end==std::string::npos) break;
+            first=end+1;
+        }
+        value=mask;
+    };
+    for (auto layer:{YR_INI_RULES,YR_INI_MAP}) {
+        if (old) parse(old,layer);
+        parse(key,layer);
+    }
+    return value;
+}
+static uint32_t TargetMask(const Read& ini,const char* key,const char* old=nullptr) {
+    uint32_t mask=uint32_t(YRpp::AffectedTarget::All);
+    for (const auto layer:{YR_INI_RULES,YR_INI_MAP}) {
+        if (old) readTarget(mask,ini.text(old,layer));
+        readTarget(mask,ini.text(key,layer));
     }
     return mask;
 }
@@ -302,6 +335,7 @@ void CombatRules(GroupedRule& data,const Read& ini) {
     c.revenge_use_invoker=ini.flag("RevengeWeapon.UseInvokerAsOwner");
     c.reflect_enabled=ini.flag("ReflectDamage");
     c.reflect_warhead=asset(data.reflectWarhead,"ReflectDamage.Warhead");
+    if (c.reflect_warhead && !_stricmp(c.reflect_warhead,"<default>")) c.reflect_warhead=nullptr;
     c.reflect_detonate=ini.flag("ReflectDamage.Warhead.Detonate");
     c.reflect_multiplier=signedNumber("ReflectDamage.Multiplier",1.);
     c.reflect_chance=std::clamp(signedNumber("ReflectDamage.Chance",1.),0.,1.);
@@ -330,7 +364,7 @@ void CombatRules(GroupedRule& data,const Read& ini) {
     m.armor_delay=(std::max)(0,ini.integer("ArmorMultiplier.Delay"));
     m.armor_houses=CombatHouses(ini,"ArmorMultiplier.AffectsHouse");
     names(data.armorHitAnims,"ArmorMultiplier.HitAnim",m.armor_hit_anim_count,m.armor_hit_anims);
-    m.affects_targets=TargetMask(ini,"AffectsTarget",TargetMask(ini,"AffectTargets"));
+    m.affects_targets=TargetMask(ini,"AffectsTarget","AffectTargets");
     m.force_decloak=ini.flag("ForceDecloak");
     m.duration_firepower=ini.flag("Duration.ApplyFirepowerMult");
     m.duration_target_armor=ini.flag("Duration.ApplyArmorMultOnTarget");
@@ -532,7 +566,9 @@ void register_type(const Read& ini,bool unified) {
     if (data.expireWeapon.size()>=96 || !_stricmp(data.expireWeapon.c_str(),"none") ||
         !_stricmp(data.expireWeapon.c_str(),"<none>")) data.expireWeapon.clear();
     if (!data.expireWeapon.empty()) data.tint.expire_weapon=data.expireWeapon.c_str();
-    data.tint.trigger_on=Triggers(ini,"ExpireWeapon.TriggerOn");
+    data.tint.trigger_on=1u<<YR_B_EXPIRE_LAYER;
+    for (auto layer:{YR_INI_RULES,YR_INI_MAP})
+        data.tint.trigger_on=Triggers(ini,"ExpireWeapon.TriggerOn",layer,data.tint.trigger_on);
     data.tint.cumulative_only_once=ini.flag("ExpireWeapon.CumulativeOnlyOnce")?1:0;
     data.tint.use_invoker_as_owner=ini.flag("ExpireWeapon.UseInvokerAsOwner")?1:0;
     data.allow=ini.list("AffectTypes");
@@ -572,7 +608,7 @@ void register_type(const Read& ini,bool unified) {
     if (unified && ini.integer("DiscardOn.ReceivedDamage.Count")>0) r.discard|=YR_AE_DAMAGE;
     CombatRules(data,ini);
     LifecycleRules(data,ini);
-    const auto memberships=ini.list("Groups");
+    data.memberships=CommaList(ini,"Groups");
     // Only publish references after every definition read succeeded.
     // A later erase would leave dangling names in the group index.
     if (ini.invalid) { definitions.erase(it); return; }
@@ -581,13 +617,13 @@ void register_type(const Read& ini,bool unified) {
     if (!data.hideAnimations.view.empty() || !data.offsetRequirements.empty()) deferredVisualNames.push_back(&data);
     if (aura) auras.try_emplace(ini.id);
     anyScale|=data.scale!=1.;
-    for (const auto& group:memberships) {
+    for (const auto& group:data.memberships) {
         auto pos=groups.try_emplace(group).first;
         // One definition is registered atomically. A second occurrence of
         // this group can only repeat its last canonical member.
         if (!pos->second.empty() && pos->second.back().name==r.name) continue;
         pos->second.push_back({r.name,0,0,-1,-1});
-        data.names.push_back(pos->first.c_str());
+        data.names.push_back(group.c_str());
     }
     output.base.prefix.prefix.prefix.groups=data.names.data();
     output.base.prefix.prefix.prefix.group_count=uint32_t(data.names.size());
@@ -667,33 +703,62 @@ void __cdecl begin(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,YR_ListEntri
 // Prepare one immutable edit per configured weapon / infiltrated building.
 // Each source list is expanded only during bind. No group search, borrowed
 // INI, scratch allocation or lookup of individual effects on each shot.
-void bindEdit(Row& row,const Read& ini,bool spy) {
-    const std::string prefix=spy ? "SpyEffect.AttachEffect." : "AttachEffect.";
-    const auto list=[&](const char* suffix){return ini.list((prefix+suffix).c_str());};
-    const auto add=list("AttachTypes"),remove=list("RemoveTypes"),sets=list("RemoveGroups");
-    if (add.empty() && remove.empty() && sets.empty()) return;
-    const auto durations=list("DurationOverrides"),low=list("CumulativeRemoveMinCounts"),
-        high=list("CumulativeRemoveMaxCounts");
-    const auto at=[](const auto& v,size_t i) {
-        return v.empty() ? 0 : Read::parse(v[(std::min)(i,v.size()-1)],0);
-    };
-    for (size_t i=0;i<add.size();++i) {
-        if (const auto* r=rule(add[i].c_str()))
-            row.grants.push_back({r->name,(std::max)(-1,at(durations,i)),0,-1,-1,0});
+static void bindAttach(AttachInfo& info,const Read& ini,const std::string& prefix,
+                       const std::vector<std::string>& add,bool hasDelay,Row* batch=nullptr) {
+    auto& b=info.binding();
+    b.struct_size=sizeof(b);
+    b.same_source=1;
+    const auto durations=ini.list((prefix+"DurationOverrides").c_str());
+    const auto initial=ini.list((prefix+"InitialDelays").c_str());
+    std::vector<std::string> delays,recreate;
+    if (hasDelay) {
+        delays=ini.list((prefix+"Delays").c_str());
+        recreate=ini.list((prefix+"RecreationDelays").c_str());
+    } else {
+        info.sourceLimit=ini.integer((prefix+"CumulativeSourceMaxCount").c_str(),-1);
+        b.refresh_all=ini.flag((prefix+"CumulativeRefreshAll").c_str());
+        b.refresh_on_attach=ini.flag((prefix+"CumulativeRefreshAll.OnAttach").c_str());
+        b.same_source=ini.flag((prefix+"CumulativeRefreshSameSourceOnly").c_str(),true);
+        const int local=ini.boolean((prefix+"ReplaceLongerDuration").c_str(),-1);
+        if (local<0) {
+            const Read general{ini.cfg,ini.has,"General"};
+            info.replaceLonger=general.flag("AttachEffect.ReplaceLongerDuration");
+            ini.invalid|=general.invalid;
+        } else info.replaceLonger=local!=0;
     }
-    // ABI requires unique removal names. An explicit entry takes precedence
-    // over an overlapping group, and group expansion retains registry order.
-    // Both paths use the same registry-owned name pointer. The value
-    // tracks first membership in the group list, whose count indices
-    // restart at zero independently of explicit RemoveTypes.
-    std::map<const char*,bool> seen;
-    const auto drop=[&](const char* name,size_t i) {
-        row.drops.push_back({name,uint32_t((std::max)(0,at(low,i))),uint32_t((std::max)(0,at(high,i)))});
-    };
-    for (size_t i=0;i<remove.size();++i) {
-        const auto* r=rule(remove[i].c_str());
-        if (r && seen.try_emplace(r->name,false).second) drop(r->name,i);
+    info.add.reserve(add.size());
+    if (batch) batch->grants.reserve(add.size());
+    for (size_t index=0;index<add.size();++index) {
+        const auto* r=rule(add[index].c_str());
+        if (!r) continue;
+        const auto at=[&](const auto& values,int fallback) {
+            if (values.empty()) return fallback;
+            return Read::parse(values[values.size()>index ? index : values.size()-1],fallback);
+        };
+        // The command ABI represents every indefinite duration as -1.
+        YR_AttachItemV1 item{r->name,(std::max)(-1,at(durations,0)),(std::max)(0,at(initial,0)),-1,-1};
+        if (hasDelay) {
+            // Unified self grants opt into renewal explicitly.
+            const bool unified=r->struct_size>=sizeof(YR_AttachUnifiedRuleV1) &&
+                reinterpret_cast<const YR_AttachUnifiedRuleV1*>(r)->unified==1;
+            item.delay=at(delays,unified ? -1 : 0);
+            item.recreate=at(recreate,-1);
+        }
+        info.add.push_back(item);
+        if (batch) {
+            if (item.initial) batch->edit.flags|=YR_B_DELAY;
+            batch->grants.push_back({item.name,item.duration,item.initial,item.delay,item.recreate,0});
+        }
     }
+    b.add={info.add.data(),uint32_t(info.add.size())};
+}
+// Use one removal list for warheads, weapons and infiltrated buildings.
+// Mix GetTypesFromGroups takes the union. Canonical IDs are stable
+// during binding. Emit each member in first encounter order, independent
+// of x64 heap addresses. Named removals have precedence over the union.
+using GroupMembers=std::map<const char*,bool>;
+template<class Emit>
+static void expandGroups(const std::vector<std::string>& sets,GroupMembers& seen,Emit emit) {
     size_t pos=0;
     for (const auto& name:sets) {
         const auto it=groups.find(name);
@@ -702,22 +767,79 @@ void bindEdit(Row& row,const Read& ini,bool spy) {
             const auto [slot,fresh]=seen.try_emplace(item.name,false);
             if (slot->second) continue;
             slot->second=true;
-            if (fresh) drop(item.name,pos);
+            if (fresh) emit(item,pos);
             ++pos;
         }
+    }
+}
+// Each source list is expanded only during bind. No group search, borrowed
+// INI, scratch allocation or lookup of individual effects on each shot.
+void bindEdit(Row& row,const Read& ini,uint32_t kind) {
+    const bool spy=kind==YR_AE_UNIT,warhead=kind==YR_AE_WARHEAD;
+    const std::string prefix=spy ? "SpyEffect.AttachEffect." : "AttachEffect.";
+    const auto list=[&](const char* suffix){return ini.list((prefix+suffix).c_str());};
+    const auto remove=list("RemoveTypes"),sets=list("RemoveGroups");
+    const auto at=[](const auto& v,size_t i) {
+        return v.empty() ? 0 : Read::parse(v[(std::min)(i,v.size()-1)],0);
+    };
+    if (!warhead) {
+        const auto add=list("AttachTypes");
+        if (add.empty() && remove.empty() && sets.empty()) return;
+        if (!add.empty()) {
+            row.editInfo=std::make_unique<AttachInfo>();
+            bindAttach(*row.editInfo,ini,prefix,add,false,&row);
+        }
+    } else if (remove.empty() && sets.empty()) {
+        return;
+    }
+    const auto low=list("CumulativeRemoveMinCounts"),high=list("CumulativeRemoveMaxCounts");
+    // ABI requires unique removal names. An explicit entry takes precedence
+    // over an overlapping group, and group expansion retains registry order.
+    // Both paths use the same registry-owned name pointer. The value
+    // tracks first membership in the group list, whose count indices
+    // restart at zero independently of explicit RemoveTypes.
+    GroupMembers seen;
+    const auto drop=[&](const char* name,size_t i) {
+        row.drops.push_back({name,uint32_t((std::max)(0,at(low,i))),uint32_t((std::max)(0,at(high,i)))});
+        if (warhead) row.remove.push_back({name,0,0,-1,-1});
+    };
+    for (size_t i=0;i<remove.size();++i) {
+        const auto* r=rule(remove[i].c_str());
+        if (r && seen.try_emplace(r->name,false).second) drop(r->name,i);
+    }
+    if (warhead) row.policy.named_count=uint32_t(row.drops.size());
+    expandGroups(sets,seen,[&](const auto& item,size_t pos) {
+        drop(item.name,warhead ? row.drops.size()-row.policy.named_count : pos);
+    });
+    if (warhead) {
+        // Keep the public cumulative removal arrays in the ABI 1 prefix.
+        // Only new readers also use the named/group boundary.
+        auto& tail=row.policy.base.base;
+        for (const auto& drop:row.drops) {
+            row.remMin.push_back(int32_t(drop.minimum));
+            row.remMax.push_back(int32_t(drop.maximum));
+        }
+        tail.remove_min_count=uint32_t(row.remMin.size());
+        tail.remove_max_count=uint32_t(row.remMax.size());
+        tail.remove_min=row.remMin.data();
+        tail.remove_max=row.remMax.data();
+        return;
     }
     if (row.grants.size()+row.drops.size()>YR_EFFECT_MAX_ITEMS ||
         (row.grants.empty() && row.drops.empty())) return;
     auto& edit=row.edit;
     edit.struct_size=sizeof(edit);
-    if (ini.flag((prefix+"CumulativeRefreshAll").c_str())) edit.flags|=YR_B_REFRESH_ALL;
-    if (ini.flag((prefix+"CumulativeRefreshAll.OnAttach").c_str())) edit.flags|=YR_B_REFRESH_ATTACH;
-    if (ini.flag((prefix+"CumulativeRefreshSameSourceOnly").c_str(),true)) edit.flags|=YR_B_SAME_SOURCE;
+    if (row.editInfo) {
+        const auto& policy=row.editInfo->binding();
+        if (policy.refresh_all) edit.flags|=YR_B_REFRESH_ALL;
+        if (policy.refresh_on_attach) edit.flags|=YR_B_REFRESH_ATTACH;
+        if (policy.same_source) edit.flags|=YR_B_SAME_SOURCE;
+    }
     edit.add_count=uint32_t(row.grants.size());edit.add=row.grants.data();
     edit.remove_count=uint32_t(row.drops.size());edit.remove=row.drops.data();
 }
 void bindResponse(Row& row,const Read& ini) {
-    auto& out=row.response;
+    auto& out=row.policy.base;
     const auto present=[&](const char* key,uint32_t bit) {
         const bool exists=ini.has(ini.cfg.context,YR_INI_MAP,ini.id,key) ||
             ini.has(ini.cfg.context,YR_INI_RULES,ini.id,key);
@@ -758,28 +880,26 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
         const Read ini{*cfg,has,id};
         auto& table=rows[kind];
         if (auto it=table.find(id);it!=table.end()) {
-            policies.erase(&it->second.output);
+            policies.erase(&it->second.binding());
+            if (it->second.editInfo) policies.erase(&it->second.editInfo->binding());
             table.erase(it);
         }
         Row row;
-        // WH response storage extends the old cumulative-removal prefix. Zero
-        // that whole union member before filling the shared binding fields.
-        if (kind==YR_AE_WARHEAD) row.response={};
-        auto& b=row.output;
+        auto& b=row.binding();
         b.struct_size=sizeof(b);
         uint32_t reqPlain=0,blkPlain=0;
-        int reqHouses=0,blkHouses=0;
-        const auto select=[&](Items& out,const char* key,const char* grouping=nullptr) -> uint32_t {
+        bool reqGroups=false,blkGroups=false;
+        const auto select=[&](Items& out,const char* key,const char* grouping=nullptr,bool* present=nullptr) {
             for (const auto& name:ini.list(key))
                 if (auto* r=rule(name.c_str())) out.push_back({r->name,0,0,-1,-1});
-            // Original passes index their counts per list, so the plain
-            // names before group expansions need their own split point.
-            const uint32_t plain=uint32_t(out.size());
-            if (grouping) for (const auto& group:ini.list(grouping)) {
-                const auto found=groups.find(group);
-                if (found!=groups.end()) out.insert(out.end(),found->second.begin(),found->second.end());
+            const auto named=uint32_t(out.size());
+            if (grouping) {
+                GroupMembers seen;
+                const auto groups=CommaList(ini,grouping);
+                *present=!groups.empty();
+                expandGroups(groups,seen,[&](const auto& item,size_t) { out.push_back(item); });
             }
-            return plain;
+            return named;
         };
         // A negative count can only fail a comparison in the original, so
         // the values pass through unclamped.
@@ -789,77 +909,27 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
             return out;
         };
         if (kind==YR_AE_WEAPON) {
-            reqPlain=select(row.required,"AttachEffect.RequiredTypes","AttachEffect.RequiredGroups");
-            blkPlain=select(row.blocked,"AttachEffect.DisallowedTypes","AttachEffect.DisallowedGroups");
+            reqPlain=select(row.required,"AttachEffect.RequiredTypes","AttachEffect.RequiredGroups",&reqGroups);
+            blkPlain=select(row.blocked,"AttachEffect.DisallowedTypes","AttachEffect.DisallowedGroups",&blkGroups);
             b.self=ini.flag("AttachEffect.CheckOnFirer");
             row.reqMin=counts("AttachEffect.RequiredMinCounts");
             row.reqMax=counts("AttachEffect.RequiredMaxCounts");
             row.blkMin=counts("AttachEffect.DisallowedMinCounts");
             row.blkMax=counts("AttachEffect.DisallowedMaxCounts");
-            reqHouses=int(HouseMask(ini,"AttachEffect.Required.Houses"));
-            blkHouses=int(HouseMask(ini,"AttachEffect.Disallowed.Houses"));
-        } else if (kind==YR_AE_HOUSE) {
-            // AttachOnOwnerChange gate. The country section decides; the
-            // General section supplies the default. Nothing publishes for
-            // a closed gate or an empty list.
-            if (!ini.flag("AttachEffect.AttachOnOwnerChange",
-                Read{*cfg,has,"General"}.flag("AttachEffects.AttachOnOwnerChange"))) return;
         } else {
+            if (kind==YR_AE_HOUSE && !ini.flag("AttachEffect.AttachOnOwnerChange",
+                Read{*cfg,has,"General"}.flag("AttachEffects.AttachOnOwnerChange"))) return;
             if (kind==YR_AE_UNIT) select(row.passenger,"Passenger.AttachEffect.AttachTypes");
-            else {
-                const uint32_t remPlain=select(row.remove,"AttachEffect.RemoveTypes","AttachEffect.RemoveGroups");
-                // Plain RemoveTypes index their own count list and group
-                // members restart at zero, as the edit path does. The
-                // pre-expanded arrays line up with the merged remove list.
-                const auto low=counts("AttachEffect.CumulativeRemoveMinCounts"),
-                    high=counts("AttachEffect.CumulativeRemoveMaxCounts");
-                if (!low.empty() || !high.empty()) {
-                    const auto at=[&](const std::vector<int32_t>& v,size_t i) {
-                        return v.empty() ? 0 : uint32_t((std::max)(0,v[(std::min)(i,v.size()-1)]));
-                    };
-                    for (size_t i=0;i<row.remove.size();++i) {
-                        const size_t k=i<remPlain ? i : i-remPlain;
-                        row.remMin.push_back(int32_t(at(low,k)));
-                        row.remMax.push_back(int32_t(at(high,k)));
-                    }
-                }
-            }
             const auto add=ini.list("AttachEffect.AttachTypes");
-            if (!add.empty()) {
-                const auto durations=ini.list("AttachEffect.DurationOverrides");
-                const auto initial=ini.list("AttachEffect.InitialDelays");
-                const auto delays=ini.list("AttachEffect.Delays");
-                const auto recreate=ini.list("AttachEffect.RecreationDelays");
-                for (size_t n=0;n<add.size();++n) {
-                    const auto* r=rule(add[n].c_str());
-                    if (!r) continue;
-                    auto at=[&](const auto& values,int def) {
-                        return values.empty() ? def : Read::parse(values[(std::min)(n,values.size()-1)],def);
-                    };
-                    row.add.push_back({r->name,at(durations,0),(std::max)(0,at(initial,0)),
-                        kind==YR_AE_UNIT || kind==YR_AE_HOUSE ? at(delays,r->struct_size>=sizeof(YR_AttachUnifiedRuleV1) && reinterpret_cast<const YR_AttachUnifiedRuleV1*>(r)->unified ? -1 : 0) : -1,
-                        kind==YR_AE_UNIT || kind==YR_AE_HOUSE ? at(recreate,-1) : -1});
-                }
-                if (kind==YR_AE_WARHEAD) {
-                    row.sourceLimit=ini.integer("AttachEffect.CumulativeSourceMaxCount",-1);
-                    const Read general{*cfg,has,"General"};
-                    row.replaceLonger=ini.flag("AttachEffect.ReplaceLongerDuration",
-                        general.flag("AttachEffect.ReplaceLongerDuration"));
-                    if (general.invalid && !has(cfg->context,YR_INI_MAP,id,"AttachEffect.ReplaceLongerDuration") &&
-                        !has(cfg->context,YR_INI_RULES,id,"AttachEffect.ReplaceLongerDuration")) return;
-                }
-                b.refresh_all=ini.flag("AttachEffect.CumulativeRefreshAll");
-                b.refresh_on_attach=ini.flag("AttachEffect.CumulativeRefreshAll.OnAttach");
-                b.same_source=ini.flag("AttachEffect.CumulativeRefreshSameSourceOnly",true);
-            }
+            if (!add.empty()) bindAttach(row,ini,"AttachEffect.",add,kind==YR_AE_UNIT || kind==YR_AE_HOUSE);
         }
-        if (kind==YR_AE_UNIT || kind==YR_AE_WEAPON) bindEdit(row,ini,kind==YR_AE_UNIT);
+        if (kind!=YR_AE_HOUSE) bindEdit(row,ini,kind);
         if (kind==YR_AE_WARHEAD) bindResponse(row,ini);
         // The previous binding has already been retired. Do not publish a
         // partial edit if even one list, including passenger edits, was cut.
         if (ini.invalid) return;
-        if (row.add.empty() && row.remove.empty() && row.passenger.empty() && row.required.empty() && row.blocked.empty()) {
-            if (!(kind==YR_AE_WARHEAD && row.response.response_set)) {
+        if (row.add.empty() && row.remove.empty() && row.passenger.empty() && row.required.empty() && row.blocked.empty() && !reqGroups && !blkGroups) {
+            if (!(kind==YR_AE_WARHEAD && row.policy.base.response_set)) {
                 if (!row.edit.struct_size) return;
                 b.struct_size=0;
             }
@@ -869,8 +939,14 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
         b.required=view(row.required); b.blocked=view(row.blocked);
         // Count arrays without names are a no-op in the original, so the
         // tail only publishes alongside a non-empty name list.
-        if (kind==YR_AE_WEAPON && (row.required.size() || row.blocked.size())) {
-            auto& f=row.filter;
+        if (kind==YR_AE_WEAPON && (row.required.size() || row.blocked.size() || reqGroups || blkGroups)) {
+            auto& groups=*(row.filter=std::make_unique<YR_AttachWeaponGroupsV1>());
+            groups.required_groups=reqGroups;
+            groups.blocked_groups=blkGroups;
+            auto& f=groups.base;
+            f.base=b;
+            const bool emptyGroup=(reqGroups && reqPlain==b.required.count) || (blkGroups && blkPlain==b.blocked.count);
+            f.base.struct_size=emptyGroup ? sizeof(groups) : sizeof(f);
             f.required_min_count=uint32_t(row.reqMin.size());
             f.required_max_count=uint32_t(row.reqMax.size());
             f.blocked_min_count=uint32_t(row.blkMin.size());
@@ -882,30 +958,24 @@ void __cdecl bind(const YR_SidebarConfigV2* cfg,YR_AttachHasV1 has,const char* i
             f.blocked_min=row.blkMin.data();
             f.blocked_max=row.blkMax.data();
             f.required_any=ini.flag("AttachEffect.Required.Any");
-            f.blocked_any=ini.flag("AttachEffect.Disallowed.Any");
-            f.required_houses=reqHouses;
-            f.blocked_houses=blkHouses;
+            f.blocked_any=ini.flag("AttachEffect.Disallowed.Any",true);
+            f.required_houses=CombatHouses(ini,"AttachEffect.Required.Houses");
+            f.blocked_houses=CombatHouses(ini,"AttachEffect.Disallowed.Houses");
             f.ignore_same_source=ini.flag("AttachEffect.IgnoreFromSameSource");
             f.same_source_only=ini.flag("AttachEffect.SameSourceOnly");
-            if (f.required_min_count || f.required_max_count || f.blocked_min_count ||
-                f.blocked_max_count || f.required_any || f.blocked_any ||
-                f.required_houses || f.blocked_houses ||
-                f.ignore_same_source || f.same_source_only)
-                b.struct_size=sizeof(YR_AttachWeaponFilterV1);
         }
-        if (kind==YR_AE_WARHEAD && row.remove.size() &&
-            (row.remMin.size() || row.remMax.size())) {
-            auto& t=row.cumrem;
-            t.remove_min_count=uint32_t(row.remMin.size());
-            t.remove_max_count=uint32_t(row.remMax.size());
-            t.remove_min=row.remMin.data();
-            t.remove_max=row.remMax.data();
-            b.struct_size=sizeof(YR_AttachCumulativeRemoveV1);
+        if (kind==YR_AE_WARHEAD) {
+            // Older readers treat the whole removal list as named. Only an
+            // expanded group needs the additional boundary in the new tail.
+            if (row.policy.named_count<b.remove.count) b.struct_size=sizeof(YR_AttachRemovalOrderV1);
+            else if (row.policy.base.response_set) b.struct_size=sizeof(YR_AttachResponseBindingV1);
+            else if (b.remove.count) b.struct_size=sizeof(YR_AttachCumulativeRemoveV1);
         }
-        if (kind==YR_AE_WARHEAD && row.response.response_set)
-            b.struct_size=sizeof(YR_AttachResponseBindingV1);
+        if (ini.invalid) return;
         const auto& stored=table.emplace(id,std::move(row)).first->second;
-        if (!stored.add.empty()) policies.emplace(&stored.output,&stored);
+        if (!stored.add.empty()) policies.emplace(&stored.binding(),&stored);
+        if (stored.editInfo && stored.edit.add_count)
+            policies.emplace(&stored.editInfo->binding(),stored.editInfo.get());
     } catch (...) {}
 }
 }
@@ -945,7 +1015,7 @@ int32_t __cdecl DecideEffect(const YR_AttachCandidateV1* c) noexcept {
     const bool capped=type->cumulative && p.sourceLimit>=0 && c->source_count>=p.sourceLimit;
     if (!full && !capped) return 1;
     if (!c->eligible_count) return 0;
-    if (type->cumulative && p.output.refresh_all) return 3;
+    if (type->cumulative && p.binding().refresh_all) return 3;
     // Match CreateAndAttach's signed comparison, including permanent -1.
     auto remaining=c->remaining;
     if (remaining>0 && c->struct_size>=sizeof(YR_AttachTimingV1)) {
@@ -1046,9 +1116,9 @@ int PhobosAttach::Change(const YR_BEventV1& event,YR_BReplyV1& out,const YR_BOpe
     return YR_B_SET;
 }
 extern "C" const YR_AttachEffectV1* PhobosAttachAPI() {
-    static const YR_AttachSyncV1 api{{{{sizeof(api),reset,begin,bind,rule,binding,enabled},
-        InsertEffect,Experience},DecideEffect},PhobosAttach::moduleKey,PhobosAttach::moduleConfig};
-    return &api.base.base.base;
+    static const YR_AttachEditsV1 api{{{{{sizeof(api),reset,begin,bind,rule,binding,enabled},
+        InsertEffect,Experience},DecideEffect},PhobosAttach::moduleKey,PhobosAttach::moduleConfig},editBinding};
+    return &api.base.base.base.base;
 }
 extern "C" const YR_InterceptorV1* PhobosInterceptorAPI() {
     static const YR_InterceptorV1 api{sizeof(api),clear_interceptors,configure_interceptor,interceptor};
