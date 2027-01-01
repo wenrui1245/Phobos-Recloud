@@ -463,8 +463,9 @@ int32_t __cdecl VisibleDisplay(void* user,const YR_BEventV1* e,YR_BReplyV1* repl
     if (local.selectBox && user && e) {
         const auto& s=*static_cast<const State*>(user);
         if (s.icons) s.boxes.draw(*e,s.reader,s.models.bound ? s.models.yellow:0.5,
-            s.models.bound ? s.models.red:0.25);
+            s.models.bound ? s.models.red:0.25,s.layeredArt);
     }
+    if (e && (e->kind&YR_B_SELECTION_BEFORE)) return YR_B_PASS;
     return StatusIcons(user,e,reply);
 }
 
@@ -2017,8 +2018,11 @@ bool Connect(State& state,const YR_ServicesV1* registry) noexcept {
         if (state.reader) state.stance.handle=events->subscribe(YR_B_STANCE,0,provider,StanceDecision,&state);
         if (state.reader) state.structure=events->subscribe(YR_B_AUTO_STRUCTURE,0,provider,StructureDecision,&state);
         if (state.reader) state.bar=events->subscribe(YR_B_BAR_LOCAL,0,provider,Bar,&state);
-        if (state.reader || (ops && ops->asset && ops->effect_layer))
-            state.icons=events->subscribe(YR_B_VISIBLE_ART,0,provider,VisibleDisplay,&state);
+        if (state.reader || (ops && ops->asset && ops->effect_layer)) {
+            state.icons=events->subscribe(YR_B_VISIBLE_ART_LAYERED,0,provider,VisibleDisplay,&state);
+            state.layeredArt=state.icons!=0;
+            if (!state.icons) state.icons=events->subscribe(YR_B_VISIBLE_ART,0,provider,VisibleDisplay,&state);
+        }
         if (state.reader) {
             state.marker=events->subscribe(YR_B_MARKER_WITH_DETAILS,0,provider,Marker,&state);
             state.markerDetails=state.marker!=0;

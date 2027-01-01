@@ -4,6 +4,7 @@
 #include "../src/anim_damage.h"
 #include "local_events_api.h"
 #include "yrpp_b_api.h"
+#include "selection_art.h"
 #include "../src/ai_initial.inc"
 #include "../src/ai_succession.h"
 #include "ini_keys.h"
@@ -284,6 +285,7 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
             ((declineLocal&8) && stage==YR_B_RENDER) ||
             ((declineLocal&16) && (stage==YR_B_MARKER_WITH_DETAILS || stage==YR_B_MARKER))) return 0;
 
+        if (stage==YR_B_VISIBLE_ART_LAYERED) return 0; // legacy provider fallback
         if (stage==YR_B_ANIM_HIT) {
             if (phase!=8) return 0;
             Verify(!damageHit && key==module.key && user==module.user,"F040 single credit registration");

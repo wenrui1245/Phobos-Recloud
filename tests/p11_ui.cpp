@@ -528,6 +528,7 @@ void SelectionBoxes() {
         if (!strcmp(section,"Pick")) {
             if (!strcmp(key,"Shape")) v="pick.shp";
             if (!strcmp(key,"Frames")) v="2,5,9";
+            if (!strcmp(key,"DrawAboveTechno")) v="false";
             if (!strcmp(key,"Offset")) v="4,-6";
             if (!strcmp(key,"VisibleToHouses")) v="team";
             if (!strcmp(key,"VisibleToHouses.Observer")) v="no";
@@ -563,8 +564,15 @@ void SelectionBoxes() {
     e.position.x=INT_MAX;show(YR_B_MARKER_SELECTED|YR_B_MARKER_OWN);
     e.position.x=10;--art.struct_size;show(YR_B_MARKER_SELECTED|YR_B_MARKER_OWN);
     Verify(count==2,"U012 coordinate overflow and short art table");
-    ++art.struct_size;hide=1;bind();show(YR_B_MARKER_SELECTED|YR_B_MARKER_OWN);
-    Verify(count==2 && boxes.rows.empty(),"U012 rebind suppresses old shape");
+    ++art.struct_size;
+    e.kind=YR_B_MARKER_SELECTED|YR_B_MARKER_OWN|YR_B_SELECTION_BEFORE;
+    boxes.draw(e,&reader,.5,.25,true);
+    Verify(count==3 && shot.frame==9,"U012 below-body shape drawn before selected unit");
+    e.kind=YR_B_MARKER_SELECTED|YR_B_MARKER_OWN;
+    boxes.draw(e,&reader,.5,.25,true);
+    Verify(count==3,"U012 below-body shape omitted from second pass");
+    hide=1;bind();show(YR_B_MARKER_SELECTED|YR_B_MARKER_OWN);
+    Verify(count==3 && boxes.rows.empty(),"U012 rebind suppresses old shape");
 }
 void DigitalMarkers() {
     PhobosDisplay::Digits t;
