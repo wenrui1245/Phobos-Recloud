@@ -24,8 +24,25 @@ enum {
     // Invalid, unresolved or unterminated names retain native fallback.
     YR_PLAN_SQUAD_MARKER=20,
     // Optional independent query, index=0. Old providers can decline.
-    YR_PLAN_DRIVE_DYNAMICS=21
+    YR_PLAN_DRIVE_DYNAMICS=21,
+    // Offline unified submarine rules. 21 is reserved for drive dynamics.
+    // RULES receives CombatDamage and returns YR_UnitSwitchV1. Only when
+    // enabled, WEAPON and IMPACT receive the weapon / warhead ID, index 0.
+    YR_PLAN_SEA_RULES=22, YR_PLAN_SEA_WEAPON=23, YR_PLAN_SEA_IMPACT=24,
+    // Optional presentation only. Same super ID as GUIDE, index zero.
+    // Ask separately so a V1 guide can still supply its scale and SHP.
+    YR_PLAN_GUIDE_STYLE=25
 };
+// -1 inherits the unit's surface_delay. A zero duration never waives the
+// weapon's pre-fire requirement and never forces a victim to rise.
+typedef struct YR_SeaWeaponV1 {
+    uint32_t struct_size, surface_to_fire;
+    int32_t target_underwater, surface_time; // -1 inherit naval mode, 0 deny, 1 allow
+} YR_SeaWeaponV1;
+typedef struct YR_SeaImpactV1 {
+    uint32_t struct_size, damage_underwater, surface_on_hit;
+    int32_t surface_time;
+} YR_SeaImpactV1;
 typedef struct YR_UnitBindV1 {
     uint32_t struct_size, operation;
     const YR_SidebarConfigV2* config;
@@ -109,6 +126,14 @@ typedef struct YR_GuidePlanV1 {
     double scale; // .25..4
     char arrow[128]; // local SHP basename with extension, empty disables
 } YR_GuidePlanV1;
+// Returned by YR_PLAN_GUIDE_STYLE. ARGB is unpremultiplied. The arrow
+// starts at its alpha byte, peaks half-way into its pulse and rests until
+// the next cycle. Distances below are fractions except the two cell sizes.
+typedef struct YR_GuideStyleV1 {
+    uint32_t struct_size, rail_argb, arrow_argb, peak_alpha, pulse_ms, phases;
+    double pitch_cells, half_width_cells, rail_bend, taper;
+    double length, wing, shoulder, notch;
+} YR_GuideStyleV1;
 enum {
     YR_DECIDE_DEATH=1, YR_DECIDE_OWNER, YR_DECIDE_AIM, YR_DECIDE_REVERSE,
     YR_DECIDE_PATROL, YR_DECIDE_PATIENT, YR_DECIDE_GIFT, YR_DECIDE_DRAW,
