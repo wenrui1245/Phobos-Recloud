@@ -40,9 +40,9 @@ struct HitOrders {
     struct Rule {
         Reflection bounce;
         PhobosScale::Hit filter{};
-        bool sell{},force{},pack{},attack{},real{};
+        bool sell{},force{},pack{},attack{},real{},track{},ivan{};
         bool detonate=true,otherEffects=false,sharedCrit=true,sharedReturn=true,traction=false;
-        bool orders() const {return sell || pack || attack || !bounce.name.empty();}
+        bool orders() const {return track || ivan || sell || pack || attack || !bounce.name.empty();}
         int bypass{};
         std::vector<int> launch;
     };

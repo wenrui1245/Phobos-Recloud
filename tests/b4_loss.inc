@@ -8,8 +8,9 @@
             Verify(d==(calls==1 ? YR_LOSS_RANDOM_SEQUENCE : 0) && n==2 && v &&
                 !v[0].warhead && v[0].sequence==3 && !v[0].flags &&
                 v[1].warhead==2 && v[1].sequence==5 && !v[1].flags,"inherit draw and cap explicit death sequence");
-        } else Verify(!d && n==1 && v && v->warhead==3 && v->flags==YR_LOSS_NO_CREW &&
-            !v->sequence,"crew only, keep passengers and occupants");
+        } else Verify(!d && n==3 && v && v[0].warhead==1 && v[0].flags==YR_LOSS_NO_OCCUPANTS &&
+            v[1].warhead==2 && v[1].flags==YR_LOSS_NO_PASSENGERS &&
+            v[2].warhead==3 && v[2].flags==YR_LOSS_NO_CREW && !v[2].sequence,"crew only, keep passengers and occupants");
         return 1;
     };
     module.configure(module.user,&cfg,YR_TECHNO_INFANTRY,41,"ANIMAL");

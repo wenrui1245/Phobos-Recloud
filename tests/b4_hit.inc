@@ -17,10 +17,11 @@
     auto& p=e.data.trigger_plan;p.warhead=92;p.victim_owner={3,4,19};
     YR_BReplyV1 a{};
     auto ask=[&](int phase) {e.kind=phase;a={sizeof(a)};return hitOrdersHooks[0](module.user,&e,&a);};
-    Verify(ask(YR_B_BEFORE_HIT)==YR_B_SET && a.count==2 && a.actions[0].action==YR_B_ORDER_SELL &&
-        a.actions[0].index==1 && a.actions[1].action==YR_B_ORDER_ATTACK,"forced sale precedes taunt, no pack fallback");
+    Verify(ask(YR_B_BEFORE_HIT)==YR_B_SET && a.count==4 && a.actions[0].action==YR_B_ORDER_SELL &&
+        a.actions[0].index==1 && a.actions[1].action==YR_B_FORCE_TRACK &&
+        a.actions[2].action==YR_B_ORDER_ATTACK && a.actions[3].action==YR_B_IVAN_TIMER,"forced sale precedes taunt, no pack fallback");
     e.actor={};
-    Verify(ask(YR_B_BEFORE_HIT)==YR_B_SET && a.count==1,"no taunt on lost shooter");
+    Verify(ask(YR_B_BEFORE_HIT)==YR_B_SET && a.count==3 && a.actions[1].action==YR_B_FORCE_TRACK && a.actions[2].action==YR_B_IVAN_TIMER,"no taunt on lost shooter");
     Verify(ask(YR_B_AFTER_IMPACT)==YR_B_SET && a.count==2 && a.actions[0].action==YR_B_IMPACT_STRIKE &&
         !a.actions[0].owner.generation && a.actions[0].index==0 && a.actions[1].index==1 &&
         a.actions[0].distance==YR_B_IGNORE_DESIGNATORS,"ordered effect-only super launches");

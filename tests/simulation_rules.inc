@@ -1604,6 +1604,8 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
             if (!strcmp(section,"Blast") && !strcmp(key,"NotHuman.DeathSequence")) value="0";
             if (!strcmp(section,"Mark") && !strcmp(key,"NotHuman.DeathSequence")) value="3";
             if (!strcmp(section,"POWER") && !strcmp(key,"PreventCrewEscape")) value="yes";
+            if (!strcmp(section,"SWAP") && !strcmp(key,"PreventPassengerEscape")) value="yes";
+            if (!strcmp(section,"Blast") && !strcmp(key,"PreventOccupantEscape")) value="yes";
             if (!strcmp(section,"PROTECTED") && !strcmp(key,"PenetratesTransport.Level")) value="12";
             if (!strcmp(section,"FLHUNIT") && !strcmp(key,"Image")) value="PORTART";
             if (!strcmp(section,"FLHMULTI") && !strcmp(key,"WeaponCount")) value="4";
@@ -1899,6 +1901,7 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
             }
             if (!strcmp(section,"Blast") && !strcmp(key,"BuildingUndeploy")) value="yes";
             if (!strcmp(section,"SWAP")) {
+                if (!strcmp(key,"ForceTrack") || !strcmp(key,"IvanBomb.Detonate")) value="yes";
                 if (!strcmp(key,"BuildingSell") || !strcmp(key,"BuildingSell.IgnoreUnsellable") ||
                     !strcmp(key,"BuildingUndeploy") || !strcmp(key,"Taunt")) value="yes";
                 if (!strcmp(key,"LaunchSW")) value="reset";

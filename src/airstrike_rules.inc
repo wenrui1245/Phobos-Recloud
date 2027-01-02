@@ -190,7 +190,10 @@ void ConfigureStrikes(State& s,const Rules& c,int kind,int index) {
             BindCarrierHit(s,wh,i);
             const int seq=wh.number("NotHuman.DeathSequence",0,1,INT_MAX);
             if (seq>0) s.deathSequences.push_back({i,0,(std::min)(5,seq)});
-            if (wh.flag("PreventCrewEscape",0)) s.crewLosses.push_back({i,YR_LOSS_NO_CREW,0});
+            static_assert(YR_LOSS_NO_CREW==1 && YR_LOSS_NO_PASSENGERS==2 && YR_LOSS_NO_OCCUPANTS==4);
+            const auto flags=EscapeFlags(wh.flag("PreventCrewEscape",0),wh.flag("PreventPassengerEscape",0),
+                wh.flag("PreventOccupantEscape",0));
+            if (flags) s.crewLosses.push_back({i,flags,0});
             BindHitOrders(s,wh,i);
             ReadParasite(s,wh,damage,i);
             BindAmmoEffects(s,wh,i);

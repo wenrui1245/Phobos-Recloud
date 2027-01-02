@@ -42,10 +42,12 @@ void BindHitOrders(State& s,const Rules& c,int index) {
     r.sell=c.flag("BuildingSell",0)!=0;
     r.force=r.sell && c.flag("BuildingSell.IgnoreUnsellable",0);
     r.pack=!r.sell && c.flag("BuildingUndeploy",0) && !c.flag("BuildingUndeploy.Leave",0);
+    r.track=c.flag("ForceTrack",0)!=0;
+    r.ivan=c.flag("IvanBomb.Detonate",0)!=0;
     r.attack=c.flag("Taunt",0)!=0;
     CriticalHit::bind(h,c,index);
-    if (r.sell || r.pack || r.attack || h.crits.count(index)) {
-        if (!ReadAffect(c,r.filter)) {r.sell=r.pack=r.attack=false;h.crits.erase(index);}
+    if (r.track || r.ivan || r.sell || r.pack || r.attack || h.crits.count(index)) {
+        if (!ReadAffect(c,r.filter)) {r.track=r.ivan=r.sell=r.pack=r.attack=false;h.crits.erase(index);}
     }
     BindReturnWarhead(c,r);
     r.traction=c.flag("Traction",0)!=0;
@@ -144,7 +146,7 @@ int32_t __cdecl HitOrderDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* ou
         const bool bounce=!only && !r.bounce.name.empty() && e->actor.registration;
         auto crit=early ? h.crits.end() : h.crits.find(id);
         if (crit!=h.crits.end() && s.critOps && crit->second.detonate==bool(p.flags&YR_B_CRIT_RECEIVE)) crit=h.crits.end();
-        if (!site && (only || !r.attack) && !bounce && crit==h.crits.end()) return YR_B_PASS;
+        if (!site && (only || (!r.attack && !r.track && !r.ivan)) && !bounce && crit==h.crits.end()) return YR_B_PASS;
         YR_BActorStateV1 live{};
         YR_BTargetFactsV1 facts{};
         const bool qualified=(p.flags&YR_B_CRIT_PREQUALIFIED)!=0;
@@ -170,6 +172,7 @@ int32_t __cdecl HitOrderDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* ou
             if (s.critOps->critical_context(0,&captured)==1 && !std::isnan(captured))
                 rolls.capture(captured,crit->second.detonate && !crit->second.perTarget);
         }
+        if (!only && r.track) append(YR_B_FORCE_TRACK);
         if (bounce) {
             const auto result=ReturnPayload(s,*e,r.bounce,id,facts,h.actions[n],rolls);
             if (result==ReturnResult::Ready) ++n;
@@ -179,6 +182,7 @@ int32_t __cdecl HitOrderDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* ou
             auto& a=append(YR_B_ORDER_ATTACK);
             a.source=e->actor;a.target=e->target;a.owner=e->owner;
         }
+        if (!only && r.ivan) append(YR_B_IVAN_TIMER);
         if (crit!=h.crits.end()) {
             CriticalHit::append(s,*e,id,crit->second,live,facts,rolls,n);
         }

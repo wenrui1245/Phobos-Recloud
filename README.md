@@ -1,6 +1,13 @@
 # Phobos-x64
 
-当前改动见[军衔显示和玩家自动维修](PORTING-CHECKLIST.md#军衔显示和玩家自动维修)。请配套使用存档格式 108、联机协议 `0x640700C7` 的宿主，更新后新开游戏。
+本批配套宿主使用存档 112、布局 0x640000A0、联机与原生回放协议 0x640700CE。请使用匹配的引擎和扩展新开游戏。
+
+## 旧版配置兼容
+
+- 弹头可分别设置 PreventCrewEscape、PreventPassengerEscape、PreventOccupantEscape。ForceTrack=yes 时使用 ForceTrack.Index 和相对位置 ForceTrack.Coord。IvanBomb.Detonate=yes 使用其 SameInvokerOnly、PenetratesTransport、PenetratesGarrison、AffectsParasite 和 AffectTypes 子键筛选附着炸弹。
+- 单位的 NoAmmoWeapons 按顺序填写从 0 开始的槽号。弹量低于或等于 NoAmmoAmount 时生效。沿用旧版最后一个布尔条件，NoAmmoWeapons.IgnoreNeverUse=no 时回退 NoAmmoWeapon。
+- [General] RallyPointAreaGuard 控制玩家出厂任务。飞机可用 IgnoreRallyPoint 忽略集结点。阵营的 SelectedInfo.Button 需要至少 7 帧，单位同名键可覆盖，按钮复用姿态和手动装填命令。
+- [AudioVisual] UseSidebarRadarOffsetFix 控制雷达横向偏移。各阵营使用 Sidebar.RadarOffsetFix 覆盖默认值。
 
 [第六阶段交接记录](https://github.com/wenrui1245/Yuris-Revenge-x64/blob/modern/x64/modern/phase6/README.md) · 2026-12-24 的交接基线为 W130，模拟配置为 `0x0006003400000074`。组合弹道的实机速度检查仍有差异。
 

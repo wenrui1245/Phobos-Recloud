@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "simulation_rules.h"
+#include "escape_rules.h"
 #include "straight_lead.h"
 #include "ai_initial.inc"
 #include "anim_damage.h"
@@ -38,6 +39,8 @@ constexpr auto parameters=ParamBit(YR_PARAM_SEATED_RELOAD)|warpParameters|ParamB
 
 #include "manual_reload.inc"
 ModuleInput::Command ResolveInput(void* user,const YR_SyncInputV1& in) noexcept {
+    if (!in.modifiers && in.key==YR_B_INPUT_STANCE) return ModuleInput::Aggressive;
+    if (!in.modifiers && in.key==YR_B_INPUT_RELOAD) return ModuleInput::ManualReload;
     if (in.key==YR_B_INPUT_REPAIR) {
         const auto& s=*static_cast<const State*>(user);
         return Repair::Key(s.ui && s.repair.enabled,in);
