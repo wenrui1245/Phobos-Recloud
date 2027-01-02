@@ -5,13 +5,11 @@ void BindReturnWarhead(const Rules& c,HitOrders::Rule& rule) {
     char name[96]{};
     if (c.text("ReturnWarhead",name)!=Result::Applied || !_stricmp(name,c.section) ||
         !_stricmp(name,"none") || !_stricmp(name,"<none>")) return;
-    const Rules global{c.ini,"CombatDamage"};
-    if (!c.flag("ApplyPerTargetEffectsOnDetonate",global.flag("ApplyPerTargetEffectsOnDetonate",1)) ||
-        !ReadAffect(c,rule.filter)) return;
+    if (!ReadAffect(c,rule.filter)) return;
     HitOrders::Reflection a;
-    a.chance=c.real("ReturnWarhead.Chance",0.,0.,1.);
+    a.chance=c.real("ReturnWarhead.Chance",1.,-DBL_MAX,DBL_MAX);
     a.damage=c.number("ReturnWarhead.Damage",0,INT_MIN+1,INT_MAX);
-    a.shared=!c.flag("ReturnWarhead.ApplyChancePerTarget",global.flag("ReturnWarhead.ApplyChancePerTarget",0));
+    a.shared=rule.detonate && rule.sharedReturn;
     a.full=c.flag("ReturnWarhead.FullDetonation",1)!=0;
     if (!PhobosCargo::Houses(c,"ReturnWarhead.AffectsHouse",a.houses)) return;
     struct Eligibility {unsigned kinds{},terrain{};} target;

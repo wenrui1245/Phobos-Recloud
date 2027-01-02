@@ -492,7 +492,7 @@ void DamagePreferences(State& s) noexcept {
     }
 }
 int32_t __cdecl ObserveDamage(void* user,const YR_BEventV1* e,YR_BReplyV1*) noexcept {
-    if (!local.damage || !user || !e || e->struct_size<sizeof(*e) || !e->original) return YR_B_PASS;
+    if (!local.damage || !user || !e || !PhobosDisplay::DamageLabels::amount(*e)) return YR_B_PASS;
     auto& s=*static_cast<State*>(user);
     if (!s.marker || !s.receipts.generation || !s.strikeReady || !s.ops || !s.ops->asset ||
         s.damageLabels.visible.empty()) return YR_B_PASS;

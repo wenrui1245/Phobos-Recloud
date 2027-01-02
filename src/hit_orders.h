@@ -41,6 +41,8 @@ struct HitOrders {
         Reflection bounce;
         PhobosScale::Hit filter{};
         bool sell{},force{},pack{},attack{},real{};
+        bool detonate=true,otherEffects=false,sharedCrit=true,sharedReturn=true,traction=false;
+        bool orders() const {return sell || pack || attack || !bounce.name.empty();}
         int bypass{};
         std::vector<int> launch;
     };
@@ -79,6 +81,7 @@ struct HitOrders {
     decltype(YR_BCritOperationsV1::set_critical_rule) criticalRules{};
     std::unordered_map<std::string,int> supers;
     std::unordered_map<int,Rule> rules;
+    bool sharedCrit=true,sharedReturn=true;
     YR_BPayloadV1 actions[YR_B_MAX_ACTIONS]{};
     void reset(){if(criticalRules && handler)criticalRules(handler,-1,0);supers.clear();rules.clear();pairs.clear();suppression.clear();pending.clear();frame=-1;generation=0;detonations.clear();extras.clear();crits.clear();abilities.clear();critInvalid=hasBoost=false;}
 };

@@ -226,8 +226,8 @@ struct Digital {
         const int len=inf ? 8:17;
         // Only this actor's configured labels can request a metric. No
         // cross-event references. The host still controls each read.
-        int shieldNow=0,shieldMax=0;
-        bool measuredShield=false,hasShield=false;
+        int shieldNow=0,shieldMax=0,shieldDelta=0;
+        bool measuredShield=false,hasShield=false,measuredDelta=false;
         for (const Style& b : styles) {
             if (!(show&b.show) || (observer ? !b.observer : !(b.mask&relation))) continue;
             // Shield offsets apply to every label. Query once, and only when
@@ -250,6 +250,13 @@ struct Digital {
             } else if (m.measure(b.metric,b.index,&value,&max)!=1) continue;
             Digits label;
             if (!label.format(value,max,b.divisor,b.timer,b.percent,b.hide)) continue;
+            // Mix adds the active type's BracketDelta to shield labels only.
+            // One optional read per actor pass, after the display gates.
+            if (shield && !measuredDelta) {
+                measuredDelta=true;
+                int delta=0,limit=0;
+                if (m.measure(YR_B_MARKER_SHIELD,1,&delta,&limit)==1 && limit==1) shieldDelta=delta;
+            }
             const auto* bracket=building && (m.flags&YR_B_MARKER_SPRITES) && m.brackets ? m.brackets+b.anchor:nullptr;
             const int64_t x=(bracket ? int64_t(bracket->x)-((b.anchor==1 || b.anchor==2)?8:0) :
                 building ? int64_t(m.left)+(int64_t(m.right)-m.left)*b.horiz/2 :
@@ -257,7 +264,7 @@ struct Digital {
             const int64_t y=(bracket ? int64_t(bracket->y)-(b.anchor==0?4:0) :
                 building ? int64_t(m.top)+(int64_t(m.bottom)-m.top)*b.vert/2 :
                 int64_t(e.position.y)-28+inf+len*3*b.vert/2)+m.offset+b.delta[1]+
-                (hasShield?b.shield[1]:0)-(b.vert==0 && hasShield ? 4:0);
+                (hasShield?b.shield[1]:0)-(b.vert==0 && hasShield ? 4:0)+(shield?shieldDelta:0);
             const int band=value>max*yellow ? 0:value>max*red ? 1:2;
             if (sprites(b,label,m,building,x,y,band,value,max)) continue;
             label.paint(*m.render,x,y-(b.vert==0 ? 12:0),b.align,band==0?b.green:band==1?b.yellow:b.red,b.background);

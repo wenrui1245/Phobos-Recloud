@@ -177,6 +177,42 @@
         showDamage()==YR_B_PASS && incomeTiles==4,"X113 shield plus hull");
     Verify(press(0x100) && press(0x100) && showDamage()==YR_B_PASS && incomeTiles==4 &&
         beforeMoney==word(module.user),"X113 toggling flushes labels with no game write");
+    {
+        // ObserveDamage and DamageLabels must both accept a repair even
+        // when the committed loss was zero. Verify the emitted glyphs.
+        const auto saved=canvas.blend;
+        static int count,width;
+        static bool cyan,blue,plus;
+        count=width=0;
+        cyan=blue=plus=false;
+        canvas.blend=[](const YR_BRasterV1* row)->int32_t {
+            ++count;
+            width=row->width;
+            for (uint32_t i=0;i<row->count;++i) {
+                cyan|=row->pixels[i]==0xff16ffffu;
+                blue|=row->pixels[i]==0xff00a0ffu;
+            }
+            plus|=row->height>2 && row->width>3 && row->pixels[row->width*2+3]==0xff00a0ffu;
+            return 1;
+        };
+        auto sendShield=[&](int loss,int display) {
+            cash.original=loss;
+            cash.data.shield_settled={sizeof(cash.data.shield_settled),display};
+            return visual[YR_B_SETTLED](module.user,&cash,nullptr)==YR_B_PASS && showDamage()==YR_B_PASS &&
+                cash.original==loss && cash.data.shield_settled.display==display;
+        };
+        Verify(sendShield(11,0) && !count,"Mix forced break consumes HP without a label");
+        cash.type_index=94;
+        Verify(sendShield(0,-127) && !count,"Mix hidden shield repair does not draw");
+        cash.type_index=90;
+        Verify(sendShield(0,-127) && count==1 && width==25 && blue && plus && !cyan,
+            "Mix zero-loss shield repair renders a signed blue label");
+        Verify(sendShield(4,1298) && count==2 && width==31 && cyan,
+            "Mix positive shield overkill shows the full clamped amount in cyan");
+        Verify(press(0x100) && press(0x100) && showDamage()==YR_B_PASS && count==2 &&
+            beforeMoney==word(module.user),"Mix shield labels flush without simulation writes");
+        canvas.blend=saved;
+    }
     // Exercise the actual P11 damage path, not just the settings helper.
     {
         static int lines,queries,mode;

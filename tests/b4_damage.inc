@@ -20,7 +20,10 @@
     Verify(hit(YR_B_POLICY_SHRAPNEL)==-1,"projectile opts out of shrapnel threshold");
     h.projectile=0;
     Verify(hit(YR_B_POLICY_RECEIVE)==YR_B_POLICY_DENY,"lower bound excluded");
+    Verify(hit(YR_B_POLICY_EFFECTS)==YR_B_POLICY_DENY && hit(YR_B_POLICY_AREA)==-1,
+        "health threshold excludes shield and AE effects without suppressing the blast");
     h.health=75;
+    Verify(hit(YR_B_POLICY_EFFECTS)==-1,"effect upper bound allows effects without scaling damage");
     Verify(hit(YR_B_POLICY_RECEIVE)==(YR_B_POLICY_SCALE|YR_B_POLICY_KEEP_ONE) && out.vx==2.5,
         "upper bound included and health before owner multiplier");
     h.health=76;

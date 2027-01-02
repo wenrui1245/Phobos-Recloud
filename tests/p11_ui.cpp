@@ -151,6 +151,8 @@ void SkirmishColors() {
     Verify(choose(8,36,36)==-1,"M016 short response");
 }
 void DamageLabels() {
+    static_assert(sizeof(YR_BEventV1)==192 && offsetof(YR_BEventV1,data)==112);
+    static_assert(sizeof(YR_BEventV1{}.data.shield_settled)==8);
     PhobosDisplay::Digits number;
     Verify(number.damage(INT_MIN) && !strcmp(number.text,"+2147483648"),"M003 minimum heal");
     Verify(number.damage(15) && !strcmp(number.text,"-15") && !number.damage(0),"M003 sign and zero");
@@ -207,7 +209,7 @@ void DamageLabels() {
         for (uint32_t i=0;i<t->count;++i) {
             auto color=t->pixels[i];
             gray|=color==0xff808080u;red|=color==0xffff0000u;
-            green|=color==0xff00ff00u;cyan|=color==0xff00ffffu;
+            green|=color==0xff00ff00u;cyan|=color==0xff16ffffu; // Mix GeneralUtils::DisplayDamageNumberString
         }
         return 1;
     };
@@ -218,6 +220,29 @@ void DamageLabels() {
     Verify(draw(20)==3 && y==123 && gray && red && green && cyan,"X113 three colors and gray shadow");
     Verify(draw(30)==3 && y==118,"M003 rise");
     Verify(!draw(96) && rows.windows.empty(),"M003 expiry");
+    // Mix: explicit zero bypasses the label, even if a forced break consumed
+    // real HP. Damage uses the pre-residue value, including the sign.
+    auto& detail=shield.data.shield_settled;
+    detail={sizeof(detail),0};
+    const int beforeBreak=reads;
+    rows.receive(shield,&reader,9,1);
+    Verify(rows.windows.empty() && reads==beforeBreak,"Mix forced shield break has no damage label");
+    detail.display=125;
+    rows.receive(shield,&reader,9,1);
+    Verify(rows.windows.size()==1 && rows.windows.at(23).shield.loss==125,
+        "Mix overkill label uses the clamped hit rather than remaining shield HP");
+    shield.original=0;detail.display=-17;
+    rows.receive(shield,&reader,9,1);
+    Verify(rows.windows.at(23).shield.loss==-17 && rows.windows.at(23).heal.tick==-1,
+        "Mix signed shield repair can have zero actual loss");
+    detail.struct_size=sizeof(detail)-1;detail.display=567;
+    shield.original=9;
+    rows.receive(shield,&reader,9,1);
+    Verify(rows.windows.at(23).shield.loss==9,"Mix short shield detail falls back to actual loss");
+    shield.original=-11;
+    rows.receive(shield,&reader,9,1);
+    Verify(rows.windows.at(23).shield.loss==9,"Mix legacy negative loss is not a shield label");
+    rows.notice(nullptr,9);
     add();type=82;
     Verify(!draw(22) && rows.windows.empty(),"X113 converted before draw");
     add();m.data.marker.flags|=YR_B_MARKER_OBSERVER;
@@ -587,7 +612,7 @@ void DigitalMarkers() {
         } else if (!strcmp(section,"AudioVisual") && !strcmp(key,"Vehicles.DefaultDigitalDisplayTypes")) v="Stock";
         else if (!strcmp(section,"Actor")) {
             if (mode==1 && !strcmp(key,"DigitalDisplay.Disable")) v="yes";
-            if (mode>=2 && !strcmp(key,"DigitalDisplayTypes")) v=mode==2?"Spec":"Stock,Spec";
+            if (mode>=2 && !strcmp(key,"DigitalDisplayTypes")) v=mode==2?"Spec":mode==4?"Spec,Spec":"Stock,Spec";
         } else if (!strcmp(section,"Stock")) {
             if (!strcmp(key,"VisibleToHouses.Observer")) v="no";
             if (!strcmp(key,"VisibleToHouses")) v="team";
@@ -610,7 +635,8 @@ void DigitalMarkers() {
     YR_BRenderV1 canvas{640,480};
     static int calls,tiles,x,y,width,metric,index;
     static bool fail,yellow,background,shield;
-    static int shieldReads;
+    static int shieldReads,deltaReads,delta;
+    static bool hasDelta;
     canvas.blend=[](const YR_BRasterV1* row)->int32_t {
         ++tiles;x=row->x;y=row->y;width=row->width;
         background=row->pixels[0]==0xff000000u;
@@ -624,12 +650,19 @@ void DigitalMarkers() {
     m.strength=20;m.maximum=30;m.offset=4;m.render=&canvas;
     m.measure=[](int k,int i,int* n,int* max)->int32_t {
         if (k==YR_B_MARKER_SHIELD) {
+            if (i==1) {
+                ++deltaReads;
+                *n=delta;
+                *max=1;
+                return hasDelta?1:0;
+            }
             ++shieldReads;
             if (!shield) return 0;
         }
         ++calls;metric=k;index=i;*n=4;*max=10;return fail?0:1;
     };
     calls=tiles=reads=shieldReads=0;
+    deltaReads=0; delta=8; hasDelta=false;
     fail=shield=false;
     auto show=[&](int flags){m.flags=flags;digits.draw(e,&reader,.5,.25);};
     constexpr int mine=YR_B_MARKER_NATIVE|YR_B_MARKER_DETAILS|YR_B_MARKER_OWN;
@@ -657,6 +690,17 @@ void DigitalMarkers() {
     mode=1;bind();e.position.y=100;
     reads=0;show(mine|YR_B_MARKER_HOVER);
     Verify(!reads && tiles==4,"U005 disabled rebind clears type");
+    const int previous=deltaReads;
+    mode=4;bind();hasDelta=true;delta=-7;
+    show(mine|YR_B_MARKER_SELECTED);
+    Verify(tiles==6 && deltaReads==previous+1 && y==43,
+        "Mix shield labels use the signed current shield bracket once per display");
+    hasDelta=false;show(mine|YR_B_MARKER_SELECTED);
+    Verify(tiles==8 && deltaReads==previous+2 && y==50,"older marker host ignores unconfirmed bracket");
+    hasDelta=true;delta=INT32_MAX;show(mine|YR_B_MARKER_SELECTED);
+    Verify(tiles==8 && deltaReads==previous+3,"shield offset cannot wrap marker coordinates");
+    shield=false;show(mine|YR_B_MARKER_SELECTED);
+    Verify(tiles==8 && deltaReads==previous+3,"no bracket read for inactive shield");
     digits={};
     Verify(digits.defaults[YR_TECHNO_UNIT].empty() && !digits.ready[YR_TECHNO_UNIT],"U005 scenario clear");
 }

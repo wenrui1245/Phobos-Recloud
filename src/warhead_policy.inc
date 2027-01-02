@@ -44,7 +44,8 @@ int32_t __cdecl FrenzyHit(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noex
         e->stage!=YR_B_HIT_POLICY || e->type_index<0) return YR_B_PASS;
     const auto& s=*static_cast<const State*>(user);
     const auto& p=s.warheads;
-    if (!s.strikeReady || !s.frenzyHit || (p.rules.empty() && s.psychedelic.empty())) return YR_B_PASS;
+    if (!s.strikeReady || !s.frenzyHit || (p.rules.empty() && s.psychedelic.empty() &&
+        (e->kind!=YR_B_POLICY_EFFECTS || s.mapEffects.rules.empty()))) return YR_B_PASS;
     const auto& h=e->data.hit_policy;
     // A projectile denial aborts the whole detonation, including eligible neighbors.
     // Filter one recipient at a time before area effects and on damage receipt.
@@ -54,9 +55,25 @@ int32_t __cdecl FrenzyHit(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noex
     if (id<0) return YR_B_PASS;
     const auto it=p.rules.find(id);
     const auto* r=it==p.rules.end() ? nullptr : &it->second;
+    if (e->kind==YR_B_POLICY_EFFECTS) {
+        if (!ValidHitTarget(*e)) return YR_B_PASS;
+        // This predicate is queried once on the original recipient before
+        // any conversion, shatter or attachment. Never apply a multiplier.
+        if (r && r->denies(*e)) {
+            out->value=YR_B_POLICY_DENY;return YR_B_SET;
+        }
+        if (unsigned(e->instance)<=1 && !s.mapEffects.rules.empty()) {
+            const auto entry=s.mapEffects.rules.find(id);
+            const int skip=e->instance ? YR_B_BLAST_SKIP_AIR : YR_B_BLAST_SKIP_GROUND;
+            if (entry!=s.mapEffects.rules.end() && (entry->second.shape&skip)) {
+                out->value=YR_B_POLICY_DENY;return YR_B_SET;
+            }
+        }
+        return YR_B_PASS;
+    }
     if (e->kind==YR_B_POLICY_SHRAPNEL) {
         if (!r || !s.ops || !s.ops->asset || !ValidHitTarget(*e) || h.projectile<0 ||
-            (!r->denies(*e) && (h.rank>=3 || (r->shrapnelRanks & (1<<h.rank))))) return YR_B_PASS;
+            !r->denies(*e)) return YR_B_PASS;
         // No projectile profile means Mix's default: obey the parent warhead.
         const auto& profiles=s.projectiles.profiles;
         const auto profile=profiles.find(s.ops->asset(e->target.generation,YR_TYPE_BULLET,nullptr,h.projectile));
@@ -75,6 +92,13 @@ int32_t __cdecl FrenzyHit(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noex
     // subscriptions would lose one of these on the first accepted answer.
     int flags=(h.relation==1 || h.relation==2) && s.psychedelic.contains(id) ? YR_B_POLICY_ALLIED : 0;
     if (r && r->scale && h.amount) {
+        if (e->original==YR_B_POLICY_HEALTH && (r->source || r->target)) {
+            out->value=flags|YR_B_POLICY_HEALTH|YR_B_POLICY_SCALE|YR_B_POLICY_KEEP_ONE|YR_B_POLICY_KEEP_ZERO;
+            out->vx=r->houseMultiplier(*e);
+            out->vy=r->source;
+            out->vz=r->target;
+            return YR_B_SET;
+        }
         const double m=r->multiplier(*e);
         if (m>=0. && m!=1. && std::isfinite(m)) {
             flags|=YR_B_POLICY_SCALE|YR_B_POLICY_KEEP_ONE;out->vx=m;

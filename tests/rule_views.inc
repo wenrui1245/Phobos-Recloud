@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "client_plans.h"
+#include "directional_armor.h"
 #include "phobos_rule_views.h"
 #include <cstring>
 
 struct RuleViewTables {
     struct Slot { const void* table{}; uint32_t bytes{}; };
     Slot P01;
+    Slot directional;
     Slot P15;
     Slot A05;
     Slot V07;
@@ -13,6 +15,7 @@ struct RuleViewTables {
     Slot P06;
     void Store(const char* id,const void* table,uint32_t bytes) {
         if (!std::strcmp(id,YR_SHIELD_POLICY_SERVICE)) P01={table,bytes};
+        if (!std::strcmp(id,YR_DIRECTIONAL_ARMOR_SERVICE)) directional={table,bytes};
         if (!std::strcmp(id,PH_PLACING_SERVICE)) P15={table,bytes};
         if (!std::strcmp(id,PH_AI_CONDITIONS_SERVICE)) A05={table,bytes};
         if (!std::strcmp(id,"Phobos.HUD")) V07={table,bytes};
@@ -22,6 +25,7 @@ struct RuleViewTables {
     const void* FindService(const char* id,uint32_t abi,uint32_t size) const {
         if (abi!=1) return nullptr;
         if (!std::strcmp(id,YR_SHIELD_POLICY_SERVICE) && size<=P01.bytes) return P01.table;
+        if (!std::strcmp(id,YR_DIRECTIONAL_ARMOR_SERVICE) && size<=directional.bytes) return directional.table;
         if (!std::strcmp(id,PH_PLACING_SERVICE) && size<=P15.bytes) return P15.table;
         if (!std::strcmp(id,PH_AI_CONDITIONS_SERVICE) && size<=A05.bytes) return A05.table;
         if (!std::strcmp(id,"Phobos.HUD") && size<=V07.bytes) return V07.table;
@@ -57,7 +61,18 @@ void CheckRuleViews(Registry& game,CheckFn check) {
         game.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldArtV1))==tP01 &&
         game.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldSignedV1))==tP01 &&
         game.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldRuntimeV1))==tP01 &&
-        !game.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldRuntimeV1)+1),"PhobosShieldRulesV1 prefix and bounds");
+        game.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldFullV1))==tP01 &&
+        game.FindService(YR_SHIELD_POLICY_SERVICE,1,tP01->base.struct_size)==tP01 &&
+        !game.FindService(YR_SHIELD_POLICY_SERVICE,1,tP01->base.struct_size+1),"PhobosShieldRulesV1 prefix and bounds");
+    RuleViewTables shortened{};
+    shortened.Store(YR_SHIELD_POLICY_SERVICE,tP01,sizeof(PH_ShieldFullV1));
+    check(shortened.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldFullV1))==tP01 &&
+        !shortened.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldBindingV1)),
+        "full table without the optional carrier resolver remains usable");
+    shortened.Store(YR_SHIELD_POLICY_SERVICE,tP01,sizeof(PH_ShieldRuntimeV1));
+    check(shortened.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldRuntimeV1))==tP01 &&
+        !shortened.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldRuntimeV1)+1) &&
+        !shortened.FindService(YR_SHIELD_POLICY_SERVICE,1,sizeof(PH_ShieldFullV1)),"short runtime rejects extended table");
     const auto* runtime=reinterpret_cast<const PH_ShieldRuntimeV1*>(tP01);
     check(runtime->edit && runtime->named && runtime->idle,"PhobosShieldRulesV1 runtime callbacks");
     check(tP01->base.struct_size>=sizeof(*tP01),"PhobosShieldRulesV1 size");

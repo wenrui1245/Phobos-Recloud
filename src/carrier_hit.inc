@@ -29,8 +29,8 @@ void BindCarrierHit(State& s,const Rules& c,int id) {
     CarrierHit::Attack a;
     auto& p=a.profile;
     p.level=c.number("PenetratesTransport.Level",0,1,INT_MAX);
-    if (!h.seat || !p.level || !c.flag("ApplyPerTargetEffectsOnDetonate",
-        Rules{c.ini,"CombatDamage"}.flag("ApplyPerTargetEffectsOnDetonate",1)) || !ReadAffect(c,a.filter)) return;
+    // The host dispatches the selected per-target phase once.
+    if (!h.seat || !p.level || !ReadAffect(c,a.filter)) return;
     p.pass=c.real("PenetratesTransport.PassThrough",1.,0.,1.e6);
     p.fatal=c.real("PenetratesTransport.FatalRate",0.,0.,1.e6);
     p.damage=c.real("PenetratesTransport.DamageMultiplier",1.,0.,1.e6);
@@ -77,7 +77,8 @@ int32_t __cdecl CarrierDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* out
     const double chance=attack.pass*defense.pass,death=attack.fatal*defense.fatal;
 
     YR_BActorStateV1 live{};
-    if (!AcceptEffect(s,*e,id,it->second.filter,p.victim_owner,live)) return YR_B_PASS;
+    if (!AcceptEffect(s,*e,id,it->second.filter,p.victim_owner,live,nullptr,
+        (p.flags&YR_B_CRIT_PREQUALIFIED)!=0)) return YR_B_PASS;
     const bool all=it->second.all;
     if (e->current!=YR_B_SEAT_READY) {
         if (p.count || p.samples || e->current==YR_B_ROLLS_READY) return YR_B_PASS;

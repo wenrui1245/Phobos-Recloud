@@ -30,29 +30,37 @@ struct WarheadPolicy {
         double above{},below=1.,source{},target{},rock=1.;
         int snap=-1,temporal{},amplitude=INT_MIN;
         bool merge{},invoker{},reverse{},ignore{},harmless=true,neutral=true,scale{};
-        int shrapnelRanks=7;
+        int ranks=7;
         Side owner,allies,enemies;
         bool denies(const YR_BEventV1& e) const {
             const auto& h=e.data.hit_policy;
+            // Mix Hooks.ReceiveDamage checks this before IgnoreDefenses.
+            // The same rank mask gates impact effects and parent shrapnel.
+            if (unsigned(h.rank)<3 && !(ranks & (1<<h.rank))) return true;
             if (invoker && (e.actor.registration ? (bool(h.self)==reverse) : ignore)) return true;
             // Area effects use CanTargetHouse only when a source house exists.
             // Pure damage still rejects harmless victims even without a house.
             if (e.kind==YR_B_POLICY_AREA)
                 return !harmless && h.harmless && e.owner.generation && e.owner.slot>=0 && e.owner.id>=0;
-            if ((!harmless && h.harmless) || (!neutral && h.neutral)) return true;
+            if ((e.kind!=YR_B_POLICY_EFFECTS || (e.owner.generation && e.owner.slot>=0 && e.owner.id>=0)) &&
+                ((!harmless && h.harmless) || (!neutral && h.neutral))) return true;
             if (h.maximum>0 && (above>0. || below<1.)) {
                 const double hp=double(h.health)/h.maximum;
                 if ((hp>0. ? hp<=above : hp<above) || hp>below) return true;
             }
             return false;
         }
+        double houseMultiplier(const YR_BEventV1& e) const {
+            const auto& h=e.data.hit_policy;
+            const auto& side=h.relation==1 ? owner : h.relation==2 ? allies : enemies;
+            return side.get(h.affects_enemies!=0,e.actor.registration && h.berserk);
+        }
         double multiplier(const YR_BEventV1& e) const {
             const auto& h=e.data.hit_policy;
             double m=1.;
             if (e.actor.registration && h.source_maximum>0) m+=source*(double(h.source_health)/h.source_maximum);
             if (h.maximum>0) m+=target*(double(h.health)/h.maximum);
-            const auto& side=h.relation==1 ? owner : h.relation==2 ? allies : enemies;
-            return m*side.get(h.affects_enemies!=0,e.actor.registration && h.berserk);
+            return m*houseMultiplier(e);
         }
     };
     std::unordered_map<int,Rule> rules;
@@ -61,7 +69,7 @@ struct WarheadPolicy {
     uint64_t temporal{},rock{},signedArmor{};
     bool negative{};
     void reset() {rules.clear();signedExceptions.clear();nonprovocative.clear();negative=false;}
-    void bind(const PhobosRules::Rules& wh,const PhobosRules::Rules& combat,int id,int shrapnelRanks=7) {
+    void bind(const PhobosRules::Rules& wh,const PhobosRules::Rules& combat,int id,int ranks=7) {
         Rule r;
         if (wh.flag("Nonprovocative",0)) nonprovocative.insert(id);
         if (signedArmor) {
@@ -71,7 +79,7 @@ struct WarheadPolicy {
         auto flag=[&](const char* key,int fallback=0) {return wh.flag(key,combat.flag(key,fallback))!=0;};
         if (flag("Temporal.ApplyVersus")) r.temporal|=YR_B_WARP_VERSUS;
         if (flag("Temporal.ApplyMultiplier")) r.temporal|=YR_B_WARP_MULTIPLIERS;
-        r.shrapnelRanks=shrapnelRanks;
+        r.ranks=ranks;
         r.merge=flag("MergeBuildingDamage");
         if (wh.flag("NoCellSpread",0)) r.snap=int(256.*wh.real("NoCellSpread_SnapDistance",.5,0.,8388607.));
         r.invoker=wh.flag("AffectsInvokerOnly",0)!=0;
@@ -89,7 +97,7 @@ struct WarheadPolicy {
         r.allies.read(wh,combat,"DamageAlliesMultiplier","DamageAlliesMultiplier.Berzerk","DamageAlliesMultiplier.NotAffectsEnemies");
         r.enemies.read(wh,combat,"DamageEnemiesMultiplier","DamageEnemiesMultiplier.Berzerk",nullptr);
         r.scale=r.source || r.target || r.owner.modified() || r.allies.modified() || r.enemies.modified();
-        if (r.shrapnelRanks!=7 || r.merge || r.invoker || r.temporal || r.snap>=0 || !r.harmless || !r.neutral ||
+        if (r.ranks!=7 || r.merge || r.invoker || r.temporal || r.snap>=0 || !r.harmless || !r.neutral ||
             r.rock!=1. || r.amplitude!=INT_MIN || r.above>0. || r.below<1. || r.scale)
             rules.emplace(id,r);
     }

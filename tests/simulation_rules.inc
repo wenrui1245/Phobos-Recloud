@@ -3349,7 +3349,16 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
         Verify(ask(36,YR_B_HIT_POLICY,YR_B_POLICY_RECEIVE)==YR_B_SET,"projectile outlives source");
         e.owner={};
         e.type_index=90;
+        // Mark explicitly restricts AffectsVeterancy to Veteran, ELITE.
+        // Mix Hooks.ReceiveDamage.cpp checks it even on forced receipts.
+        Verify(ask(36,YR_B_HIT_POLICY,YR_B_POLICY_RECEIVE)==YR_B_SET && answer.value==YR_B_POLICY_DENY &&
+            ask(36,YR_B_HIT_POLICY,YR_B_POLICY_AREA)==YR_B_SET && answer.value==YR_B_POLICY_DENY,
+            "Mark rejects rookie before shield or hull damage");
+        e.data.hit_policy.rank=1;
         Verify(ask(36,YR_B_HIT_POLICY,YR_B_POLICY_RECEIVE)==YR_B_PASS,"ordinary allied hit");
+        e.data.hit_policy.rank=2;
+        Verify(ask(36,YR_B_HIT_POLICY,YR_B_POLICY_RECEIVE)==YR_B_PASS,"Mark admits elite as well as veteran");
+        e.data.hit_policy.rank=0;
         e.instance=1;e.data.hit_policy.amount=-1;
         Verify(ask(45,YR_B_PROTECTION,YR_B_FORCE)==YR_B_SET && answer.value==-1,"block force healing");
         Verify(ask(45,YR_B_PROTECTION,YR_B_IRON)==YR_B_SET && answer.value==1,"iron healing allowed");

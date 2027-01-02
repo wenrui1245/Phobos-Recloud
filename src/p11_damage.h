@@ -54,12 +54,22 @@ struct DamageLabels {
             r->read_owner(&victim,&owner)==YR_TECHNO_OK && owner.id==game.local_id &&
             owner.slot==game.local_slot && !(owner.flags&YR_OWNER_DEFEATED);
     }
+    static int amount(const YR_BEventV1& e) noexcept {
+        if (e.struct_size<sizeof(e)) return 0;
+        if (e.stage==YR_B_DAMAGED) return e.original;
+        if (e.stage!=YR_B_SETTLED || e.kind!=YR_B_SETTLED_SHIELD) return 0;
+        // Mix ShieldClass::ReceiveDamage displays the signed value after
+        // limits, before subtracting HP. An explicit zero suppresses a
+        // forced break. Older hosts only report the positive loss.
+        const auto& detail=e.data.shield_settled;
+        if (detail.struct_size>=sizeof(detail)) return detail.display;
+        return e.original>0 ? e.original : 0;
+    }
     void receive(const YR_BEventV1& e,const YR_TechnoReaderV1* reader,uint64_t generation,
                  int ordinal) noexcept {
-        if (e.struct_size<sizeof(e) || !generation || !e.original || e.tick<0 ||
-            unsigned(ordinal)>=visible.size() || !visible[ordinal]) return;
-        const bool shield=e.stage==YR_B_SETTLED && e.kind==YR_B_SETTLED_SHIELD;
-        if (shield ? e.original<0 : e.stage!=YR_B_DAMAGED) return;
+        const int loss=amount(e);
+        if (!loss || !generation || e.tick<0 || unsigned(ordinal)>=visible.size() || !visible[ordinal]) return;
+        const bool shield=e.stage==YR_B_SETTLED;
         const auto& v=shield ? e.actor : e.target;
         if (!v.registration || v.generation!=generation || unsigned(v.kind)>YR_TECHNO_BUILDING ||
             v.id<0) return;
@@ -73,8 +83,8 @@ struct DamageLabels {
             if (w.id!=v.id || w.kind!=v.kind || w.type!=live.type_index ||
                 w.owner!=live.owner_id || e.tick<w.last) w=fresh;
             w.last=e.tick;
-            auto& entry=shield ? w.shield : e.original<0 ? w.heal : w.hull;
-            entry={e.tick,e.original};
+            auto& entry=shield ? w.shield : loss<0 ? w.heal : w.hull;
+            entry={e.tick,loss};
         } catch (...) {windows.erase(v.registration);}
     }
     void draw(const YR_BEventV1& e,const YR_TechnoReaderV1* reader,uint64_t generation) noexcept {
@@ -100,7 +110,7 @@ struct DamageLabels {
                     (e.tick-item.tick)/2,1,rgb,false,0xff808080u);
         };
         emit(w.hull,0,0xffff0000u);
-        emit(w.shield,-32,0xff00ffffu);
+        emit(w.shield,-32,w.shield.loss>0 ? 0xff16ffffu : 0xff00a0ffu);
         emit(w.heal,32,0xff00ff00u);
     }
 };

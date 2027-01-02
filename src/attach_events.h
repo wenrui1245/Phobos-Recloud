@@ -7,7 +7,7 @@ namespace PhobosTrails {struct Style;}
 namespace PhobosAttach {
 // The catalogue and the simulation manifest must identify the same provider.
 inline constexpr uint64_t moduleKey=0x50484F424F533634ull;
-inline constexpr uint64_t moduleConfig=0x0006003A0000008Bull;
+inline constexpr uint64_t moduleConfig=0x0006003A0000008Cull;
 const PhobosTaunt::Rule* Aura(const char* id) noexcept;
 int Input(const YR_BEventV1& event,YR_BReplyV1& out) noexcept;
 struct IconRange {

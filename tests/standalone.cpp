@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <windows.h>
 #include <bit>
+#include <xmmintrin.h>
 #include "../src/cargo_runtime.h"
 #include "../src/module_input.h"
 #include "../src/client_switches.h"
@@ -138,7 +139,6 @@ int wmain(int argc, wchar_t** argv)
         const YR_PowerEnhancerV1* enhancer{};
         const YR_AttachEffectV1* attach{};
         const YR_InterceptorV1* interceptor{};
-        const YR_DirectionalArmorV1* armor{};
         const YR_ShieldPolicyV1* shield{};
         const PhobosAircraftEntryV1* entry{};
         const PhobosTechnoPolicyV1* policy{};
@@ -195,7 +195,6 @@ int wmain(int argc, wchar_t** argv)
             if (!strcmp(name,YR_INTERCEPTOR_SERVICE) && bytes>=sizeof(*t.interceptor)) t.interceptor=static_cast<const YR_InterceptorV1*>(table);
             if (!strcmp(name,PH_AIRPORT_EXIT_SERVICE) && bytes>=sizeof(*t.entry)) t.entry=static_cast<const PhobosAircraftEntryV1*>(table);
             if (!strcmp(name,YR_SHIELD_POLICY_SERVICE) && bytes>=sizeof(*t.shield)) t.shield=static_cast<const YR_ShieldPolicyV1*>(table);
-            if (!strcmp(name,YR_DIRECTIONAL_ARMOR_SERVICE) && bytes==sizeof(*t.armor)) t.armor=static_cast<const YR_DirectionalArmorV1*>(table);
             if (!strcmp(name,YR_POWER_ENHANCER_SERVICE) && bytes==sizeof(*t.enhancer)) t.enhancer=static_cast<const YR_PowerEnhancerV1*>(table);
             if (!strcmp(name,PH_TEAM_ORDERS_SERVICE) && bytes == sizeof(*t.orders))
                 t.orders = static_cast<const PhobosTeamOrdersV1*>(table);
@@ -353,6 +352,7 @@ int wmain(int argc, wchar_t** argv)
         YR_ShieldRuleV1 r{};
         Verify(s->begin(&config,values) && s->bind(&config,"Tank",&r) && r.maximum==120 &&
             r.initial==120 && r.respawn==60 && r.delay==90 && r.heal==8,"shield map override and rates");
+#include "shield_mix.inc"
 #include "b2_shield.inc"
         Verify(s->struct_size>=sizeof(PH_ShieldCarrierV1),"shield inheritance tail");
         const auto inherit=reinterpret_cast<const PH_ShieldCarrierV1*>(s)->inherit;
@@ -403,8 +403,18 @@ int wmain(int argc, wchar_t** argv)
             !fracture(PH_SHIELD_PROBE,"Split",nullptr,nullptr,0) && inherit("Energy","Tank",1)<0 && !s->bind(&config,"Tank",&r),"unregistered shield and reset");
     }
     {
-        const auto* a=tables.armor;
-        Verify(a && a->struct_size>=sizeof(*a),"directional armor table");
+        const auto* a=static_cast<const YR_DirectionalArmorV1*>(
+            tables.rules.FindService(YR_DIRECTIONAL_ARMOR_SERVICE,1,sizeof(YR_DirectionalArmorV1)));
+        const auto* factors=static_cast<const YR_DirectionalFactorV1*>(
+            tables.rules.FindService(YR_DIRECTIONAL_ARMOR_SERVICE,1,sizeof(YR_DirectionalFactorV1)));
+        Verify(a && factors && factors->factor && a==&factors->base && a->struct_size>=sizeof(*factors),
+            "directional armor table and optional factor");
+        auto truncated=tables.rules;
+        truncated.directional.bytes=sizeof(*a);
+        Verify(truncated.FindService(YR_DIRECTIONAL_ARMOR_SERVICE,1,sizeof(*a))==a &&
+            !truncated.FindService(YR_DIRECTIONAL_ARMOR_SERVICE,1,sizeof(*factors)) &&
+            !truncated.FindService(YR_DIRECTIONAL_ARMOR_SERVICE,2,sizeof(*a)),
+            "directional damage remains available without the multiplier suffix");
         YR_SidebarConfigV2 cfg{"",nullptr,[](void*,uint32_t src,const char* id,const char* key,char* out,uint32_t n)->int32_t {
             const char* s="";
             if (src==YR_INI_MAP && !strcmp(id,"LIGHT") && !strcmp(key,"DirectionalArmor")) s="no";
@@ -443,6 +453,15 @@ int wmain(int argc, wchar_t** argv)
         Verify(a->damage("QLTK","120mmAP",0,0,80)==60 && a->damage("QLTK","120mmAP",0,16384,80)==83 &&
             a->damage("QLTK","120mmAP",0,32768,80)==91 && a->damage("QLTK","AP",0,16384,80)==125,
             "Mix promotes the stored float and multiplies by the warhead before truncating once");
+        // Mix Hooks.ReceiveDamage.cpp multiplies by both factors before
+        // truncating. The directional service must return the actual ratio.
+        Verify(factors->factor("TANK","AP",0,4096)==.75 &&
+            factors->factor("TANK","AP",0,4097)==1.5 &&
+            factors->factor("TANK","AP",0,32768)==3. &&
+            factors->factor("LIGHT","AP",0,0)==1. &&
+            factors->factor("TANK","HE",0,0)==1. &&
+            factors->factor("TANK","AP",-1,0)==1.,
+            "Mix directional multiplier before the single integer conversion");
         Verify(a->directional("ap") && !a->directional("HE") &&
             a->damage("TANK","HE",0,0,40)==40 && a->damage("LIGHT","AP",0,0,40)==40,
             "directional warhead and vehicle opt-out");
@@ -454,16 +473,18 @@ int wmain(int argc, wchar_t** argv)
             "inheritance, invalid direction, sign and bounds");
         a->vehicle(&cfg,"LAYER");
         Verify(a->damage("layer","AP",0,0,40)==15 && a->damage("LAYER","ap",0,32768,40)==180 &&
-            a->damage("LAYER","AP",0,28672,40)==60 && a->damage("LAYER","AP",0,28673,40)==180 &&
+            a->damage("LAYER","AP",0,20480,40)==60 && a->damage("LAYER","AP",0,20481,40)==180 &&
+            a->damage("LAYER","AP",0,28672,40)==180 && a->damage("LAYER","AP",0,28673,40)==180 &&
             a->damage("LAYER","AP",0,36864,40)==60 && a->damage("LAYER","AP",0,36863,40)==180,
-            "truncated and malformed map layers preserve rules, valid map replaces, symmetric rear boundaries");
+            "truncated and malformed map layers preserve rules, valid map replaces, Mix asymmetric rear boundaries");
         a->vehicle(nullptr,"LAYER");
         Verify(a->damage("LAYER","AP",0,0,40)==30,"retired vehicle has no stale override");
         a->warhead(nullptr,"AP");
         Verify(!a->directional("AP") && a->damage("TANK","AP",0,0,40)==40,"retired warhead");
         a->warhead(&cfg,"AP");
         a->begin(nullptr);
-        Verify(!a->directional("AP") && a->damage("TANK","AP",0,0,40)==40,"reset direction table");
+        Verify(!a->directional("AP") && a->damage("TANK","AP",0,0,40)==40 &&
+            factors->factor("TANK","AP",0,0)==1.,"reset direction table");
     }
     {
         const auto* e=tables.enhancer;
