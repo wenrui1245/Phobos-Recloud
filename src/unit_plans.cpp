@@ -20,7 +20,7 @@ using YRpp::Ini::Result;
 bool Hull(const Rules& c,YR_HullPlanV1& p) {
     if (Rules{c.ini,"Phobos"}.flag("MultiCell.Disabled",0)) return true;
     p.length=p.width=1;
-    auto pair=YRpp::Ini::Read<80>(c.ini,c.section,"Foundation",YR_INI_RULES,YR_INI_MAP,
+    YRpp::Ini::Read<80>(c.ini,c.section,"Foundation",YR_INI_RULES,YR_INI_MAP,
         [&](std::string_view v) {
             int l{},w{};
             const auto sep=v.find_first_of("xX,");
@@ -30,7 +30,7 @@ bool Hull(const Rules& c,YR_HullPlanV1& p) {
             p.width=w;
             return true;
         });
-    if (pair==Result::Invalid) return false;
+    // Mix reads both independent axes even after a malformed short form.
     p.length=c.number("Foundation.Length",p.length,INT32_MIN,INT32_MAX);
     p.width=c.number("Foundation.Width",p.width,INT32_MIN,INT32_MAX);
     if (p.length<1 || p.width<1 || p.length>64 || p.width>64) return false;

@@ -47,8 +47,16 @@
     v.frame=1;
     Verify(axis(0)==2 && axis(2)==-7,"elite odd burst carries its own sign");
     v.palette=0;
-    Verify(axis(0)==INT_MIN,"elite-only burst does not leak to rookie");
-    v.resource=127;v.frame=0;
+    // Mix stores FLH.Get() even for an elite-only slot. A zero burst
+    // suppresses the ordinary muzzle fallback without leaking elite values.
+    Verify(axis(0)==2 && axis(1)==0 && axis(2)==0 && axis(3)==0,"elite-only burst supplies zero to rookie");
+    v.frame=2;
+    Verify(axis(0)==INT_MIN,"missing both ranks ends burst");
+    v.flags=0;v.resource=125;v.frame=4096;v.palette=2;
+    Verify(axis(0)==2 && axis(1)==13 && axis(2)==-8 && axis(3)==23,"burst 4096 inherits normal FLH");
+    v.frame=4098;
+    Verify(axis(0)==INT_MIN,"burst after first gap is unreachable");
+    v.resource=127;v.frame=0;v.flags=3;v.palette=0;
     Verify(axis(0)==INT_MIN,"reject slot past the host maximum");
     v.resource=0;v.flags=0;
     module.configure(module.user,&cfg,YR_TECHNO_INFANTRY,57,"FLHZERO");

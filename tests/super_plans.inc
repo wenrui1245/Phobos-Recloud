@@ -54,7 +54,9 @@
     Verify(run(1,YR_B_SW_PLAN,2)==YR_B_STOP && result.successors->index==0 &&
         result.successors->flags==(YR_B_GRANT_ONCE|YR_B_RESET_NEW),"reset newly granted only");
     Verify(run(2,YR_B_SW_PLAN,0)==YR_B_PASS && run(2,YR_B_SW_PLAN,2)==YR_B_PASS &&
-        run(2,YR_B_SUCCESSORS,0)==YR_B_PASS,"decline missing random group, conditional ready and unknown target before sampling");
+        run(2,YR_B_SUCCESSORS,0)==YR_B_STOP && result.count==1 && result.successors &&
+        result.successors[0].index==1 && result.successors[0].action==YR_B_SW_FIRE,
+        "decline unavailable plans; Mix parse_indexes keeps RESET before an unknown target");
     Verify(run(1,YR_B_SUCCESSORS,0)==YR_B_STOP && result.value==YR_B_REQUEST_ROLLS &&
         result.count==4 && !result.successors,"one synchronized sample per chance");
     source.original=-1;

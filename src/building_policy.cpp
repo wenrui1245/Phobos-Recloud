@@ -91,7 +91,7 @@ static bool ReadPair(const char* text,int& a,int& b,bool single=false,int* third
 }
 static GuardDelay ParseDelay(const char* text) {
     int a,b;
-    if (ReadPair(text,a,b,true) && a>=0 && b>=a && b<INT_MAX) return {a,b};
+    if (ReadPair(text,a,b,true) && a>=0) return {a,(std::max)(a,b)};
     return {-1,-1};
 }
 

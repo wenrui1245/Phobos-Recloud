@@ -112,5 +112,5 @@ int KillOrders(State& s,const YR_BEventV1& e,YR_BReplyV1& reply,int id) {
     add(plan->second.atVictim,false);
     add(plan->second.atSource,true);
     if (!n) return YR_B_PASS;
-    reply.count=n;reply.actions=h.actions;return YR_B_SET;
+    reply.count=n;reply.actions=h.actions.data();return YR_B_SET;
 }

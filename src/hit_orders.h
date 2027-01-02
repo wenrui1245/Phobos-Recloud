@@ -66,7 +66,8 @@ struct HitOrders {
         std::vector<YR_BExtraRowV1> entries;
         std::vector<uint32_t> weights;
         std::vector<double> rolls;
-        YR_BExtraPlanV1 view{};
+        std::vector<float> totals;
+        YR_BExtraTotalsV1 view{};
         double chance=-1.;bool dummy{},advanced{};
     };
     std::unordered_map<int,ExtraPlan> extras;
@@ -82,7 +83,9 @@ struct HitOrders {
     std::unordered_map<std::string,int> supers;
     std::unordered_map<int,Rule> rules;
     bool sharedCrit=true,sharedReturn=true;
-    YR_BPayloadV1 actions[YR_B_MAX_ACTIONS]{};
+    // Shared scratch. Enlarge at binding only, never while returning a row.
+    std::vector<YR_BPayloadV1> actions=std::vector<YR_BPayloadV1>(YR_B_MAX_ACTIONS);
+    void room(size_t n) { if (actions.size()<n) actions.resize(n); }
     void reset(){if(criticalRules && handler)criticalRules(handler,-1,0);supers.clear();rules.clear();pairs.clear();suppression.clear();pending.clear();frame=-1;generation=0;detonations.clear();extras.clear();crits.clear();abilities.clear();critInvalid=hasBoost=false;}
 };
 }

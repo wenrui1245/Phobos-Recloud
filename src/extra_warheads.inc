@@ -8,56 +8,64 @@ void BindExtraWarheads(State& s,const Rules& c,int index) {
         char id[96]{};
         if (!Text::ParseName(token,id)) return false;
         const auto found=s.warheadIndex.find(id);
-        if (found==s.warheadIndex.end() || found->second<0) return false;
+        if (found==s.warheadIndex.end() || found->second<0) return true;
         HitOrders::Extra row{found->second};
         if (!ReadAffect(Rules{c.ini,id},row.filter)) return false;
         plan.advanced|=row.filter.invoker || row.filter.above>0 || row.filter.below<1 || row.filter.ranks!=7;
         plan.rows.push_back(row);return true;
-    },YR_B_MAX_ACTIONS)!=Result::Applied) return;
+    })!=Result::Applied || plan.rows.empty()) return;
     std::vector<double> chances;
     const auto chanceResult=SuperPlans::list(c,"ExtraWarheads.DetonationChances",[&](std::string_view v,unsigned) {
         double n{};if (!Text::ParseReal(v,n) || !std::isfinite(n) || n<0 || n>1) return false;
         chances.push_back(n);return true;
-    },YR_B_MAX_ACTIONS);
+    });
     if (chanceResult==Result::Invalid) return;
     if (SuperPlans::list(c,"ExtraWarheads.RollChances",[&](std::string_view v,unsigned) {
         double n{};if (!Text::ParseReal(v,n) || !std::isfinite(n) || n<0 || n>1) return false;
         plan.rolls.push_back(n);return true;
-    },YR_B_MAX_ACTIONS)==Result::Invalid) return;
+    })==Result::Invalid) return;
     std::vector<std::vector<uint32_t>> weights;
-    const auto weightList=[&](const char* key,std::vector<uint32_t>& row) {
-        return SuperPlans::list(c,key,[&](std::string_view v,unsigned) {
-            int n{};if (!Text::ParseInt(v,n) || n<0) return false;
-            row.push_back(uint32_t(n));return true;
-        },unsigned(plan.rows.size()));
-    };
-    for (unsigned i=0;i<YR_B_MAX_ACTIONS;++i) {
-        char key[64]{};std::snprintf(key,sizeof(key),"ExtraWarheads.RandomWeights%u",i);
-        std::vector<uint32_t> row;
-        const auto result=weightList(key,row);
-        if (result==Result::Invalid) return;
-        if (result!=Result::Applied || row.empty()) break;
-        weights.push_back(std::move(row));
-    }
-    std::vector<uint32_t> first;
-    const auto firstResult=weightList("ExtraWarheads.RandomWeights",first);
-    if (firstResult==Result::Invalid) return;
-    if (firstResult==Result::Applied && !first.empty()) {
-        if (weights.empty()) weights.push_back(std::move(first));else weights[0]=std::move(first);
+    // WeaponType/Body.cpp: each INI layer appends its contiguous numbered
+    // rows. An unnumbered value replaces row zero of the merged table.
+    for (uint32_t layer:{YR_INI_RULES,YR_INI_MAP}) {
+        const auto weightList=[&](const char* key,std::vector<uint32_t>& row) {
+            return SuperPlans::list(c,key,[&](std::string_view v,unsigned) {
+                int n{};if (!Text::ParseInt(v,n) || n<0) return false;
+                row.push_back(uint32_t(n));return true;
+            },YR_B_LIST_LIMIT,layer);
+        };
+        for (unsigned i=0;weights.size()<YR_B_LIST_LIMIT;++i) {
+            char key[64]{};std::snprintf(key,sizeof(key),"ExtraWarheads.RandomWeights%u",i);
+            std::vector<uint32_t> row;
+            const auto result=weightList(key,row);
+            if (result==Result::Invalid) return;
+            if (result!=Result::Applied || row.empty()) break;
+            weights.push_back(std::move(row));
+        }
+        std::vector<uint32_t> first;
+        const auto firstResult=weightList("ExtraWarheads.RandomWeights",first);
+        if (firstResult==Result::Invalid) return;
+        if (firstResult==Result::Applied && !first.empty()) {
+            if (weights.empty()) weights.push_back(std::move(first));else weights[0]=std::move(first);
+        }
     }
     for (auto& row:weights) {
+        // ChooseOneWeighted includes surplus outcomes in the denominator.
+        float sum=0.;
+        for (const auto weight:row) sum+=float(weight);
+        plan.totals.push_back(sum);
         row.resize(plan.rows.size(),0);
         plan.weights.insert(plan.weights.end(),row.begin(),row.end());
     }
     plan.advanced|=!weights.empty() || (chanceResult==Result::Applied && plan.rows.size()!=1);
-    int damage[YR_B_MAX_ACTIONS]{},full[YR_B_MAX_ACTIONS]{};
+    std::vector<int> damage,full;
     unsigned nd=0,nf=0;
     if (SuperPlans::list(c,"ExtraWarheads.DamageOverrides",[&](std::string_view v,unsigned i) {
-        nd=i+1;return Text::ParseInt(v,damage[i]) && damage[i]!=INT_MIN;
-    },YR_B_MAX_ACTIONS)==Result::Invalid ||
+        damage.emplace_back();nd=i+1;return Text::ParseInt(v,damage[i]) && damage[i]!=INT_MIN;
+    })==Result::Invalid ||
         SuperPlans::list(c,"ExtraWarheads.FullDetonation",[&](std::string_view v,unsigned i) {
-            nf=i+1;return Text::ParseBool(v,full[i]);
-        },YR_B_MAX_ACTIONS)==Result::Invalid) return;
+            full.emplace_back();nf=i+1;return Text::ParseBool(v,full[i]);
+        })==Result::Invalid) return;
     const int base=nd ? 0 : c.number("Damage",0,INT_MIN,INT_MAX);
     if (base==INT_MIN) return;
     for (unsigned i=0;i<plan.rows.size();++i) {
@@ -67,6 +75,7 @@ void BindExtraWarheads(State& s,const Rules& c,int index) {
         plan.entries.push_back({row.index,row.damage,int(row.full),chance});
     }
     plan.chance=plan.entries.size()==1 ? plan.entries[0].chance : -1.;
+    if (!s.hitOrders.extraStage) s.hitOrders.room(YR_B_LIST_LIMIT+plan.rows.size());
     s.hitOrders.extras.insert_or_assign(index,std::move(plan));
 }
 int32_t __cdecl ExtraWarheadProgram(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept try {
@@ -97,10 +106,10 @@ int32_t __cdecl ExtraWarheadProgram(void* user,const YR_BEventV1* e,YR_BReplyV1*
     }
     const int dummy=plan.dummy ? s.ops->asset(e->owner.generation,YR_TYPE_BULLET,"<none>",-1) : 0;
     if (dummy<0 || plan.entries.empty()) return YR_B_PASS;
-    plan.view={sizeof(plan.view),unsigned(plan.entries.size()),
+    plan.view={{sizeof(plan.view),unsigned(plan.entries.size()),
         unsigned(plan.weights.size()/plan.entries.size()),unsigned(plan.rolls.size()),
-        plan.entries.data(),plan.weights.data(),plan.rolls.data(),dummy};
-    out->value=1;out->extra_warheads=&plan.view;return YR_B_SET;
+        plan.entries.data(),plan.weights.data(),plan.rolls.data(),dummy},plan.totals.data()};
+    out->vz=YR_B_WIDE;out->value=1;out->extra_warheads=&plan.view.base;return YR_B_SET;
 } catch (...) {return YR_B_PASS;}
 
 int32_t AppendExtraWarheads(State& s,const YR_BEventV1& e,YR_BReplyV1& out,unsigned& n) {
@@ -114,7 +123,7 @@ int32_t AppendExtraWarheads(State& s,const YR_BEventV1& e,YR_BReplyV1& out,unsig
     if (it==h.extras.end()) return YR_B_PASS;
     const auto& plan=it->second;
     if (h.extraStage || plan.advanced) return YR_B_PASS;
-    if (plan.rows.size()>YR_B_MAX_ACTIONS-n) return YR_B_PASS;
+    if (plan.rows.size()>h.actions.size()-n) return YR_B_PASS;
     const int dummy=plan.dummy ? s.ops->asset(e.owner.generation,YR_TYPE_BULLET,"<none>",-1) : 0;
     if (dummy<0) return YR_B_PASS;
     if (plan.chance>=0.) {

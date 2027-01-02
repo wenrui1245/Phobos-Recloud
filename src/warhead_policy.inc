@@ -35,7 +35,8 @@ int32_t __cdecl WarheadDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* out
     }
     if (r.amplitude==INT_MIN && r.rock==1.) return YR_B_PASS;
     const double amplitude=(r.amplitude==INT_MIN ? e->original : r.amplitude)*(.01*r.rock);
-    if (!(amplitude>=0. && amplitude<=4.)) return YR_B_PASS;
+    if (!(amplitude>=0. && amplitude<=double(INT_MAX)*1.e6)) return YR_B_PASS;
+        out->vz=YR_B_WIDE;
     out->value=1;out->vx=amplitude;return YR_B_STOP;
 } catch (...) {return YR_B_PASS;}
 

@@ -48,7 +48,7 @@ void BindMapEffects(State& s,const Rules& c,int index) {
             Rules{c.ini,"CombatDamage"}.flag("ApplyPerTargetEffectsOnDetonate",1))) {
             // A negative map value cancels the rules override. The ABI has one keep sentinel.
             const auto component=[&](const char* key) {
-                const int value=c.number(key,-1,INT32_MIN,400);
+                const int value=c.number(key,-1,INT32_MIN,INT_MAX/10);
                 return value<0 ? -1 : value;
             };
             d.ambient=component("SetAmbientLight");
@@ -89,5 +89,5 @@ int32_t __cdecl MapDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* out) no
         }
     }
     if (next.ore<0 && next.crate<0 && next.ambient<0 && next.red<0 && next.green<0 && next.blue<0) return YR_B_PASS;
-    m.reply=next;out->map_change=&m.reply;out->value=1;return YR_B_SET;
+    out->vz=YR_B_WIDE;m.reply=next;out->map_change=&m.reply;out->value=1;return YR_B_SET;
 } catch (...) {return YR_B_PASS;}

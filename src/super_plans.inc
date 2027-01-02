@@ -15,7 +15,7 @@ void clear(SuperPrograms& p) {
 }
 
 template<class Fn>
-Result list(const Rules& c,const char* key,Fn parse,unsigned limit=32) {
+Result list(const Rules& c,const char* key,Fn parse,unsigned limit=YR_B_LIST_LIMIT,unsigned only=0) {
     const auto read=[&](uint32_t layer) {
         return YRpp::Ini::Read<4096>(c.ini,c.section,key,layer,layer,[&](std::string_view text) {
             for (unsigned i=0;i<limit;++i) {
@@ -28,6 +28,7 @@ Result list(const Rules& c,const char* key,Fn parse,unsigned limit=32) {
             return false;
         });
     };
+    if (only) return read(only);
     const auto map=read(YR_INI_MAP);
     return map==Result::Missing ? read(YR_INI_RULES) : map;
 }
@@ -42,7 +43,7 @@ Result weights(const Rules& c,const std::string& key,uint32_t layer,std::vector<
             int weight{};
             if (!YRpp::Ini::Integer(text.substr(0,split),weight) || weight<0) return false;
             sum+=weight;
-            if (out.size()<32) out.push_back(sum);
+            out.push_back(sum);
             if (split==text.npos) break;
             text.remove_prefix(split+1);
         }
@@ -54,7 +55,7 @@ Result weights(const Rules& c,const std::string& key,uint32_t layer,std::vector<
 bool rolls(const Rules& c,const std::string& prefix,SuperSequence& p) {
     const auto base=prefix+".RandomWeights";
     for (auto layer:{YR_INI_RULES,YR_INI_MAP}) {
-        for (unsigned i=0;i<32;++i) {
+        for (unsigned i=0;i<YR_B_LIST_LIMIT;++i) {
             std::vector<float> row;
             const auto status=weights(c,base+std::to_string(i),layer,row);
             if (status==Result::Missing) break;
@@ -115,14 +116,14 @@ struct Catalog {
             if (!phase && !IndexBuildings(s)) return false;
             const auto& ids=phase ? index:s.buildings;
             const auto it=ids.find(Fold(name));
-            if (it==ids.end() || it->second<0) return false;
+            if (it==ids.end() || it->second<0) return true; // Mix skips unknown names.
             if (phase==2) {
                 const std::string target(name);
                 initialFlag=Rules{c.ini,target.c_str()}.flag("SW.InitialReady",0) ? YR_B_READY_NEW:YR_B_RESET_NEW;
             }
             seq.rows.push_back({it->second,YR_B_PLAN_STORE,phase ? initialFlag : -2});
             return true;
-        })!=Result::Applied) return;
+        })!=Result::Applied || seq.rows.empty()) return;
         if (!phase) {
             // -2 = omitted, inherits the previous winning row. Explicit -1 resets the group.
             if (list(c,"LimboDelivery.IDs",[&](auto text,unsigned i) {
@@ -161,6 +162,7 @@ struct Catalog {
                 seq.needsUngrouped|=row.flags<0;
             }
         }
+        if (s.supers.selected.size()<seq.chances.size()) s.supers.selected.resize(seq.chances.size());
         s.supers.sequence[phase].emplace(slot,std::move(seq));
     }
 
@@ -195,6 +197,7 @@ int32_t __cdecl decide(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcep
     // Decline mixed lists before reserving synchronized rolls.
     if (seq.needsUngrouped && (e->original<0 || !(e->original&YR_B_CAN_UNGROUPED))) return YR_B_PASS;
     if (seq.needsReadyNew && (e->original<0 || !(e->original&YR_B_CAN_READY_NEW))) return YR_B_PASS;
+    out->vz=YR_B_WIDE;
     const bool sampled=e->current==YR_B_ROLLS_READY;
     if (seq.thresholds.empty()) {
         if (sampled) return YR_B_PASS;
@@ -228,7 +231,7 @@ int32_t __cdecl decide(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcep
     }
     if (!count) return YR_B_PASS;
     out->count=count;
-    out->successors=p.selected;
+    out->successors=p.selected.data();
     return YR_B_STOP;
 }
 } // namespace SuperPlans

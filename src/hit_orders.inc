@@ -29,11 +29,13 @@ void BindHitOrders(State& s,const Rules& c,int index) {
     r.sharedCrit=!c.flag("Crit.ApplyChancePerTarget",!h.sharedCrit);
     r.sharedReturn=!c.flag("ReturnWarhead.ApplyChancePerTarget",!h.sharedReturn);
     r.detonate=c.flag("ApplyPerTargetEffectsOnDetonate",defaults.flag("ApplyPerTargetEffectsOnDetonate",1))!=0;
-    if (ImpactOverride(c,"LaunchSW",r.launch,[&](auto& ids,std::string_view v,unsigned i) {
+    // Like ValueableIdxVector, keep the valid IDs in authored order.
+    if (SuperPlans::list(c,"LaunchSW",[&](auto v,unsigned) {
         const auto it=h.supers.find(Fold(v));
-        if (i>=YR_B_MAX_ACTIONS || it==h.supers.end() || it->second<0) return false;
-        ids.push_back(it->second);return true;
+        if (it!=h.supers.end() && it->second>=0) r.launch.push_back(it->second);
+        return true;
     })!=Result::Applied) r.launch.clear();
+    h.room(r.launch.size());
     if (!r.launch.empty()) {
         r.real=c.flag("LaunchSW.RealLaunch",1)!=0;
         r.bypass=(c.flag("LaunchSW.IgnoreInhibitors",0) ? YR_B_IGNORE_INHIBITORS : 0) |
@@ -71,6 +73,7 @@ int32_t __cdecl HitOrderDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* ou
     if (!early && e->kind!=YR_B_BEFORE_HIT && e->kind!=YR_B_AFTER_IMPACT && e->kind!=YR_B_AFTER_KILL) return YR_B_PASS;
     auto& h=s.hitOrders;
     const auto& p=e->data.trigger_plan;
+    out->vz=YR_B_WIDE;
     if (e->kind==YR_B_AFTER_KILL) {
         // Mix Hooks.ReceiveDamage.cpp 391-394. One result: victim, firer,
         // then the victim's retaliation. The host copies it before dispatch.
@@ -84,7 +87,7 @@ int32_t __cdecl HitOrderDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* ou
         if (count<YR_B_MAX_ACTIONS && !s.revenge.pending.empty() &&
             Revenge::Fire(s,*e,wh,h.actions[count])==YR_B_SET) ++count;
         if (!count) return YR_B_PASS;
-        out->actions=h.actions;out->count=count;return YR_B_SET;
+        out->actions=h.actions.data();out->count=count;return YR_B_SET;
     }
     if (!s.strikeReady || p.warhead<0 || !s.ops || !s.ops->asset ||
         (h.rules.empty() && !(p.flags&YR_B_BLAST_EFFECTS) && (e->kind!=YR_B_AFTER_IMPACT || h.extras.empty()))) return YR_B_PASS;
@@ -124,7 +127,7 @@ int32_t __cdecl HitOrderDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* ou
             out->value=YR_B_REQUEST_ROLLS;out->count=rolls.count;out->dx=(1u<<rolls.shared)-1;return YR_B_STOP;
         }
         if (!n) return YR_B_PASS;
-        out->actions=h.actions;out->count=n;return YR_B_SET;
+        out->actions=h.actions.data();out->count=n;return YR_B_SET;
     }
     if (e->kind==YR_B_AFTER_IMPACT) {
         if (!e->owner.generation || e->owner.id<0 || e->owner.slot<0) return YR_B_PASS;
@@ -196,5 +199,5 @@ int32_t __cdecl HitOrderDecision(void* user,const YR_BEventV1* e,YR_BReplyV1* ou
         }
     }
     if (!n) return YR_B_PASS;
-    out->actions=h.actions;out->count=n;return YR_B_SET;
+    out->actions=h.actions.data();out->count=n;return YR_B_SET;
 } catch (...) {return YR_B_PASS;}

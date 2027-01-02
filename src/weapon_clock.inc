@@ -6,9 +6,8 @@ void ReadJitter(const Rules& w,State::Delay& result) {
         if (!YRpp::Ini::Integer(v.substr(0,pos),lo) ||
             (pos!=v.npos && !YRpp::Ini::Integer(v.substr(pos+1),hi))) return false;
         if (pos==v.npos || hi<lo) hi=lo;
-        // The reducer cannot express signed or oversized bounds. An explicit
-        // unsupported weapon setting must not activate the global override.
-        result=lo<0 || hi>1000000 ? State::Delay{-2,-2} : State::Delay{lo,hi};
+        if (int64_t(hi)-lo>=INT_MAX) return false;
+        result={lo,hi,true};
         return true;
     });
 }
@@ -45,7 +44,7 @@ void ConfigureClock(State& s,const Rules& w,int index) {
             c.within=w.flag("Burst.FireWithinSequence",0)!=0 && !w.flag("Burst.NoDelay",0);
         }
     }
-    if (c.friendly>=0 || c.cursor>=0 || c.suppress || c.keep || c.jitter.low!=-1 || !c.waits.empty() ||
+    if (c.friendly>=0 || c.cursor>=0 || c.suppress || c.keep || c.jitter.set || !c.waits.empty() ||
         !c.charge.empty() || c.within) s.clocks.emplace(index,std::move(c));
 }
 int32_t __cdecl WeaponClock(void* user,const YR_BEventV1* e,YR_BReplyV1* out) noexcept {
@@ -61,7 +60,7 @@ int32_t __cdecl WeaponClock(void* user,const YR_BEventV1* e,YR_BReplyV1* out) no
     if (timing && s.timer && (e->kind==YR_B_FIRE_SEQUENCE || e->kind==YR_B_RETARGET_SEQUENCE))
         return Rhythm::Windup(s,*e,*out);
     const bool sequence=e->stage==YR_B_SEQUENCE;
-    if (!s.runs.ready || !s.ops || !s.ops->asset || (s.clocks.empty() && s.defaultJitter.low<0) ||
+    if (!s.runs.ready || !s.ops || !s.ops->asset || (s.clocks.empty() && !s.defaultJitter.set) ||
         !(timing ? s.timer && (e->kind==YR_B_JITTER || e->kind==YR_B_BURST_WAIT) :
           sequence ? s.sequence && e->actor.kind==YR_TECHNO_INFANTRY :
           e->stage==YR_B_RECOIL && s.recoil && e->actor.kind==YR_TECHNO_UNIT && e->kind>=0)) return YR_B_PASS;
@@ -82,8 +81,9 @@ int32_t __cdecl WeaponClock(void* user,const YR_BEventV1* e,YR_BReplyV1* out) no
         if (n<0 || n>1000000) return YR_B_PASS;
         out->dx=out->dy=n;
     } else {
-        const auto jitter=c && c->jitter.low!=-1 ? c->jitter : s.defaultJitter;
-        if (jitter.low<0) return YR_B_PASS;
+        const auto jitter=c && c->jitter.set ? c->jitter : s.defaultJitter;
+        if (!jitter.set) return YR_B_PASS;
+        out->vz=YR_B_WIDE;
         out->dx=jitter.low;out->dy=jitter.high;
     }
     out->value=1;

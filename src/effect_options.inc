@@ -36,7 +36,7 @@ void WeaponEffect(State& s,const Rules& w,int i) {
     EffectOptions::Weapon p;
     const double radius=w.real("DiskLaser.Radius",-1,0,32767);
     if (radius>=0 && radius==int(radius)) p.radius=int(radius);
-    const int arcs=w.number("Bolt.Arcs",-1,0,12);
+    const int arcs=w.number("Bolt.Arcs",-1,0,INT_MAX);
     const int follow=w.flag("Bolt.FollowFLH",-1);
     const int life=w.number("Bolt.Duration",INT_MIN,INT_MIN+1,INT_MAX);
     p.mask=w.flag("Bolt.Disable1",0) | (w.flag("Bolt.Disable2",0)<<1) | (w.flag("Bolt.Disable3",0)<<2);
@@ -97,7 +97,7 @@ int32_t __cdecl EffectOption(void* user,const YR_BEventV1* e,YR_BReplyV1* out) n
         const auto& p=it->second;
         r.value=disk ? p.radius : p.depth;
         if (r.value<0) return YR_B_PASS;
-        if (!disk) {r.dx=p.life;r.dy=p.follow;r.count=p.mask;}
+        if (!disk) {r.vz=YR_B_WIDE;r.dx=p.life;r.dy=p.follow;r.count=p.mask;}
     } else return YR_B_PASS;
     *out=r;return YR_B_SET;
 } catch (...) {return YR_B_PASS;}

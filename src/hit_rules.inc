@@ -23,11 +23,18 @@ void BindHealth(const State& s,const Rules& c,int kind) {
                 if (!Text::ParseReal(YRpp::Ini::Trim(v.substr(0,sep)),a) || !std::isfinite(a)) return false;
                 if (sep==v.npos) b=a;
                 else if (!Text::ParseReal(YRpp::Ini::Trim(v.substr(sep+1)),b) || !std::isfinite(b)) return false;
-                // The ABI cannot represent a random draw outside [0,1].
-                if (a<b && (a<0. || b>1.)) return false;
-                lo=std::clamp(a,0.,1.);hi=a<b ? b : lo;
+                if (a<b) {
+                    if (a*100.<INT_MIN || b*100.>INT_MAX || (b-a)*100.>=INT_MAX) return false;
+                    lo=a;hi=b;
+                } else lo=hi=std::clamp(a,0.,1.);
                 return true;
             });
+    }
+    if (lo<hi && (lo<0. || hi>1.)) {
+        const auto* wide=s.api->struct_size>=sizeof(YR_CloneActionsV1)
+            ? reinterpret_cast<const YR_CloneActionsV1*>(s.api) : nullptr;
+        if (wide && wide->clone_range) { wide->clone_range(initial,lo,hi);return; }
+        lo=hi=1.; // Older host: keep the original fallback.
     }
     if (initial || lo>=0.) s.api->initial_health(initial,lo,hi);
 }

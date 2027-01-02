@@ -156,7 +156,7 @@ struct SuperPrograms {
     std::unordered_set<int> watched;
     // 0 before launch effects, 1 successors, 2 after successors.
     std::unordered_map<int,SuperSequence> sequence[3];
-    YR_BSuccessorV1 selected[32]{};
+    std::vector<YR_BSuccessorV1> selected;
 };
 struct ConversionPlan {
     int mask{};
@@ -596,7 +596,7 @@ struct State {
     bool layeredArt{};
     uint64_t initialScan{},scanDelay{},searchScore{},followRoute{};
     const YR_SpaceV1* followSpace{};
-    struct Delay {int low=-1,high=-1;};
+    struct Delay {int low=-1,high=-1;bool set=false;};
     struct Clock {
         Delay jitter{};
         std::vector<int> waits,charge;

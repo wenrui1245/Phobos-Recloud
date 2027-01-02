@@ -211,6 +211,14 @@ int wmain(int argc,wchar_t** argv) {
     e=Hit();Blast noBullet;r=Invoke(e,noBullet);Check(Damage(r) && Damage(r)->damage==114,"no-projectile firepower uses current firer plus veteran");
     defaults();input.set("Crit.Warhead","Other");configure();e=Hit();Blast full;r=Invoke(e,full);Check(Damage(r) && (Damage(r)->action&~YR_B_CRITICAL)==YR_B_FULL_WARHEAD && Damage(r)->index==1,"full critical warhead default");
     defaults();input.set("Crit.Warhead","Crit");input.set("Crit.Warhead.FullDetonation","no");configure();Blast self;r=Invoke(e,self);Check(Damage(r) && (Damage(r)->action&~YR_B_CRITICAL)==YR_B_SPLASH && !Damage(r)->index,"self-warhead configuration uses native recursion guard instead of being discarded");
+    {
+        defaults();std::string many="A";
+        for (int i=1;i<33;++i) many+=",B";
+        input.set("Crit.AnimList",many.c_str());input.set("Crit.AnimList.CreateAll","yes");
+        configure();Blast list;r=Invoke(Hit(),list);
+        Check(Art(r,YR_B_CRIT_ANIM)==33 && Damage(r) && Damage(r)->damage==19,
+              "all 33 animations precede one critical damage row");
+    }
     defaults();input.set("Crit.AnimList","A,B,C");configure();e=Hit();Blast band;r=Invoke(e,band);Check(Art(r,YR_B_CRIT_ANIM)==3 && r.rows.front().index==0 && r.rows.front().damage==2 && r.rows.front().distance==3,"global critical animation defers damage/25 band to the native impact stage");
     defaults();input.set("Crit.AnimList","A,B,C");input.set("Crit.AnimOnAffectedTargets","yes");configure();Blast onTarget;r=Invoke(e,onTarget);Check(Art(r,YR_B_CRIT_ANIM)==1 && r.rows.front().index==0 && r.rows.front().damage==1,"target critical animation defaults to first item");
     input.set("Crit.AnimList.CreateAll","yes");configure();Blast all;r=Invoke(e,all);Check(Art(r,YR_B_CRIT_ANIM)==3 && !r.rows[0].distance && !r.rows[1].distance,"create all keeps each animation unconditional");

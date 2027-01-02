@@ -68,13 +68,16 @@ void BindFlh(State& s,const Rules& c,const Rules& g,int kind,int index) {
             if (multi) sprintf_s(name,"%sWeapon%dFLH",prefix,i+1);
             else sprintf_s(name,"%s%sFireFLH",prefix,i ? "Secondary" : "Primary");
             // Only the contiguous declared burst prefix is materialized.
-            for (int j=0;j<4096;++j) {
+            for (int j=0;j<INT_MAX;++j) {
                 sprintf_s(key,"%s.Burst%d",name,j);
                 auto normal=ArtFlh(art,key);
                 sprintf_s(key,"Elite%s.Burst%d",name,j);
                 auto elite=ArtFlh(art,key);
                 if (!normal && !elite) break;
-                slot.burst.push_back({normal,elite ? elite : normal});
+                // Mix stores the default CoordStruct for an elite-only index.
+                if (!normal) normal=YR_BPointV1{};
+                if (!elite) elite=normal;
+                slot.burst.push_back({normal,elite});
             }
             if (slot.fallback || !slot.burst.empty()) slots.emplace(unsigned(i*3+pose),std::move(slot));
         }

@@ -1187,6 +1187,10 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
             }
             if (!strcmp(section,"FLHMULTI") && !strcmp(key,"Weapon4FLH.Burst0")) return std::snprintf(buf,cap,"4,0,8");
             if (!strcmp(section,"FLHLIMIT")) {
+                if (!strncmp(key,"Weapon126FLH.Burst",18)) {
+                    const int index=std::atoi(key+18);
+                    if (index<=4096 || index==4098) return std::snprintf(buf,cap,"13,-8,23");
+                }
                 if (!strcmp(key,"Weapon127FLH.Burst0")) return std::snprintf(buf,cap,"2,3,4");
                 if (!strcmp(key,"EliteWeapon127FLH.Burst0")) return std::snprintf(buf,cap,"-2,-3,4");
                 if (!strcmp(key,"ProneWeapon127FLH.Burst0")) return std::snprintf(buf,cap,"15,2,9");
@@ -1810,7 +1814,7 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
             }
             if (!strcmp(section,"INVALID")) {
                 if (!strcmp(key,"EMPulse.WeaponIndex")) value="127";
-                if (!strcmp(key,"SW.Next")) value="RESET,missing";
+                if (!strcmp(key,"SW.Next")) value=looping ? "RESET,missing,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE,PROMOTE" : "RESET,missing";
                 if (!strcmp(key,"SW.InitialReady")) value="yes";
                 if (!strcmp(key,"LimboDelivery.Types")) value="LAB,HQ";
                 if (!strcmp(key,"LimboDelivery.IDs")) value="0";
@@ -4891,6 +4895,11 @@ static void CheckSimulationRules(void* state,const YR_ServiceHooksV1* hooks,cons
     YR_BEventV1 stale{sizeof(stale)};
     stale.owner={1,22,6};stale.type_index=1;stale.stage=YR_B_SUCCESSORS;
     Verify(swNext(module.user,&stale,&reply)==YR_B_PASS,"removed super sequence after rebind");
+    stale.type_index=2;
+    reply={sizeof(reply)};
+    Verify(swNext(module.user,&stale,&reply)==YR_B_STOP && reply.count==33 && reply.successors &&
+        reply.successors[0].index==1 && reply.successors[32].index==0,
+        "all 33 valid successors survive rebind, including both sides of a missing ID");
 #include "p08_parasite.inc"
     std::vector<uint8_t> withRadiation;
 #include "p08_field_asset.inc"

@@ -51,10 +51,11 @@ void bind(HitOrders& h,const Rules& c,int index) {
             char name[96]{};
             if (!Text::ParseName(v,name)) return false;
             rows.emplace_back(name);return true;
-        },YR_B_MAX_ACTIONS)!=Result::Applied) rows.clear();
+        })!=Result::Applied) rows.clear();
     };
     names("Crit.AnimList",rule.animations);
     names("Crit.ActiveChanceAnims",rule.active);
+    h.room(YR_B_MAX_ACTIONS+rule.active.size()+rule.animations.size());
     rule.chance=chance;
     rule.above=c.real("Crit.AffectsAbovePercent",c.real("Crit.AffectAbovePercent",0.,-DBL_MAX,DBL_MAX),-DBL_MAX,DBL_MAX);
     rule.below=c.real("Crit.AffectsBelowPercent",c.real("Crit.AffectBelowPercent",1.,-DBL_MAX,DBL_MAX),-DBL_MAX,DBL_MAX);
@@ -140,7 +141,6 @@ void art(State& s,const YR_BEventV1& e,const HitOrders::Crit& r,bool active,unsi
     const bool grouped=active || (!r.createAll && r.pick) || damageBand;
     const unsigned first=n;
     for (const auto& name:names) {
-        if (n+1>=YR_B_MAX_ACTIONS) break;
         const int slot=s.ops->asset(e.owner.generation,YR_TYPE_ANIM,name.c_str(),-1);
         if (slot<0) continue;
         auto& a=s.hitOrders.actions[n++];
@@ -160,7 +160,7 @@ int32_t begin(State& s,const YR_BEventV1& e,int index,const HitOrders::Crit& r,
         if (!r.perTarget) rolls.hit(e,true,true,probability);
         art(s,e,r,true,n);
     }
-    if (n<YR_B_MAX_ACTIONS) {
+    if (n<s.hitOrders.actions.size()) {
         auto& context=s.hitOrders.actions[n++];context={sizeof(context),YR_B_CRIT_CONTEXT};context.vx=probability;
     }
     return n ? YR_B_SET : YR_B_PASS;
@@ -168,7 +168,7 @@ int32_t begin(State& s,const YR_BEventV1& e,int index,const HitOrders::Crit& r,
 int32_t append(State& s,const YR_BEventV1& e,int index,const HitOrders::Crit& r,const YR_BActorStateV1& victim,
                const YR_BTargetFactsV1& facts,HitOrders::Samples& rolls,unsigned& n) {
     auto& h=s.hitOrders;
-    if (h.critInvalid || n>=YR_B_MAX_ACTIONS || !e.owner.generation)
+    if (h.critInvalid || n>=h.actions.size() || !e.owner.generation)
         return YR_B_PASS;
     int wh=index,projectile=0;
     if (!r.warhead.empty()) {

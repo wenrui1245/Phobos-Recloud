@@ -60,7 +60,7 @@ int After(State& s,const YR_BEventV1& e,YR_BReplyV1& out) noexcept {
     const auto* r=Lookup(s,e,p.weapon);
     if (!r) return YR_B_PASS;
     unsigned count=0;
-    auto* actions=s.hitOrders.actions;
+    auto* actions=s.hitOrders.actions.data();
     if (r->reset) {
         auto& a=actions[count++];
         a={sizeof(a),YR_B_RESET_GATTLING};
