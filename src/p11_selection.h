@@ -14,7 +14,7 @@ struct SelectBoxes {
         std::array<int32_t,3> frame{},groundFrames{};
         YR_BLocalShapeV1 ground{sizeof(YR_BLocalShapeV1)};
         uint32_t lineColor[3]{0x00ff00,0x00ff00,0x00ff00};
-        bool line{},dashed{},always=true;
+        bool line{},dashed{},always=true,above=true;
         int mask=15;
         bool observer=true;
     };
@@ -29,8 +29,7 @@ struct SelectBoxes {
     template<class Parse>
     static Style parse(const PhobosRules::Rules& src,bool foot,Parse house) {
         Style b;
-        // .31 LocalStamp cannot encode a translucent or underlay request.
-        if (!src.flag("DrawAboveTechno",1) || src.number("Translucency",0,0,100)) return {};
+        b.above=src.flag("DrawAboveTechno",1)!=0;
         const auto asset=[&](const char* tag,const char* suffix,char (&out)[64]) {
             YRpp::Ini::Read<66>(src.ini,src.section,tag,YR_INI_RULES,YR_INI_MAP,[&](std::string_view v){
                 if ((v.size()==4 && !_strnicmp(v.data(),"none",4)) ||
@@ -82,6 +81,8 @@ struct SelectBoxes {
         });
         b.art.x+=offset[0];b.art.y+=offset[1];
         if (foot) b.frame={1,1,1};
+        YRpp::Ini::Read<96>(src.ini,src.section,"Frame",YR_INI_RULES,YR_INI_MAP,
+            [&](auto text){return YRpp::Ini::Integers(text,b.frame);});
         YRpp::Ini::Read<96>(src.ini,src.section,"Frames",YR_INI_RULES,YR_INI_MAP,
             [&](auto text){return YRpp::Ini::Integers(text,b.frame);});
         b.observer=src.flag("VisibleToHouses.Observer",1)!=0;
@@ -129,7 +130,7 @@ struct SelectBoxes {
             rows.emplace(key,Bound{b,c.number("Strength",0,1,INT_MAX)});
         } catch (...) {} // no stale type on failed rebind
     }
-    void draw(const YR_BEventV1& e,const YR_TechnoReaderV1* reader,double yellow,double red) const noexcept {
+    void draw(const YR_BEventV1& e,const YR_TechnoReaderV1* reader,double yellow,double red,bool layered=false) const noexcept {
         if (rows.empty() || e.struct_size<sizeof(e) || e.stage!=YR_B_VISIBLE_ART ||
             !(e.kind&YR_B_MARKER_SELECTED) || e.tick<0 || e.actor.id<=0 || !e.actor.generation || !e.actor.registration ||
             unsigned(e.actor.kind)>YR_TECHNO_BUILDING || !reader ||
@@ -143,6 +144,8 @@ struct SelectBoxes {
         const auto found=rows.find(uint64_t(live.type_index)*4+e.actor.kind);
         if (found==rows.end()) return;
         const auto& b=found->second.style;
+        const bool before=(e.kind&YR_B_SELECTION_BEFORE)!=0;
+        if (before!=(layered && !b.above)) return;
         const int relation=(e.kind&YR_B_MARKER_OWN) ? 1 : (e.kind&YR_B_MARKER_ALLY) ? 2 : 4;
         if (e.kind&YR_B_MARKER_OBSERVER ? !b.observer : !(b.mask&relation)) return;
         const auto hp=found->second.hp;

@@ -589,6 +589,7 @@ struct State {
     std::vector<uint32_t> sowCounts;
     std::unordered_map<int,Producer> producers;
     uint64_t marker{},bar{},icons{},structure{};
+    bool layeredArt{};
     uint64_t initialScan{},scanDelay{},searchScore{},followRoute{};
     const YR_SpaceV1* followSpace{};
     struct Delay {int low=-1,high=-1;};

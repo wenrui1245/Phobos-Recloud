@@ -544,15 +544,16 @@ void Boundaries() {
 }
 void SelectionBoxes() {
     PhobosDisplay::SelectBoxes boxes;
-    int hide=0;
-    YR_SidebarConfigV2 cfg{"",&hide};
+    struct Options {int hide=0;bool singular=false;} options;
+    YR_SidebarConfigV2 cfg{"",&options};
     cfg.read=[](void* user,uint32_t layer,const char* section,const char* key,char* out,uint32_t n)->int32_t {
         if (layer==YR_INI_MAP) return 0;
         const char* v="";
         if (!strcmp(section,"AudioVisual") && !strcmp(key,"DefaultUnitSelectBox")) v="Pick";
         if (!strcmp(section,"Pick")) {
             if (!strcmp(key,"Shape")) v="pick.shp";
-            if (!strcmp(key,"Frames")) v="2,5,9";
+            if (!strcmp(key,static_cast<Options*>(user)->singular ? "Frame" : "Frames")) v="2,5,9";
+            if (!strcmp(key,"DrawAboveTechno")) v="false";
             if (!strcmp(key,"Offset")) v="4,-6";
             if (!strcmp(key,"VisibleToHouses")) v="team";
             if (!strcmp(key,"VisibleToHouses.Observer")) v="no";
@@ -560,7 +561,7 @@ void SelectionBoxes() {
         if (!strcmp(section,"Actor")) {
             if (!strcmp(key,"Strength")) v="4";
             if (!strcmp(key,"PixelSelectionBracketDelta")) v="3";
-            if (!strcmp(key,"HideSelectBox") && *static_cast<int*>(user)) v="yes";
+            if (!strcmp(key,"HideSelectBox") && static_cast<Options*>(user)->hide) v="yes";
         }
         return std::snprintf(out,n,"%s",v);
     };
@@ -588,8 +589,19 @@ void SelectionBoxes() {
     e.position.x=INT_MAX;show(YR_B_MARKER_SELECTED|YR_B_MARKER_OWN);
     e.position.x=10;--art.struct_size;show(YR_B_MARKER_SELECTED|YR_B_MARKER_OWN);
     Verify(count==2,"U012 coordinate overflow and short art table");
-    ++art.struct_size;hide=1;bind();show(YR_B_MARKER_SELECTED|YR_B_MARKER_OWN);
-    Verify(count==2 && boxes.rows.empty(),"U012 rebind suppresses old shape");
+    ++art.struct_size;
+    e.kind=YR_B_MARKER_SELECTED|YR_B_MARKER_OWN|YR_B_SELECTION_BEFORE;
+    boxes.draw(e,&reader,.5,.25,true);
+    Verify(count==3 && shot.frame==9,"U012 below-body shape drawn before selected unit");
+    e.kind=YR_B_MARKER_SELECTED|YR_B_MARKER_OWN;
+    boxes.draw(e,&reader,.5,.25,true);
+    Verify(count==3,"U012 below-body shape omitted from second pass");
+    options.hide=1;bind();show(YR_B_MARKER_SELECTED|YR_B_MARKER_OWN);
+    Verify(count==3 && boxes.rows.empty(),"U012 rebind suppresses old shape");
+    options={0,true};bind();
+    e.kind=YR_B_MARKER_SELECTED|YR_B_MARKER_OWN|YR_B_SELECTION_BEFORE;
+    boxes.draw(e,&reader,.5,.25,true);
+    Verify(count==4 && shot.frame==9,"U012 singular Frame selects the same below-body frame");
 }
 void DigitalMarkers() {
     PhobosDisplay::Digits t;
