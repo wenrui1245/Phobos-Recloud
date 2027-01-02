@@ -91,7 +91,7 @@ int32_t __cdecl movement_rules(const YR_SidebarConfigV2* cfg, const char* sectio
             [&](std::string_view token) {
                 double factor{};
                 if (!Text::ParseReal(token,factor) || factor<0.) return false;
-                out->damaged_speed=factor>1. ? 1. : factor;
+                out->damaged_speed=factor;
                 return true;
             })==YRpp::Ini::Result::Applied) out->present |= 1u << 0;
     if (pursuit(*cfg,section,out->approach_target_pursuit_target)) out->present |= 1u << 1;

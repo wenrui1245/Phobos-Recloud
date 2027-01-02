@@ -210,6 +210,7 @@ bool IndexAnims(State& s,const YR_SidebarConfigV2& ini) {
     decltype(s.animNames) names;
     decltype(s.fireOwners) owners;
     decltype(s.placement.rows) placements;
+    std::vector<std::pair<int,std::string>> spawnAnims;
     const bool damage=s.animDamage.active(),full=s.animDamage.policy!=0;
     std::vector<uint8_t> policies;
     if (damage) policies.reserve(n);
@@ -241,7 +242,7 @@ bool IndexAnims(State& s,const YR_SidebarConfigV2& ini) {
             if (a.bind(Rules{ini,id},Conversion::house)) rows.emplace(i,std::move(a));
         }
         if (damage && added) policies[i]=defaults.read(Rules{ini,id},full);
-        if (s.placement.bound && added) AnimPlacement::Bind(s,Rules{ini,id},i,placements);
+        if (s.placement.bound && added) AnimPlacement::Bind(s,Rules{ini,id},i,placements,spawnAnims);
         if (s.fireOwner) owners.insert_or_assign(id,added ? FireOwnerMask(Rules{ini,id}) : 0);
         if (s.oreThreshold) {
             int32_t threshold{};
@@ -252,6 +253,13 @@ bool IndexAnims(State& s,const YR_SidebarConfigV2& ini) {
     }
     s.visuals.keepHidden=s.visuals.keep && Rules{ini,"General"}.flag("KeepAnimOnLimbo",0);
     s.animDamage.types.swap(policies);
+    // Resolve only configured links after the existing catalog pass (forward IDs).
+    for (const auto& [source,key]:spawnAnims) {
+        const auto target=names.find(key);
+        const auto row=placements.find(source);
+        if (row!=placements.end() && target!=names.end() && target->second>=0)
+            row->second.animations.push_back(target->second);
+    }
     s.placement.rows.swap(placements);
     s.visuals.rows.swap(rows);
     s.animNames.swap(names);s.fireOwners.swap(owners);s.oreLimits.swap(limits);

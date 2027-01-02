@@ -3,7 +3,14 @@
 // The V1 expiry hook supplies an already assigned house, a floor/deck and
 // offsets. Never substitute a local roll, a captured firer or a new owner.
 namespace AnimPlacement {
-void Bind(State& s,const Rules& art,int index,decltype(s.placement.rows)& rows) {
+bool ReadOrder(char (&out)[64],std::string_view v) {
+    if (v.empty() || v.size()>=sizeof(out)) return false;
+    std::memcpy(out,v.data(),v.size());
+    out[v.size()]=0;
+    return true;
+}
+void Bind(State& s,const Rules& art,int index,decltype(s.placement.rows)& rows,
+          std::vector<std::pair<int,std::string>>& pending) {
     using namespace YRpp::Ini;
     char name[128]{};
     if (art.text("CreateUnit",name,YR_INI_ART,YR_INI_ART)!=Result::Applied ||
@@ -13,10 +20,6 @@ void Bind(State& s,const Rules& art,int index,decltype(s.placement.rows)& rows) 
     };
     const auto flag=[&](const char* key,uint32_t& value) {
         return read(key,[&](auto v){return Boolean(v,value);})!=Result::Invalid;
-    };
-    const auto off=[&](const char* key) {
-        uint32_t value{};
-        return flag(key,value) && !value;
     };
     int32_t facing{};
     uint32_t random=1,required{},inherit{};
@@ -35,22 +38,35 @@ void Bind(State& s,const Rules& art,int index,decltype(s.placement.rows)& rows) 
             else return false;
             return true;
         })==Result::Invalid) return;
-    const auto guard=[](auto v){return Text::detail::EqualIgnoreCase(v,"guard");};
-    if (read("CreateUnit.Mission",guard)==Result::Invalid || read("CreateUnit.AIMission",guard)==Result::Invalid ||
-        !off("CreateUnit.InheritTurretFacings") ||
-        !off("CreateUnit.ConsiderPathfinding") ||
-        read("CreateUnit.SpawnAnim",[](auto v){return Text::detail::EqualIgnoreCase(v,"<none>");})==Result::Invalid)
-        return;
-    uint32_t ground{};
-    if (read("CreateUnit.AlwaysSpawnOnGround",[&](auto v){return Boolean(v,ground);})==Result::Invalid ||
-        (!ground && (!off("CreateUnit.SpawnParachutedInAir") ||
-            read("CreateUnit.SpawnHeight",[](auto v){int32_t n{};return Integer(v,n) && n<=0;})==Result::Invalid)))
-        return;
+    State::Placement::Row row{};
+    uint32_t ground{},turret{},path{},parachute{};
+    if (!flag("CreateUnit.AlwaysSpawnOnGround",ground) ||
+        !flag("CreateUnit.InheritTurretFacings",turret) ||
+        !flag("CreateUnit.ConsiderPathfinding",path) ||
+        !flag("CreateUnit.SpawnParachutedInAir",parachute) ||
+        read("CreateUnit.Mission",[&](auto v){return ReadOrder(row.mission,v);})==Result::Invalid ||
+        read("CreateUnit.AIMission",[&](auto v){return ReadOrder(row.aiMission,v);})==Result::Invalid ||
+        (!ground && read("CreateUnit.SpawnHeight",[&](auto v){return Integer(v,row.height);})==Result::Invalid)) return;
     if (!IndexTypes(s)) return;
     const auto it=s.byName.find(Fold(name));
     if (it==s.byName.end() || it->second<0 || it->second%4>YR_TECHNO_AIRCRAFT) return;
-    rows.emplace(index,State::Placement::Row{it->second,
-        uint16_t(random ? YR_ANIM_RANDOM_FACING : facing),owner,bool(ground),bool(required),bool(inherit)});
+    row.type=it->second;
+    row.facing=uint16_t(random ? YR_ANIM_RANDOM_FACING : facing);
+    row.owner=owner;row.ground=ground!=0;row.require=required!=0;row.inherit=inherit!=0;
+    row.turret=turret!=0;row.path=path!=0;row.parachute=parachute!=0;
+    if (Read<4096>(art.ini,art.section,"CreateUnit.SpawnAnim",YR_INI_ART,YR_INI_ART,
+        [&](std::string_view list) {
+            if (Text::detail::EqualIgnoreCase(list,"<none>")) return true;
+            while (!list.empty()) {
+                const auto n=list.find(',');
+                const auto item=YRpp::Ini::Trim(list.substr(0,n));
+                if (!item.empty()) pending.emplace_back(index,Fold(item));
+                if (n==list.npos) break;
+                list.remove_prefix(n+1);
+            }
+            return true;
+        })==Result::Invalid) return;
+    rows.emplace(index,std::move(row));
 }
 
 int32_t __cdecl Plan(void* user,const YR_AnimationEndV1* e,YR_PlacementV1* out) noexcept {
@@ -64,7 +80,11 @@ int32_t __cdecl Plan(void* user,const YR_AnimationEndV1* e,YR_PlacementV1* out) 
     if (!s.placement.bound || !s.animsReady || s.placement.rows.empty()) return 0;
     const auto found=s.placement.rows.find(e->type);
     if (found==s.placement.rows.end()) return 0;
-    const auto row=found->second;
+    const auto& row=found->second;
+    auto* extended=out->struct_size>=sizeof(YR_AnimationPlacementV1) ?
+        reinterpret_cast<YR_AnimationPlacementV1*>(out) : nullptr;
+    if (!extended && (_stricmp(row.mission,"Guard") || (*row.aiMission && _stricmp(row.aiMission,"Guard")) ||
+        row.turret || row.path || !row.animations.empty() || (!row.ground && (row.parachute || row.height>0)))) return 0;
     const auto* origin=e->struct_size>=sizeof(YR_AnimationOriginV1) ?
         reinterpret_cast<const YR_AnimationOriginV1*>(e) : nullptr;
     const uint32_t flags=origin ? origin->flags : 0;
@@ -99,12 +119,22 @@ int32_t __cdecl Plan(void* user,const YR_AnimationEndV1* e,YR_PlacementV1* out) 
     if (facing==YR_ANIM_RANDOM_FACING && !(flags&YR_ANIM_CAN_RANDOM)) return 0;
     // Do not silently lower airborne spawns. The host still validates
     // ownership, generation, occupancy, bridge and final placement atomically.
-    if (!row.ground) {
+    if (!extended && !row.ground) {
         YR_BSurfaceV1 surface{sizeof(surface)};
         if (!s.ops || s.ops->struct_size<offsetof(YR_BOperationsV1,surface)+sizeof(s.ops->surface) ||
             !s.ops->surface || s.ops->surface(e->owner.generation,{e->x,e->y,e->z},&surface)!=1 ||
             surface.struct_size<sizeof(surface) ||
             (out->cell.layer ? surface.bridge!=1 || e->z!=surface.deck : e->z!=surface.height)) return 0;
+    }
+    if (extended) {
+        extended->options=YR_CREATE_OPTIONS | (row.ground ? YR_CREATE_GROUND : 0) |
+            (row.path ? YR_CREATE_PATH : 0) | (row.parachute ? YR_CREATE_PARACHUTE : 0) |
+            (row.turret ? YR_CREATE_TURRET : 0);
+        extended->height=row.height;
+        strcpy_s(extended->mission,row.mission);
+        strcpy_s(extended->ai_mission,row.aiMission);
+        extended->animation_count=uint32_t(row.animations.size());
+        extended->animations=row.animations.data();
     }
     out->type={e->owner.generation,row.type%4,row.type/4};
     out->owner=house;

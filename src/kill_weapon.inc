@@ -3,7 +3,12 @@
 // readable Techno. Keep its copied facts until the matching dispatch only.
 void BindKillWeapons(HitOrders& h,const Rules& c,int id) {
     if (!h.killed) return;
-    auto bind=[&](const char* key,const char* targets,const char* houses,HitOrders::Shot& shot) {
+    auto bind=[&](const char* key,const char* targets,const char* houses,
+                  const char* oldTargets,const char* oldHouses,HitOrders::Shot& shot) {
+        // WarheadTypeExt reads deprecated aliases first, then the current spelling.
+        char current[96]{};
+        if (c.text(targets,current)==Result::Missing) targets=oldTargets;
+        if (c.text(houses,current)==Result::Missing) houses=oldHouses;
         char name[96]{};
         if (c.text(key,name)!=Result::Applied || !_stricmp(name,"none") || !_stricmp(name,"<none>") ||
             !PhobosCargo::Houses(c,houses,shot.houses)) return;
@@ -24,8 +29,10 @@ void BindKillWeapons(HitOrders& h,const Rules& c,int id) {
         shot.name=Fold(name);shot.damage=damage;
     };
     HitOrders::Pair pair;
-    bind("KillWeapon","KillWeapon.AffectsTarget","KillWeapon.AffectsHouse",pair.atVictim);
-    bind("KillWeapon.OnFirer","KillWeapon.OnFirer.AffectsTarget","KillWeapon.OnFirer.AffectsHouse",pair.atSource);
+    bind("KillWeapon","KillWeapon.AffectsTarget","KillWeapon.AffectsHouse",
+         "KillWeapon.Affects","KillWeapon.AffectsHouses",pair.atVictim);
+    bind("KillWeapon.OnFirer","KillWeapon.OnFirer.AffectsTarget","KillWeapon.OnFirer.AffectsHouse",
+         "KillWeapon.OnFirer.Affects","KillWeapon.OnFirer.AffectsHouses",pair.atSource);
     if (!pair.atVictim.name.empty() || !pair.atSource.name.empty()) h.pairs.emplace(id,std::move(pair));
 }
 void BindSuppression(HitOrders& h,const Rules& c,int kind,int index) {

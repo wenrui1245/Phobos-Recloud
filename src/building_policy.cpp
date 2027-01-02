@@ -61,7 +61,7 @@ struct State {
     CashNotice income;
     GuardDelay guard{-1,-1};
     bool enhanceAI=true;
-    int bunkerDelay=-1,healCaps[2]{},scale{};
+    int bunkerDelay=-1,healCaps[2]{INT_MAX,INT_MAX},scale{};
     bool hover=true,mobile{},surplus{},allowPassive=true,shareAllies{},shareControl{};
     struct Pip { int frames[2]{13,20}; int x{},y{}; };
     Pip pips[3]{{{13,20},25,-35},{{13,20},33,-32},{{13,20},15,10}};
@@ -161,8 +161,8 @@ static void SiteDefaults(const Layers& g,const Layers& av) {
     session.bunkerDelay=g.integer("BunkerStateUpdateDelay",-1);
     session.hover=g.flag("HoverDrownable",true);
     session.mobile=g.flag("UnitPowerDrain",false);
-    session.healCaps[0]=g.integer("UnitsGainSelfHealCap",0);
-    session.healCaps[1]=g.integer("InfantryGainSelfHealCap",0);
+    session.healCaps[0]=std::max(1,g.integer("UnitsGainSelfHealCap",INT_MAX));
+    session.healCaps[1]=std::max(1,g.integer("InfantryGainSelfHealCap",INT_MAX));
     session.allowPassive=g.flag("GainSelfHealAllowMultiplayPassive",true);
     session.shareAllies=g.flag("GainSelfHealFromAllies",false);
     session.shareControl=g.flag("GainSelfHealFromPlayerControl",false);
@@ -455,7 +455,7 @@ int32_t __cdecl FactoryRules(const YR_BindSourceV1* src,const YR_FactoryFactsV1*
             _stricmp(anim.Anim,"none") && _stricmp(anim.Anim,"<none>")) {
             out->hasRoof=true;
             if (!layer.read("RoofProductionAnimDamaged",anim.AnimDamaged)) strcpy_s(anim.AnimDamaged,anim.Anim);
-            if (!layer.read("RoofProductionAnimGarrisoned",anim.AnimGarrisoned)) strcpy_s(anim.AnimGarrisoned,anim.Anim);
+            if (!layer.read("RoofProductionAnimGarrisoned",anim.AnimGarrisoned)) anim.AnimGarrisoned[0]=0;
             anim.x=layer.integer("RoofProductionAnimX",anim.x);
             anim.y=layer.integer("RoofProductionAnimY",anim.y);
             anim.YSort=layer.integer("RoofProductionAnimYSort",anim.YSort);
@@ -610,7 +610,7 @@ double __cdecl Factor(const SiteRules* b,const SiteRules* u,int32_t bunker,int32
 
 void __cdecl Healing(int32_t infantry,int32_t passive,int32_t controlled,int32_t sources,YR_HealPlanV1* out) {
     const int cap=session.healCaps[infantry!=0];
-    out->limit=!session.allowPassive && passive ? 0 : cap>0 ? cap : INT_MAX;
+    out->limit=!session.allowPassive && passive ? 0 : cap;
     out->controlled=sources<out->limit && session.shareControl && controlled;
     out->allies=sources<out->limit && session.shareAllies;
 }

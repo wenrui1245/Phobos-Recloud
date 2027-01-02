@@ -77,10 +77,12 @@ int32_t __cdecl TriggerSettings(const YR_SidebarConfigV2* c,const char* name,PH_
     if (!c || !c->read || !name || !out) return 0;
     *out={-1,0,-1,0,0};
     const auto read=[&](const char* key,int32_t& v,int lo,int hi) {
-        YRpp::Ini::Read<80>(*c,name,key,YR_INI_AI,YR_INI_MAP,[&](auto token) {
+        const auto assign=[&](auto token) {
             int32_t n{};if (!YRpp::Ini::Integer(token,n)) return false;
             v=(std::clamp)(n,lo,hi);return true;
-        });
+        };
+        YRpp::Ini::Read<80>(*c,name,key,YR_INI_RULES,YR_INI_AI,assign);
+        YRpp::Ini::Read<80>(*c,name,key,YR_INI_MAP,YR_INI_MAP,assign);
     };
     read("AI.Group",out->group,-1,INT_MAX);read("AI.Priority",out->priority,INT_MIN,INT_MAX);
     read("AI.MaxPreparing",out->maximum,0,INT_MAX);read("AI.PrepareTimeout",out->timeout,0,180000);

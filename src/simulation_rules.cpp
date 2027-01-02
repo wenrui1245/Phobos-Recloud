@@ -232,6 +232,7 @@ void Cabin(const YR_ActionsV1& api,const Rules& type,const Rules& general,const 
     bit("OpenTopped.ShareTransportTarget",YR_CABIN_NO_SHARE,false);
     bit("OpenTopped.DecloakToFire",YR_CABIN_NO_DECLOAK,false);
     bit("OpenTopped.FireWhileMoving",YR_CABIN_STOP_CARRIER,false);
+    bit("OpenTopped.FireWhileMoving.BasedOnDestination",YR_CABIN_BY_DESTINATION,true);
     bit("OpenTransport.FireWhileMoving",YR_CABIN_STOP_RIDER,false);
     bit("OpenTopped.IgnoreRangefinding",YR_CABIN_IGNORE_RANGE,true);
     if (api.struct_size>=sizeof(YR_ProjectileActionsV1) && type.flag("OpenTopped",0))
@@ -257,7 +258,11 @@ void Cabin(const YR_ActionsV1& api,const Rules& type,const Rules& general,const 
     if (p.carrier_factor<0) p.carrier_factor=combat.real("OpenToppedDamageMultiplier",1,0,65535);
     if (p.rider_cells==INT_MIN) p.rider_cells=0;
     if (p.rider_factor<0) p.rider_factor=1;
-    api.cabin(&p);
+    if (!api.cabin(&p) && (p.flags&YR_CABIN_BY_DESTINATION)) {
+        // Hosts predating the destination flag reject the entire row.
+        p.flags&=~YR_CABIN_BY_DESTINATION;
+        api.cabin(&p);
+    }
 }
 
 // Mix Techno/Hooks.cpp, forced landing. Host owns the landing test,

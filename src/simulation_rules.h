@@ -563,6 +563,10 @@ struct State {
             uint16_t facing;
             uint8_t owner;
             bool ground:1,require:1,inherit:1;
+            bool turret{},path{},parachute{};
+            int height=-1;
+            char mission[64]="Guard",aiMission[64]{};
+            std::vector<int32_t> animations;
         };
         std::unordered_map<int,Row> rows;
         bool bound{};

@@ -100,6 +100,26 @@
     configure("CreateUnit.Owner","Random");rejected("N008 no invented house");
     configure("CreateUnit.Mission","Hunt");rejected("N008 unsupported order");
     configure("CreateUnit.SpawnHeight","12");rejected("N008 unsupported altitude");
+    // The prefix still rejects unsupported effects. The larger caller
+    // accepts exactly the same settings without discarding the payload.
+    const auto claimExtended=[&](const char* key,const char* v) {
+        configure(key,v);
+        YR_AnimationPlacementV1 full{};
+        full.base=pristine;full.base.struct_size=sizeof(full);
+        Verify(placePlan(module.user,&end,&full.base)==1 && (full.options&YR_CREATE_OPTIONS),
+            "N008 extended request accepted");
+        return full;
+    };
+    Verify(!strcmp(claimExtended("CreateUnit.Mission","Hunt").mission,"Hunt"),"N008 extended task");
+    Verify(!strcmp(claimExtended("CreateUnit.AIMission","Move").ai_mission,"Move"),"N008 extended AI task");
+    Verify(claimExtended("CreateUnit.InheritTurretFacings","yes").options&YR_CREATE_TURRET,"N008 turret");
+    Verify(claimExtended("CreateUnit.ConsiderPathfinding","yes").options&YR_CREATE_PATH,"N008 path");
+    Verify(claimExtended("CreateUnit.SpawnHeight","12").height==12,"N008 positive altitude");
+    Verify(claimExtended("CreateUnit.SpawnHeight","0").height==0,"N008 explicit floor");
+    Verify(claimExtended("CreateUnit.SpawnParachutedInAir","yes").options&YR_CREATE_PARACHUTE,"N008 parachute");
+    const auto effect=claimExtended("CreateUnit.SpawnAnim","A,A");
+    Verify(effect.animation_count==2 && effect.animations && effect.animations[0]==0 && effect.animations[1]==0,
+        "N008 list resolved after the catalog");
     configure("CreateUnit","HQ");rejected("N008 exclude building");
     configure("CreateUnit","<none>");rejected("N008 disable on rebind");
 }

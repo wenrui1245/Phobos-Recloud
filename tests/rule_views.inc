@@ -526,8 +526,8 @@ void CheckRuleViews(Registry& game,CheckFn check) {
         check(read(&cfg,"T",&result,sizeof(result))==1 && result.present==(1u<<0) &&
               result.damaged_speed==0.75,"P08 DamagedSpeed");
         example.overlay="125%";
-        check(read(&cfg,"T",&result,sizeof(result))==1 && result.damaged_speed==1.,
-              "F115 map cannot accelerate damaged vehicle");
+        check(read(&cfg,"T",&result,sizeof(result))==1 && result.damaged_speed==1.25,
+              "F115 map preserves the actual multiplier, including acceleration");
         example.overlay="-1";
         check(read(&cfg,"T",&result,sizeof(result))==1 && result.damaged_speed==.75,
               "F115 reject negative overlay without losing valid rules");
